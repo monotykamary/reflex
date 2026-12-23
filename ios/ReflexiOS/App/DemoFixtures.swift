@@ -5,6 +5,19 @@ import ReflexShared
 // showcase live agents, Peek Question Cards, Reels markdown/media, native SwiftTerm output,
 // profiles usage, and interactive remote Mac desktop streaming without a live daemon.
 
+public struct ProfileUsageWindow: Identifiable, Hashable, Sendable {
+    public var id: String { label }
+    public var label: String
+    public var percent: Int
+    public var resetsAtMs: Int?
+
+    public init(label: String, percent: Int, resetsAtMs: Int? = nil) {
+        self.label = label
+        self.percent = max(0, min(100, percent))
+        self.resetsAtMs = resetsAtMs
+    }
+}
+
 public struct DemoProfileCard: Identifiable, Hashable, Sendable {
     public var id: String
     public var spec: String
@@ -14,17 +27,48 @@ public struct DemoProfileCard: Identifiable, Hashable, Sendable {
     public var percentUsed: Int
     public var resetsIn: String
     public var syncedMachines: [String]
+    public var behindMachines: [String]
+    public var refreshOwner: String?
+    public var tokenExpiresMs: Int?
+    public var statusWarning: Bool
+    public var usageUpdatedAtMs: Int?
+    public var usageStale: Bool
+    public var windows: [ProfileUsageWindow]
     public var isDefault: Bool
 
-    public init(id: String, spec: String, harness: String, plan: String, windowLabel: String, percentUsed: Int, resetsIn: String, syncedMachines: [String], isDefault: Bool) {
+    public init(
+        id: String,
+        spec: String,
+        harness: String,
+        plan: String,
+        windowLabel: String,
+        percentUsed: Int,
+        resetsIn: String,
+        syncedMachines: [String],
+        behindMachines: [String] = [],
+        refreshOwner: String? = nil,
+        tokenExpiresMs: Int? = nil,
+        statusWarning: Bool = false,
+        usageUpdatedAtMs: Int? = nil,
+        usageStale: Bool = false,
+        windows: [ProfileUsageWindow]? = nil,
+        isDefault: Bool
+    ) {
         self.id = id
         self.spec = spec
         self.harness = harness
         self.plan = plan
         self.windowLabel = windowLabel
-        self.percentUsed = percentUsed
+        self.percentUsed = max(0, min(100, percentUsed))
         self.resetsIn = resetsIn
         self.syncedMachines = syncedMachines
+        self.behindMachines = behindMachines
+        self.refreshOwner = refreshOwner
+        self.tokenExpiresMs = tokenExpiresMs
+        self.statusWarning = statusWarning
+        self.usageUpdatedAtMs = usageUpdatedAtMs
+        self.usageStale = usageStale
+        self.windows = windows ?? [ProfileUsageWindow(label: windowLabel, percent: percentUsed, resetsAtMs: nil)]
         self.isDefault = isDefault
     }
 }
@@ -497,10 +541,21 @@ public enum DemoFixtures {
             spec: "claude[tom]",
             harness: "claude",
             plan: "Max 20×",
-            windowLabel: "5h window",
+            windowLabel: "5h",
             percentUsed: 34,
             resetsIn: "resets in 2h 41m",
-            syncedMachines: ["Mac Studio", "MacBook Pro 16\"", "reflex-mac-build"],
+            syncedMachines: ["mini", "Mac Studio"],
+            behindMachines: ["workbench"],
+            refreshOwner: "mini",
+            tokenExpiresMs: nowMs + 14 * 3600 * 1000,
+            statusWarning: false,
+            usageUpdatedAtMs: nowMs - 45_000,
+            usageStale: false,
+            windows: [
+                ProfileUsageWindow(label: "All models · 5h", percent: 34, resetsAtMs: nowMs + 161 * 60 * 1000),
+                ProfileUsageWindow(label: "All models · Week", percent: 18, resetsAtMs: nowMs + 4 * 86400 * 1000),
+                ProfileUsageWindow(label: "Opus · Week", percent: 42, resetsAtMs: nowMs + 4 * 86400 * 1000),
+            ],
             isDefault: true
         ),
         DemoProfileCard(
@@ -508,10 +563,20 @@ public enum DemoFixtures {
             spec: "codex[work]",
             harness: "codex",
             plan: "Pro Team",
-            windowLabel: "Weekly",
+            windowLabel: "Week",
             percentUsed: 22,
             resetsIn: "resets in 4d",
-            syncedMachines: ["Mac Studio", "reflex-mac-build"],
+            syncedMachines: ["mini", "Mac Studio"],
+            behindMachines: [],
+            refreshOwner: "Mac Studio",
+            tokenExpiresMs: nowMs + 6 * 86400 * 1000,
+            statusWarning: false,
+            usageUpdatedAtMs: nowMs - 120_000,
+            usageStale: false,
+            windows: [
+                ProfileUsageWindow(label: "All models · 5h", percent: 12, resetsAtMs: nowMs + 210 * 60 * 1000),
+                ProfileUsageWindow(label: "All models · Week", percent: 22, resetsAtMs: nowMs + 4 * 86400 * 1000),
+            ],
             isDefault: true
         ),
         DemoProfileCard(
@@ -519,10 +584,19 @@ public enum DemoFixtures {
             spec: "agy[mono]",
             harness: "agy",
             plan: "Team Premium",
-            windowLabel: "5h window",
+            windowLabel: "5h",
             percentUsed: 18,
             resetsIn: "resets in 3h 15m",
-            syncedMachines: ["Mac Studio", "MacBook Pro 16\""],
+            syncedMachines: ["mini"],
+            behindMachines: [],
+            refreshOwner: "mini",
+            tokenExpiresMs: nowMs + 5 * 3600 * 1000,
+            statusWarning: false,
+            usageUpdatedAtMs: nowMs - 600_000,
+            usageStale: true,
+            windows: [
+                ProfileUsageWindow(label: "All models · 5h", percent: 18, resetsAtMs: nowMs + 195 * 60 * 1000),
+            ],
             isDefault: true
         ),
         DemoProfileCard(
@@ -530,23 +604,33 @@ public enum DemoFixtures {
             spec: "pi",
             harness: "pi",
             plan: "Bare Local",
-            windowLabel: "API Key",
+            windowLabel: "5h",
             percentUsed: 11,
             resetsIn: "pay-as-you-go",
-            syncedMachines: ["Mac Studio"],
+            syncedMachines: ["mini"],
+            behindMachines: [],
+            refreshOwner: nil,
+            tokenExpiresMs: nil,
+            statusWarning: false,
+            usageUpdatedAtMs: nowMs - 90_000,
+            usageStale: false,
+            windows: [
+                ProfileUsageWindow(label: "All models · 5h", percent: 11, resetsAtMs: nil),
+            ],
             isDefault: false
         ),
     ]
 
     public static let demoTerminalTranscript: String = """
-    \u{1B}[38;2;125;207;255mreflex@Mac-Studio\u{1B}[0m \u{1B}[38;2;158;206;106m~/VCS/reflex\u{1B}[0m \u{1B}[38;2;187;154;247m(option-a-ios-duo)\u{1B}[0m $ claude --profile tom\r\n
-    \u{1B}[38;2;224;175;104m✳ Claude Code\u{1B}[0m \u{1B}[90m· Reflex Native SwiftTerm + KeyDeck Terminal Mode\u{1B}[0m\r\n
-    \r\n
-    \u{1B}[38;2;122;162;247m●\u{1B}[0m Read \u{1B}[38;2;192;202;245mdocs/mobile-nimvo-ux-spec.md\u{1B}[0m (593 lines)\r\n
-    \u{1B}[38;2;158;206;106m✓\u{1B}[0m Extracted \u{1B}[1mReflexShared\u{1B}[0m (.macOS(.v26), .iOS(.v26))\r\n
-    \u{1B}[38;2;158;206;106m✓\u{1B}[0m Built \u{1B}[1mKeyDeckView\u{1B}[0m: 5-row compact portrait + 6-row LED clamshell\r\n
-    \u{1B}[38;2;158;206;106m✓\u{1B}[0m Wired \u{1B}[1mDuoPostureEngine\u{1B}[0m: 14pt crease dead-zone + 250ms resize debounce\r\n
-    \u{1B}[38;2;158;206;106m✓\u{1B}[0m Ready for \u{1B}[38;2;122;162;247mreflex-mac-build\u{1B}[0m Simulator verification\r\n
+    \u{1B}[38;2;125;207;255mreflex@mini\u{1B}[0m \u{1B}[38;2;158;206;106m~/VCS/reflex\u{1B}[0m \u{1B}[38;2;187;154;247m(main)\u{1B}[0m $ claude --profile tom\r\n
+    \u{1B}[38;2;122;162;247m╭─────────────────────────────────────────────╮\u{1B}[0m\r\n
+    \u{1B}[38;2;122;162;247m│\u{1B}[0m \u{1B}[38;2;224;175;104m✻\u{1B}[0m \u{1B}[1mClaude Code\u{1B}[0m · GeistMono + JuliaMono + Nerd \u{1B}[38;2;122;162;247m│\u{1B}[0m\r\n
+    \u{1B}[38;2;122;162;247m╰─────────────────────────────────────────────╯\u{1B}[0m\r\n
+    \u{1B}[38;2;122;162;247m⏺\u{1B}[0m Read(\u{1B}[38;2;192;202;245mios/ReflexiOS/Screens/NativeTerminalScreen.swift\u{1B}[0m)\r\n
+    \u{1B}[90m  ⎿  Rust TerminalSessionHandle + OptimisticEchoEngine wired\u{1B}[0m\r\n
+    \u{1B}[38;2;158;206;106m✓\u{1B}[0m Bundled GeistMono → JuliaMono → Nerd cascade\r\n
+    \u{1B}[38;2;187;154;247m⏵⏵\u{1B}[0m bypass permissions on · https://reflex.build/docs\r\n
+    \u{1B}[90m  ↳ Zero tofu glyphs · live cell-grid echo active\u{1B}[0m\r\n
     \r\n
     \u{1B}[38;2;122;162;247m❯\u{1B}[0m 
     """

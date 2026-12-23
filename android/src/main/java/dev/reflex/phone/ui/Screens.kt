@@ -1,19 +1,13 @@
 package dev.reflex.phone.ui
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.view.HapticFeedbackConstants
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowInsetsController
-import android.webkit.CookieManager
 import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
-import androidx.core.graphics.drawable.toDrawable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,7 +24,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,8 +36,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.VerticalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,12 +50,10 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.ScreenShare
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
@@ -75,24 +64,18 @@ import androidx.compose.material.icons.rounded.DesktopMac
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonOutline
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Pin
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SmartDisplay
-import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.Web
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -102,11 +85,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -139,13 +121,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.drawable.toDrawable
 import dev.reflex.phone.Finder
 import dev.reflex.phone.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 enum class ReflexTab(val label: String, val icon: ImageVector) {
     AGENTS("Agents", Icons.AutoMirrored.Rounded.ListAlt),
@@ -155,6 +135,22 @@ enum class ReflexTab(val label: String, val icon: ImageVector) {
     SETTINGS("Settings", Icons.Rounded.Settings),
 }
 
+@Immutable
+data class ReflexAppPreferences(
+    val appearance: String = "system",       // system | light | dark
+    val terminalTheme: String = "Auto",      // Auto | Tokyo Night | ...
+    val terminalFontSize: Float = 12f,       // 8.5..22
+    val scaleObserver: Boolean = true,       // true = On, false = Pan 1:1
+    val keyboardScale: String = "normal",    // compact | normal | tall
+    val keyCalloutPopup: Boolean = true,
+    val haptics: Boolean = true,
+    val keyRepeat: Boolean = true,
+    val cornerFlicks: Boolean = false,
+    val hardwareUppercase: Boolean = true,
+    val optimisticEcho: Boolean = true,
+    val useImagesForRouting: Boolean = true,
+)
+
 data class NativeHostActions(
     val pairedOrigin: String?,
     val isSharing: Boolean,
@@ -163,15 +159,19 @@ data class NativeHostActions(
     val alertsEnabled: Boolean,
     val accessibilityReady: Boolean,
     val openFeedSignal: Int = 0,
+    val appPrefs: ReflexAppPreferences = ReflexAppPreferences(),
+    val onUpdatePrefs: (ReflexAppPreferences) -> Unit = {},
     val onScanPairQr: () -> Unit,
     val onOpenQrImage: () -> Unit,
     val onPastePairLink: () -> Unit,
+    val onSignOut: () -> Unit = {},
     val onScanShareQr: () -> Unit,
     val onShareWithPin: () -> Unit,
     val onStopSharing: () -> Unit,
     val onToggleAlerts: () -> Unit,
     val onOpenAccessibilitySettings: () -> Unit,
     val onPlayNativeFeedVideo: (FeedItemModel) -> Unit,
+    val onPickImageForUpload: (onPicked: (name: String, dataUrl: String, preview: ImageBitmap?) -> Unit) -> Unit = {},
     val onSwitchToLegacyWebView: () -> Unit,
     val onStartVoiceDictation: (onResult: (String) -> Unit) -> Unit,
     val desktopWebChromeClient: () -> WebChromeClient = { WebChromeClient() },
@@ -183,18 +183,19 @@ fun ReflexWorkspaceApp(
     bridge: ReflexCoreBridge,
     host: NativeHostActions,
 ) {
-    var themeMode by remember { mutableStateOf(MeniscusThemeMode.SYSTEM) }
     var activeTab by remember { mutableStateOf(ReflexTab.AGENTS) }
     var openTerminalPane by remember { mutableStateOf<String?>(null) }
     var showNewSessionSheet by remember { mutableStateOf(false) }
     var newSheetInitialTab by remember { mutableStateOf("spawn") }
     var newSheetPresetHarness by remember { mutableStateOf<String?>(null) }
-    var showCornerFlicks by remember { mutableStateOf(false) }
-    var hardwareUppercase by remember { mutableStateOf(true) }
 
     val ws by bridge.workspace.collectAsState()
     val terminal by bridge.terminal.collectAsState()
     val feed by bridge.feed.collectAsState()
+
+    val themeMode = remember(host.appPrefs.appearance) {
+        MeniscusThemeMode.fromPref(host.appPrefs.appearance)
+    }
 
     val postureState = rememberFoldPostureState(
         activity = activity,
@@ -221,7 +222,6 @@ fun ReflexWorkspaceApp(
     MeniscusTheme(mode = themeMode) {
         val p = LocalMeniscus.current
 
-        // Keep Android status/navigation bar colors, root inset padding bg, and icon contrast aligned with Light/Dark theme
         SideEffect {
             val bgArgb = p.canvasBg.toArgb()
             activity.window.setBackgroundDrawable(bgArgb.toDrawable())
@@ -285,8 +285,6 @@ fun ReflexWorkspaceApp(
                         postureState = postureState,
                         bridge = bridge,
                         host = host,
-                        showCornerFlicks = showCornerFlicks,
-                        hardwareUppercase = hardwareUppercase,
                         onSwitchPane = { nextPane -> openAgentTerminal(nextPane) },
                         onCloseOverlay = { closeAgentTerminal() },
                     )
@@ -317,6 +315,7 @@ fun ReflexWorkspaceApp(
                                 ReflexTab.FEED -> FeedScreen(
                                     items = feed,
                                     bridge = bridge,
+                                    host = host,
                                     onPlayNativeVideo = { host.onPlayNativeFeedVideo(it) },
                                     onOpenAgentTerminal = { pane -> openAgentTerminal(pane) },
                                 )
@@ -340,12 +339,7 @@ fun ReflexWorkspaceApp(
                                 ReflexTab.SETTINGS -> SettingsScreen(
                                     ws = ws,
                                     host = host,
-                                    themeMode = themeMode,
-                                    onThemeChange = { themeMode = it },
-                                    showCornerFlicks = showCornerFlicks,
-                                    onShowCornerFlicksChange = { showCornerFlicks = it },
-                                    hardwareUppercase = hardwareUppercase,
-                                    onHardwareUppercaseChange = { hardwareUppercase = it },
+                                    onUpdatePrefs = host.onUpdatePrefs,
                                 )
                             }
                         }
@@ -366,7 +360,6 @@ fun ReflexWorkspaceApp(
                 }
             }
 
-            // Global floating toast banner
             AnimatedVisibility(
                 visible = ws.toastMessage != null,
                 enter = fadeIn() + slideInVertically { -20 },
@@ -411,7 +404,7 @@ fun ReflexWorkspaceApp(
 }
 
 // ---------------------------------------------------------------------------
-// Shared Cohesive Visual Primitives
+// Shared Visual Primitives
 // ---------------------------------------------------------------------------
 
 @DrawableRes
@@ -448,7 +441,7 @@ fun HarnessLogoTile(
             .size(size)
             .clip(shape)
             .background(tileBg)
-            .border(0.75.dp, p.glassRim.copy(alpha = 0.6f), shape),
+            .border(0.75.dp, p.line, shape),
         contentAlignment = Alignment.Center,
     ) {
         Image(
@@ -485,19 +478,8 @@ private fun ProfilePill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Person,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(10.5.dp),
-        )
-        Text(
-            text = profile,
-            color = tint,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
+        Icon(Icons.Rounded.Person, contentDescription = null, tint = tint, modifier = Modifier.size(10.5.dp))
+        Text(profile, color = tint, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -516,19 +498,8 @@ private fun MachineBadge(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Computer,
-            contentDescription = null,
-            tint = p.toneRemote,
-            modifier = Modifier.size(10.5.dp),
-        )
-        Text(
-            text = machine,
-            color = p.toneRemote,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
+        Icon(Icons.Rounded.Computer, contentDescription = null, tint = p.toneRemote, modifier = Modifier.size(10.5.dp))
+        Text(machine, color = p.toneRemote, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -547,7 +518,7 @@ private fun statusSortOrder(status: String): Int = when (status.lowercase()) {
 }
 
 // ---------------------------------------------------------------------------
-// Unpaired Rich Onboarding Screen (Finder Viewfinder + Tailscale + QR/Link)
+// Unpaired Onboarding Screen
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -617,7 +588,6 @@ private fun PairYourMacOnboarding(host: NativeHostActions) {
 
             Spacer(Modifier.height(24.dp))
 
-            // Primary CTA — exact label "Scan QR code" preserved for accessibility & smoke tests
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -628,53 +598,31 @@ private fun PairYourMacOnboarding(host: NativeHostActions) {
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.QrCodeScanner,
-                    contentDescription = null,
-                    tint = primaryInk,
-                    modifier = Modifier.size(19.dp),
-                )
+                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = primaryInk, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Scan QR code",
-                    color = primaryInk,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Text("Scan QR code", color = primaryInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(Modifier.height(10.dp))
 
-            // Secondary button — "Open QR image"
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(secondaryFill)
-                    .border(0.75.dp, p.glassRim, RoundedCornerShape(16.dp))
+                    .border(0.75.dp, p.line, RoundedCornerShape(16.dp))
                     .clickable { host.onOpenQrImage() },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Image,
-                    contentDescription = null,
-                    tint = p.ink,
-                    modifier = Modifier.size(18.dp),
-                )
+                Icon(Icons.Rounded.Image, contentDescription = null, tint = p.ink, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Open QR image",
-                    color = p.ink,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Text("Open QR image", color = p.ink, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(Modifier.height(6.dp))
 
-            // Text button — exact label "Paste pairing link" preserved for smoke tests
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
@@ -683,18 +631,8 @@ private fun PairYourMacOnboarding(host: NativeHostActions) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Link,
-                    contentDescription = null,
-                    tint = p.toneWorking,
-                    modifier = Modifier.size(17.dp),
-                )
-                Text(
-                    text = "Paste pairing link",
-                    color = p.toneWorking,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Icon(Icons.Rounded.Link, contentDescription = null, tint = p.toneWorking, modifier = Modifier.size(17.dp))
+                Text("Paste pairing link", color = p.toneWorking, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(Modifier.height(4.dp))
@@ -773,18 +711,10 @@ private fun ReflexBottomNavBar(
                         )
                         when {
                             tab == ReflexTab.AGENTS && needsYouCount > 0 -> {
-                                NavCountBadge(
-                                    count = needsYouCount,
-                                    background = p.toneBlocked,
-                                    contentColor = Color(0xFF141418),
-                                )
+                                NavCountBadge(needsYouCount, p.toneBlocked, Color(0xFF141418))
                             }
                             tab == ReflexTab.FEED && unreadFeedCount > 0 -> {
-                                NavCountBadge(
-                                    count = unreadFeedCount,
-                                    background = p.toneWorking,
-                                    contentColor = Color.White,
-                                )
+                                NavCountBadge(unreadFeedCount, p.toneWorking, Color.White)
                             }
                             tab == ReflexTab.MACS && anyDesktopRunning -> {
                                 Box(
@@ -836,7 +766,7 @@ private fun NavCountBadge(
 }
 
 // ---------------------------------------------------------------------------
-// 1. AGENTS SCREEN (Cohesive with macOS & Web App + Nimvo Native Polish)
+// 1. AGENTS SCREEN (Dynamic Fade-Edge Pills + `📎` Image & `@` Machine Ask)
 // ---------------------------------------------------------------------------
 
 private data class TreeAgentRow(
@@ -871,8 +801,8 @@ private fun AgentsScreen(
     val harnesses = remember(ws.agents) {
         ws.agents.map { it.baseHarness }.filter { it.isNotBlank() }.distinct().sorted()
     }
-    val machines = remember(ws.agents) {
-        ws.agents.mapNotNull { it.remoteHost }.distinct().sorted()
+    val machines = remember(ws.agents, ws.knownMachines) {
+        (ws.agents.mapNotNull { it.remoteHost } + ws.knownMachines).filter { it.isNotBlank() }.distinct().sorted()
     }
 
     val treeRows = remember(ws.agents, searchQuery, filterHarness, filterMachine, filterStatus) {
@@ -936,12 +866,11 @@ private fun AgentsScreen(
                 letterSpacing = (-0.4).sp,
             )
 
-            // Live status pill (• N working / Offline / Connecting)
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(p.surfaceCard)
-                    .border(0.75.dp, p.glassRim, RoundedCornerShape(999.dp))
+                    .border(0.75.dp, p.line, RoundedCornerShape(999.dp))
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -971,13 +900,12 @@ private fun AgentsScreen(
 
             Spacer(Modifier.weight(1f))
 
-            // Share screen shortcut icon
             Box(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(if (host.isSharing) p.toneDone.copy(alpha = 0.2f) else p.surfaceCard)
-                    .border(0.75.dp, if (host.isSharing) p.toneDone.copy(alpha = 0.55f) else p.glassRim, CircleShape)
+                    .border(0.75.dp, if (host.isSharing) p.toneDone.copy(alpha = 0.55f) else p.line, CircleShape)
                     .clickable { onOpenPhoneShare() },
                 contentAlignment = Alignment.Center,
             ) {
@@ -989,22 +917,16 @@ private fun AgentsScreen(
                 )
             }
 
-            // Refresh icon
             Box(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(p.surfaceCard)
-                    .border(0.75.dp, p.glassRim, CircleShape)
+                    .border(0.75.dp, p.line, CircleShape)
                     .clickable { bridge.refreshNow() },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "Refresh",
-                    tint = p.inkMuted,
-                    modifier = Modifier.size(17.dp),
-                )
+                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = p.inkMuted, modifier = Modifier.size(17.dp))
             }
         }
 
@@ -1016,7 +938,6 @@ private fun AgentsScreen(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Connection / Error Banner when offline
             if (!ws.connected && !ws.loading && !ws.errorMessage.isNullOrBlank()) {
                 item(key = "offline-banner") {
                     Row(
@@ -1047,7 +968,7 @@ private fun AgentsScreen(
                 }
             }
 
-            // Search bar (matching Web App)
+            // Search bar
             if (ws.agents.isNotEmpty() || searchQuery.isNotEmpty()) {
                 item(key = "search") {
                     Row(
@@ -1056,7 +977,7 @@ private fun AgentsScreen(
                             .height(42.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(p.surfaceCard)
-                            .border(0.75.dp, p.glassRim, RoundedCornerShape(12.dp))
+                            .border(0.75.dp, p.line, RoundedCornerShape(12.dp))
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1095,13 +1016,16 @@ private fun AgentsScreen(
                 }
             }
 
-            // Horizontal Filter Chips WITH Real Harness Logos (matching Web App)
+            // Horizontal Filter Chips WITH Dynamic Fade-Edge Mask (NO more hard `Worki|` cut!)
             if (ws.agents.isNotEmpty() && (harnesses.size > 1 || machines.isNotEmpty() || ws.agents.size > 2)) {
                 item(key = "filters") {
+                    val filterScroll = rememberScrollState()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                            .horizontalFadeEdges(filterScroll, edgeWidth = 28.dp)
+                            .horizontalScroll(filterScroll)
+                            .padding(end = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1147,7 +1071,7 @@ private fun AgentsScreen(
                 }
             }
 
-            // NEEDS YOUR INPUT cards
+            // NEEDS YOU cards
             if (ws.livePrompts.isNotEmpty()) {
                 item(key = "needs-header") {
                     Row(
@@ -1167,12 +1091,7 @@ private fun AgentsScreen(
                                 .background(p.toneBlocked.copy(alpha = 0.2f))
                                 .padding(horizontal = 7.dp, vertical = 1.dp),
                         ) {
-                            Text(
-                                text = "${ws.livePrompts.size}",
-                                color = p.toneBlocked,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
+                            Text("${ws.livePrompts.size}", color = p.toneBlocked, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1199,19 +1118,9 @@ private fun AgentsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        Text(
-                            text = "Agents",
-                            color = p.inkMuted,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Text("Agents", color = p.inkMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         val countLabel = if (hasActiveFilter) "${treeRows.size}/${ws.agents.size}" else "${ws.agents.size}"
-                        Text(
-                            text = countLabel,
-                            color = p.inkDim,
-                            fontSize = 12.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                        )
+                        Text(countLabel, color = p.inkDim, fontSize = 12.5.sp, fontFamily = FontFamily.Monospace)
                     }
                     Row(
                         modifier = Modifier
@@ -1222,17 +1131,12 @@ private fun AgentsScreen(
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, tint = p.toneWorking, modifier = Modifier.size(15.dp))
-                        Text(
-                            text = "New / Resume",
-                            color = p.toneWorking,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Text("New / Resume", color = p.toneWorking, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
-            // Main Agents Grouped Card (rounded-16dp, 1dp hairline dividers, parent/child tree)
+            // Main Agents Grouped Card
             item(key = "agents-card") {
                 val shape = RoundedCornerShape(16.dp)
                 Column(
@@ -1240,22 +1144,16 @@ private fun AgentsScreen(
                         .fillMaxWidth()
                         .clip(shape)
                         .background(p.surfaceCard)
-                        .border(0.75.dp, p.glassRim.copy(alpha = 0.7f), shape),
+                        .border(0.75.dp, p.line, shape),
                 ) {
                     when {
                         ws.loading && ws.agents.isEmpty() -> {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
+                                modifier = Modifier.fillMaxWidth().padding(24.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                CircularProgressIndicator(
-                                    color = p.toneWorking,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                CircularProgressIndicator(color = p.toneWorking, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Text("Connecting to ${ws.hostLabel}…", color = p.inkMuted, fontSize = 13.5.sp)
                             }
@@ -1263,9 +1161,7 @@ private fun AgentsScreen(
 
                         treeRows.isEmpty() -> {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 26.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 26.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -1276,11 +1172,8 @@ private fun AgentsScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = if (ws.agents.isNotEmpty()) {
-                                        "Try clearing your search or filter above."
-                                    } else {
-                                        "Ask below or tap + New / Resume to launch one."
-                                    },
+                                    text = if (ws.agents.isNotEmpty()) "Try clearing your search or filter above."
+                                    else "Ask below or tap + New / Resume to launch one.",
                                     color = p.inkMuted,
                                     fontSize = 13.sp,
                                     textAlign = TextAlign.Center,
@@ -1311,7 +1204,7 @@ private fun AgentsScreen(
                                 if (idx > 0) {
                                     HorizontalDivider(
                                         thickness = 0.75.dp,
-                                        color = p.glassRim.copy(alpha = 0.45f),
+                                        color = p.hair,
                                         modifier = Modifier.padding(start = if (row.depth > 0) 36.dp else 14.dp),
                                     )
                                 }
@@ -1335,7 +1228,7 @@ private fun AgentsScreen(
                 }
             }
 
-            // Non-ask Inbox Updates section OR All clear card (matching web/app.js!)
+            // Updates OR All clear
             if (ws.inboxUpdates.isNotEmpty()) {
                 item(key = "updates-header") {
                     Row(
@@ -1343,12 +1236,7 @@ private fun AgentsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "Updates · ${ws.inboxUpdates.size}",
-                            color = p.inkMuted,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Text("Updates · ${ws.inboxUpdates.size}", color = p.inkMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             text = "Clear",
                             color = p.toneWorking,
@@ -1368,12 +1256,10 @@ private fun AgentsScreen(
                             .fillMaxWidth()
                             .clip(shape)
                             .background(p.surfaceCard)
-                            .border(0.75.dp, p.glassRim.copy(alpha = 0.7f), shape),
+                            .border(0.75.dp, p.line, shape),
                     ) {
                         ws.inboxUpdates.forEachIndexed { idx, u ->
-                            if (idx > 0) {
-                                HorizontalDivider(thickness = 0.75.dp, color = p.glassRim.copy(alpha = 0.45f))
-                            }
+                            if (idx > 0) HorizontalDivider(thickness = 0.75.dp, color = p.hair)
                             val ag = ws.agents.firstOrNull { it.id == u.pane }
                             Row(
                                 modifier = Modifier
@@ -1385,10 +1271,7 @@ private fun AgentsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                AgentBead(
-                                    status = if (u.kind == "ready" || u.kind == "reply") "done" else "idle",
-                                    size = 7.dp,
-                                )
+                                AgentBead(status = if (u.kind == "ready" || u.kind == "reply") "done" else "idle", size = 7.dp)
                                 HarnessLogoTile(
                                     harness = ag?.baseHarness ?: u.agent.substringBefore(" · ").trim(),
                                     size = 24.dp,
@@ -1404,9 +1287,7 @@ private fun AgentsScreen(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Dismiss",
                                     tint = p.inkDim,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clickable { bridge.dismissPrompt(u.id) },
+                                    modifier = Modifier.size(18.dp).clickable { bridge.dismissPrompt(u.id) },
                                 )
                             }
                         }
@@ -1419,7 +1300,7 @@ private fun AgentsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(p.surfaceCard)
-                            .border(0.75.dp, p.glassRim.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                            .border(0.75.dp, p.hair, RoundedCornerShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1433,7 +1314,7 @@ private fun AgentsScreen(
                 }
             }
 
-            // Stopped / Interruptible sessions quick resume
+            // Stopped sessions
             if (ws.stopped.isNotEmpty()) {
                 item(key = "stopped-header") {
                     Row(
@@ -1461,16 +1342,12 @@ private fun AgentsScreen(
                             .fillMaxWidth()
                             .clip(shape)
                             .background(p.surfaceCard)
-                            .border(0.75.dp, p.glassRim.copy(alpha = 0.7f), shape),
+                            .border(0.75.dp, p.line, shape),
                     ) {
                         ws.stopped.take(5).forEachIndexed { idx, s ->
-                            if (idx > 0) {
-                                HorizontalDivider(thickness = 0.75.dp, color = p.glassRim.copy(alpha = 0.45f))
-                            }
+                            if (idx > 0) HorizontalDivider(thickness = 0.75.dp, color = p.hair)
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -1510,14 +1387,18 @@ private fun AgentsScreen(
             }
         }
 
-        // Bottom Ask Composer Bar wired to live /api/candidates + /api/send
+        // Bottom Ask Composer Bar WITH 📎 Image Attach + @ Machine Picker (matching Web App!)
         AskAgentsComposerDock(
             routing = ws.askRouting,
             candidates = ws.askCandidates,
             routeNote = ws.lastRouteNote,
-            onQueryChanged = { q -> bridge.fetchAskCandidates(q) },
+            remoteMachines = machines,
+            useImagesForRouting = host.appPrefs.useImagesForRouting && ws.decisionImagesAvailable,
+            bridge = bridge,
+            host = host,
+            onQueryChanged = { q, imgs, mach -> bridge.fetchAskCandidates(q, imgs, mach) },
             onClearCandidates = { bridge.clearAskCandidates() },
-            onSend = { prompt, cand -> bridge.sendAskQuery(prompt, cand) },
+            onSend = { prompt, cand, imgs, mach -> bridge.sendAskQuery(prompt, cand, imgs, mach) },
         )
     }
 }
@@ -1533,7 +1414,7 @@ private fun FilterChipPill(
     val p = LocalMeniscus.current
     val bg = if (active) p.commitPrimaryBg else p.surfaceCard
     val fg = if (active) p.commitPrimaryInk else p.ink
-    val rim = if (active) Color.Transparent else p.glassRim
+    val rim = if (active) Color.Transparent else p.line
 
     Row(
         modifier = modifier
@@ -1551,9 +1432,7 @@ private fun FilterChipPill(
                 painter = painterResource(harnessDrawableRes(harnessIcon)),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .size(15.dp)
-                    .clip(RoundedCornerShape(4.dp)),
+                modifier = Modifier.size(15.dp).clip(RoundedCornerShape(4.dp)),
             )
         }
         Text(
@@ -1594,22 +1473,9 @@ private fun NeedsInputCard(
             AgentBead(status = if (question.kind == "route") "route" else "blocked", size = 8.dp)
             HarnessLogoTile(harness = harness, size = 26.dp)
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = question.title.ifBlank { question.agent },
-                    color = p.ink,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(question.title.ifBlank { question.agent }, color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (question.agent.isNotBlank()) {
-                    Text(
-                        text = question.agent,
-                        color = p.inkMuted,
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Text(question.agent, color = p.inkMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (question.pane.isNotBlank()) {
@@ -1617,31 +1483,28 @@ private fun NeedsInputCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(p.surfaceElevated)
-                        .border(0.5.dp, p.glassRim, RoundedCornerShape(8.dp))
+                        .border(0.5.dp, p.line, RoundedCornerShape(8.dp))
                         .clickable { onOpenTerminal() }
                         .padding(horizontal = 9.dp, vertical = 5.dp),
                 ) {
                     Text("Open", color = p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-            Icon(
-                imageVector = Icons.Rounded.Close,
-                contentDescription = "Dismiss",
-                tint = p.inkMuted,
-                modifier = Modifier
-                    .size(18.dp)
-                    .clickable { onDismiss() },
-            )
+            Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = p.inkMuted, modifier = Modifier.size(18.dp).clickable { onDismiss() })
         }
 
         if (question.prompt.isNotBlank() && question.prompt != question.title) {
-            Text(
-                text = question.prompt,
-                color = p.ink.copy(alpha = 0.92f),
+            ReflexMarkdownText(
+                markdown = question.prompt,
+                textColor = p.ink.copy(alpha = 0.92f),
+                mutedColor = p.inkMuted,
+                codeBg = p.surfaceElevated,
+                codeFg = p.ink,
+                linkColor = p.toneWorking,
                 fontSize = 13.5.sp,
                 lineHeight = 19.sp,
-                maxLines = 5,
-                overflow = TextOverflow.Ellipsis,
+                compact = true,
+                maxCompactLines = 5,
             )
         }
 
@@ -1653,19 +1516,14 @@ private fun NeedsInputCard(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(11.dp))
                             .background(p.surfaceElevated)
-                            .border(0.75.dp, p.glassRim, RoundedCornerShape(11.dp))
+                            .border(0.75.dp, p.line, RoundedCornerShape(11.dp))
                             .clickable { onPickOption(opt) }
                             .padding(horizontal = 10.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
                         MeniscusKeyCapBadge(key = opt.key, tint = accentColor)
-                        Text(
-                            text = opt.label,
-                            color = p.ink,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                        Text(opt.label, color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -1683,6 +1541,7 @@ private fun AgentHierarchyRow(
 ) {
     val p = LocalMeniscus.current
     val indent = (depth * 18).dp
+    val titleScroll = rememberScrollState()
 
     Row(
         modifier = Modifier
@@ -1693,12 +1552,7 @@ private fun AgentHierarchyRow(
         horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         if (depth > 0) {
-            Text(
-                text = "↳",
-                color = p.inkDim,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-            )
+            Text("↳", color = p.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
 
         AgentBead(status = agent.status, size = 7.5.dp, pulseTrigger = agent.pulse)
@@ -1713,15 +1567,20 @@ private fun AgentHierarchyRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = agent.displayTitle,
-                    color = p.ink,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .horizontalFadeEdges(titleScroll, edgeWidth = 20.dp)
+                        .horizontalScroll(titleScroll),
+                ) {
+                    Text(
+                        text = agent.displayTitle,
+                        color = p.ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
                 agent.profile?.let { prof ->
                     ProfilePill(profile = prof, harness = agent.baseHarness)
                 }
@@ -1734,16 +1593,9 @@ private fun AgentHierarchyRow(
                 agent.repo.takeIf { it.isNotBlank() },
                 statusWord(agent.status),
             ).joinToString(" · ")
-            Text(
-                text = sub,
-                color = p.inkMuted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text(sub, color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
-        // Two-step close button (matches web/app.js armedClosePane)
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
@@ -1764,12 +1616,7 @@ private fun AgentHierarchyRow(
             }
         }
 
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = p.inkDim,
-            modifier = Modifier.size(18.dp),
-        )
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = p.inkDim, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -1778,20 +1625,40 @@ private fun AskAgentsComposerDock(
     routing: Boolean,
     candidates: List<AskCandidateModel>,
     routeNote: String?,
-    onQueryChanged: (String) -> Unit,
+    remoteMachines: List<String>,
+    useImagesForRouting: Boolean,
+    bridge: ReflexCoreBridge,
+    host: NativeHostActions,
+    onQueryChanged: (query: String, images: List<String>, machine: String?) -> Unit,
     onClearCandidates: () -> Unit,
-    onSend: (String, AskCandidateModel?) -> Unit,
+    onSend: (prompt: String, candidate: AskCandidateModel?, images: List<String>, machine: String?) -> Unit,
 ) {
     val p = LocalMeniscus.current
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
+    var attachedImages by remember { mutableStateOf<List<UploadedAttachment>>(emptyList()) }
+    var uploading by remember { mutableStateOf(false) }
+    var selectedMachine by remember { mutableStateOf<String?>(null) }
+    var showMachineMenu by remember { mutableStateOf(false) }
 
-    LaunchedEffect(query) {
-        if (query.trim().length < 2) {
+    LaunchedEffect(query, attachedImages, selectedMachine, useImagesForRouting) {
+        if (query.trim().length < 2 && attachedImages.isEmpty()) {
             onClearCandidates()
             return@LaunchedEffect
         }
         delay(350)
-        onQueryChanged(query)
+        val imgsForRouting = if (useImagesForRouting) attachedImages.take(4).map { it.path } else emptyList()
+        onQueryChanged(query, imgsForRouting, selectedMachine)
+    }
+
+    fun submitAsk(cand: AskCandidateModel? = null) {
+        if (query.isBlank() && attachedImages.isEmpty()) return
+        val prompt = query.trim()
+        val imgPaths = attachedImages.map { it.path }
+        val mach = selectedMachine
+        query = ""
+        attachedImages = emptyList()
+        onSend(prompt, cand, imgPaths, mach)
     }
 
     Column(
@@ -1802,27 +1669,21 @@ private fun AskAgentsComposerDock(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         // Live Ranked Candidates from /api/candidates
-        AnimatedVisibility(visible = candidates.isNotEmpty() && query.isNotBlank()) {
+        AnimatedVisibility(visible = candidates.isNotEmpty() && (query.isNotBlank() || attachedImages.isNotEmpty())) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(p.surfaceCard)
-                    .border(0.75.dp, p.glassRim, RoundedCornerShape(14.dp))
+                    .border(0.75.dp, p.line, RoundedCornerShape(14.dp))
                     .padding(vertical = 4.dp),
             ) {
                 candidates.take(4).forEachIndexed { idx, cand ->
-                    if (idx > 0) {
-                        HorizontalDivider(thickness = 0.5.dp, color = p.glassRim.copy(alpha = 0.4f))
-                    }
+                    if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = p.hair)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                val text = query.trim()
-                                query = ""
-                                onSend(text, cand)
-                            }
+                            .clickable { submitAsk(cand) }
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -1839,41 +1700,144 @@ private fun AskAgentsComposerDock(
                             "resume" -> "Resume"
                             else -> "Send"
                         }
-                        Text(
-                            text = "$actionLabel · ${cand.scorePct}%",
-                            color = p.toneWorking,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace,
-                        )
+                        Text("$actionLabel · ${cand.scorePct}%", color = p.toneWorking, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
                     }
                 }
             }
         }
 
-        // Pill input bar matching Web App
+        // Attached image thumbnails tray
+        if (attachedImages.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                attachedImages.forEachIndexed { idx, att ->
+                    Box(modifier = Modifier.size(50.dp)) {
+                        if (att.preview != null) {
+                            Image(
+                                bitmap = att.preview,
+                                contentDescription = att.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(0.75.dp, p.line, RoundedCornerShape(10.dp)),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(p.surfaceElevated),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.Image, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(17.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .clickable { attachedImages = attachedImages.filterIndexed { i, _ -> i != idx } },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Remove image", tint = Color.White, modifier = Modifier.size(10.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pill input bar matching Web App (`📎` + `@` + input + `↑`)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
                 .background(p.surfaceCard)
-                .border(0.75.dp, p.glassRim, RoundedCornerShape(22.dp)),
+                .border(0.75.dp, p.line, RoundedCornerShape(22.dp)),
         ) {
             if (routing) ThinkingLine()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 6.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Box(modifier = Modifier.weight(1f)) {
+                // 📎 Image attach button
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !uploading) {
+                            host.onPickImageForUpload { name, dataUrl, preview ->
+                                uploading = true
+                                scope.launch {
+                                    val path = bridge.uploadImage(name, dataUrl)
+                                    uploading = false
+                                    if (path != null) {
+                                        attachedImages = attachedImages + UploadedAttachment(path, name, preview)
+                                    }
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (uploading) {
+                        CircularProgressIndicator(color = p.toneWorking, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    } else {
+                        Icon(Icons.Rounded.AttachFile, contentDescription = "Attach image", tint = p.inkMuted, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                // @ Machine selector chip when remote machines exist
+                if (remoteMachines.isNotEmpty()) {
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selectedMachine != null) p.toneRemote.copy(alpha = 0.18f) else Color.Transparent)
+                                .clickable { showMachineMenu = true }
+                                .padding(horizontal = if (selectedMachine != null) 8.dp else 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AlternateEmail,
+                                contentDescription = "Target machine",
+                                tint = if (selectedMachine != null) p.toneRemote else p.inkMuted,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            selectedMachine?.let { m ->
+                                Text(m, color = p.toneRemote, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                        }
+                        DropdownMenu(expanded = showMachineMenu, onDismissRequest = { showMachineMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Any machine", fontWeight = if (selectedMachine == null) FontWeight.Bold else FontWeight.Normal) },
+                                onClick = { showMachineMenu = false; selectedMachine = null },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("This Mac", fontWeight = if (selectedMachine == "local") FontWeight.Bold else FontWeight.Normal) },
+                                onClick = { showMachineMenu = false; selectedMachine = "local" },
+                            )
+                            remoteMachines.forEach { m ->
+                                DropdownMenuItem(
+                                    text = { Text("@$m", fontWeight = if (selectedMachine == m) FontWeight.Bold else FontWeight.Normal) },
+                                    onClick = { showMachineMenu = false; selectedMachine = m },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
                     if (query.isEmpty()) {
-                        Text(
-                            text = "Ask your agents…",
-                            color = p.inkMuted,
-                            fontSize = 14.sp,
-                        )
+                        Text("Ask your agents…", color = p.inkMuted, fontSize = 14.sp)
                     }
                     BasicTextField(
                         value = query,
@@ -1882,29 +1846,18 @@ private fun AskAgentsComposerDock(
                         textStyle = TextStyle(color = p.ink, fontSize = 14.sp),
                         cursorBrush = SolidColor(p.toneWorking),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                if (query.isNotBlank()) {
-                                    val prompt = query.trim()
-                                    query = ""
-                                    onSend(prompt, null)
-                                }
-                            },
-                        ),
+                        keyboardActions = KeyboardActions(onSend = { submitAsk(null) }),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                val canSend = query.isNotBlank() && !routing
+
+                val canSend = (query.isNotBlank() || attachedImages.isNotEmpty()) && !routing
                 Box(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(if (canSend) p.commitPrimaryBg else p.surfaceElevated)
-                        .clickable(enabled = canSend) {
-                            val prompt = query.trim()
-                            query = ""
-                            onSend(prompt, null)
-                        },
+                        .clickable(enabled = canSend) { submitAsk(null) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -1930,7 +1883,7 @@ private fun AskAgentsComposerDock(
 }
 
 // ---------------------------------------------------------------------------
-// + New / Resume Session Bottom Sheet (1:1 Parity with Web App #newSheet)
+// + New / Resume Session Bottom Sheet
 // ---------------------------------------------------------------------------
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1954,11 +1907,7 @@ private fun NewOrResumeSessionSheet(
 
     LaunchedEffect(tab) {
         bridge.fetchConfig()
-        if (tab == "spawn") {
-            bridge.fetchFolders(folderQuery)
-        } else {
-            bridge.fetchRecentSessions(resumeQuery)
-        }
+        if (tab == "spawn") bridge.fetchFolders(folderQuery) else bridge.fetchRecentSessions(resumeQuery)
     }
 
     LaunchedEffect(folderQuery) {
@@ -1987,7 +1936,6 @@ private fun NewOrResumeSessionSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Segmented tabs: New Session | Resume Recent
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2007,12 +1955,7 @@ private fun NewOrResumeSessionSheet(
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = lbl,
-                            color = if (active) p.ink else p.inkMuted,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Text(lbl, color = if (active) p.ink else p.inkMuted, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -2029,7 +1972,7 @@ private fun NewOrResumeSessionSheet(
                         focusedTextColor = p.ink,
                         unfocusedTextColor = p.ink,
                         focusedBorderColor = p.toneWorking,
-                        unfocusedBorderColor = p.glassRim,
+                        unfocusedBorderColor = p.line,
                     ),
                 )
 
@@ -2063,7 +2006,7 @@ private fun NewOrResumeSessionSheet(
                         }
                         else -> {
                             folderList.forEachIndexed { idx, f ->
-                                if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = p.glassRim.copy(alpha = 0.4f))
+                                if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = p.hair)
                                 val sel = selectedFolder == f.path
                                 Column(
                                     modifier = Modifier
@@ -2092,10 +2035,12 @@ private fun NewOrResumeSessionSheet(
                     if (!presetHarness.isNullOrBlank() && presetHarness !in base) base.add(0, presetHarness)
                     base
                 }
+                val choiceScroll = rememberScrollState()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalFadeEdges(choiceScroll, edgeWidth = 22.dp)
+                        .horizontalScroll(choiceScroll),
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     choices.forEach { choice ->
@@ -2118,7 +2063,7 @@ private fun NewOrResumeSessionSheet(
                         focusedTextColor = p.ink,
                         unfocusedTextColor = p.ink,
                         focusedBorderColor = p.toneWorking,
-                        unfocusedBorderColor = p.glassRim,
+                        unfocusedBorderColor = p.line,
                     ),
                 )
 
@@ -2161,7 +2106,7 @@ private fun NewOrResumeSessionSheet(
                         focusedTextColor = p.ink,
                         unfocusedTextColor = p.ink,
                         focusedBorderColor = p.toneWorking,
-                        unfocusedBorderColor = p.glassRim,
+                        unfocusedBorderColor = p.line,
                     ),
                 )
 
@@ -2185,12 +2130,7 @@ private fun NewOrResumeSessionSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (recentFiltered.isEmpty() && stoppedFiltered.isEmpty()) {
-                        Text(
-                            text = "No recent sessions available to resume.",
-                            color = p.inkMuted,
-                            fontSize = 13.5.sp,
-                            modifier = Modifier.padding(vertical = 20.dp),
-                        )
+                        Text("No recent sessions available to resume.", color = p.inkMuted, fontSize = 13.5.sp, modifier = Modifier.padding(vertical = 20.dp))
                     }
                     recentFiltered.take(25).forEach { s ->
                         Row(
@@ -2204,14 +2144,7 @@ private fun NewOrResumeSessionSheet(
                                         "running" -> "attach"
                                         else -> "resume"
                                     }
-                                    bridge.resumeSession(
-                                        cwd = s.cwd,
-                                        kind = s.harness,
-                                        profile = s.profile,
-                                        sessionId = s.id,
-                                        mode = mode,
-                                        onPaneReady = onPaneOpened,
-                                    )
+                                    bridge.resumeSession(s.cwd, s.harness, s.profile, s.id, mode, onPaneReady = onPaneOpened)
                                 }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -2221,12 +2154,7 @@ private fun NewOrResumeSessionSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(s.title.ifBlank { s.folder.ifBlank { s.harness } }, color = p.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    text = listOfNotNull(
-                                        s.harness.takeIf { it.isNotBlank() },
-                                        s.profile,
-                                        s.folder.takeIf { it.isNotBlank() },
-                                        if (s.ageHours > 0) "${s.ageHours}h ago" else null,
-                                    ).joinToString(" · "),
+                                    text = listOfNotNull(s.harness.takeIf { it.isNotBlank() }, s.profile, s.folder.takeIf { it.isNotBlank() }, if (s.ageHours > 0) "${s.ageHours}h ago" else null).joinToString(" · "),
                                     color = p.inkMuted,
                                     fontSize = 11.5.sp,
                                     maxLines = 1,
@@ -2244,14 +2172,7 @@ private fun NewOrResumeSessionSheet(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(p.surfaceElevated)
                                     .clickable {
-                                        bridge.resumeSession(
-                                            cwd = s.cwd,
-                                            kind = s.harness,
-                                            profile = s.profile,
-                                            sessionId = s.session,
-                                            mode = if (s.session.isBlank()) "continue" else "",
-                                            onPaneReady = onPaneOpened,
-                                        )
+                                        bridge.resumeSession(s.cwd, s.harness, s.profile, s.session, if (s.session.isBlank()) "continue" else "", onPaneReady = onPaneOpened)
                                     }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2273,7 +2194,7 @@ private fun NewOrResumeSessionSheet(
 }
 
 // ---------------------------------------------------------------------------
-// PUSHED FULL-SCREEN SESSION / TERMINAL SCREEN (Not a bottom tab!)
+// PUSHED FULL-SCREEN SESSION / TERMINAL SCREEN
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -2284,23 +2205,29 @@ private fun SessionTerminalOverlay(
     postureState: FoldPostureState,
     bridge: ReflexCoreBridge,
     host: NativeHostActions,
-    showCornerFlicks: Boolean,
-    hardwareUppercase: Boolean,
     onSwitchPane: (String) -> Unit,
     onCloseOverlay: () -> Unit,
 ) {
     val p = LocalMeniscus.current
     val clipboard = LocalClipboardManager.current
+    val prefs = host.appPrefs
 
     var keyDeckVisible by remember { mutableStateOf(true) }
     var showSwitcher by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var showThemeMenu by remember { mutableStateOf(false) }
     var dictationState by remember { mutableStateOf(DictationState()) }
 
     val activeAgent = remember(ws.agents, paneId) { ws.agents.firstOrNull { it.id == paneId } }
     val title = activeAgent?.displayTitle ?: terminal.paneTitle.ifBlank { paneId }
     val harness = activeAgent?.baseHarness ?: terminal.harness
     val status = activeAgent?.status ?: if (terminal.connected) "working" else "idle"
+
+    fun pasteClipboard() {
+        clipboard.getText()?.text?.takeIf { it.isNotEmpty() }?.let { clip ->
+            bridge.sendTerminalInput(clip)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -2323,12 +2250,7 @@ private fun SessionTerminalOverlay(
                     .clickable { onCloseOverlay() },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = p.ink,
-                    modifier = Modifier.size(21.dp),
-                )
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = p.ink, modifier = Modifier.size(21.dp))
             }
 
             // Centered clickable title -> dropdown session switcher
@@ -2354,12 +2276,7 @@ private fun SessionTerminalOverlay(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 190.dp),
                         )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Switch session",
-                            tint = p.inkMuted,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Switch session", tint = p.inkMuted, modifier = Modifier.size(16.dp))
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2371,30 +2288,14 @@ private fun SessionTerminalOverlay(
                             terminal.connected -> "Live"
                             else -> "Offline"
                         }
-                        val meta = listOfNotNull(
-                            statusWord(status),
-                            activeAgent?.remoteHost,
-                            connText,
-                        ).joinToString(" · ")
-                        Text(
-                            text = meta,
-                            color = p.inkMuted,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        val meta = listOfNotNull(statusWord(status), activeAgent?.remoteHost, connText).joinToString(" · ")
+                        Text(meta, color = p.inkMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
-                DropdownMenu(
-                    expanded = showSwitcher,
-                    onDismissRequest = { showSwitcher = false },
-                ) {
+                DropdownMenu(expanded = showSwitcher, onDismissRequest = { showSwitcher = false }) {
                     if (ws.agents.isEmpty()) {
-                        DropdownMenuItem(
-                            text = { Text("No other live agents", color = p.inkMuted) },
-                            onClick = { showSwitcher = false },
-                        )
+                        DropdownMenuItem(text = { Text("No other live agents", color = p.inkMuted) }, onClick = { showSwitcher = false })
                     } else {
                         ws.agents.forEach { a ->
                             DropdownMenuItem(
@@ -2443,7 +2344,7 @@ private fun SessionTerminalOverlay(
                 )
             }
 
-            // More menu (Copy screen, Paste, Fit to phone, Show on Mac, Close session)
+            // More menu (Fit/Release, Terminal Theme picker, Copy screen, Paste, Show on Mac, Close session)
             Box {
                 Box(
                     modifier = Modifier
@@ -2455,7 +2356,7 @@ private fun SessionTerminalOverlay(
                     Icon(Icons.Rounded.MoreHoriz, contentDescription = "More options", tint = p.ink, modifier = Modifier.size(21.dp))
                 }
                 DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
-                    if (terminal.ownerLabel == "other") {
+                    if (!terminal.owns && (terminal.macOpen || terminal.observingOther)) {
                         DropdownMenuItem(
                             text = { Text("Fit terminal to phone") },
                             onClick = {
@@ -2463,15 +2364,23 @@ private fun SessionTerminalOverlay(
                                 bridge.takeTerminalOwnership()
                             },
                         )
-                    } else if (terminal.macOpen && terminal.ownerLabel == "phone") {
+                    } else if (terminal.macOpen && terminal.owns) {
                         DropdownMenuItem(
-                            text = { Text("Give size back to Mac") },
+                            text = { Text("Release size back to Mac") },
                             onClick = {
                                 showMoreMenu = false
                                 bridge.releaseTerminalOwnership()
                             },
                         )
                     }
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        text = { Text("Theme · ${prefs.terminalTheme}") },
+                        onClick = {
+                            showMoreMenu = false
+                            showThemeMenu = true
+                        },
+                    )
                     DropdownMenuItem(
                         leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         text = { Text("Copy screen") },
@@ -2486,9 +2395,7 @@ private fun SessionTerminalOverlay(
                         text = { Text("Paste clipboard") },
                         onClick = {
                             showMoreMenu = false
-                            clipboard.getText()?.text?.takeIf { it.isNotEmpty() }?.let { clip ->
-                                bridge.sendTerminalInput(clip)
-                            }
+                            pasteClipboard()
                         },
                     )
                     DropdownMenuItem(
@@ -2499,7 +2406,7 @@ private fun SessionTerminalOverlay(
                             bridge.focusAgentOnMac(paneId)
                         },
                     )
-                    HorizontalDivider(thickness = 0.5.dp, color = p.glassRim)
+                    HorizontalDivider(thickness = 0.5.dp, color = p.hair)
                     DropdownMenuItem(
                         leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = p.toneDanger, modifier = Modifier.size(18.dp)) },
                         text = { Text("Close session", color = p.toneDanger, fontWeight = FontWeight.SemiBold) },
@@ -2510,48 +2417,60 @@ private fun SessionTerminalOverlay(
                         },
                     )
                 }
+
+                // Terminal Theme picker dropdown (All 8 themes + Auto)
+                DropdownMenu(expanded = showThemeMenu, onDismissRequest = { showThemeMenu = false }) {
+                    TerminalThemes.allOptionNames.forEach { name ->
+                        val resolved = TerminalThemes.resolve(name, p.isDark)
+                        val selected = prefs.terminalTheme.equals(name, ignoreCase = true)
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(resolved.background)
+                                        .border(0.75.dp, p.line, RoundedCornerShape(5.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("A", color = resolved.swatchAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                                }
+                            },
+                            text = {
+                                Text(
+                                    text = if (selected) "✓ $name" else name,
+                                    color = if (selected) p.toneWorking else p.ink,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                )
+                            },
+                            onClick = {
+                                showThemeMenu = false
+                                host.onUpdatePrefs(prefs.copy(terminalTheme = name))
+                            },
+                        )
+                    }
+                }
             }
         }
 
-        // Optional clean ownership bar when Mac owns PTY size
-        if (terminal.ownerLabel == "other") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(p.surfaceElevated)
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Mac sized · ${terminal.cols}×${terminal.rows}",
-                    color = p.inkMuted,
-                    fontSize = 11.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-                Text(
-                    text = "Fit to phone",
-                    color = p.toneWorking,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { bridge.takeTerminalOwnership() }
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
-        }
+        HorizontalDivider(thickness = 0.75.dp, color = p.hair)
 
-        HorizontalDivider(thickness = 0.75.dp, color = p.glassRim.copy(alpha = 0.55f))
-
-        // Strictly Clipped Live Rust vt100 Terminal Viewport
+        // Live Rust vt100 + OptimisticEcho + GeistMono/JuliaMono/Nerd Terminal Canvas
         ReflexTerminalCanvas(
             snapshot = terminal,
+            themeName = prefs.terminalTheme,
+            fontSizeSp = prefs.terminalFontSize,
+            scaleObserver = prefs.scaleObserver,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .clipToBounds(),
+            onFontSizeChanged = { nextSize ->
+                host.onUpdatePrefs(prefs.copy(terminalFontSize = nextSize))
+            },
             onGridSizeChanged = { cols, rows -> bridge.resizeTerminal(cols, rows) },
+            onScrollOffsetChanged = { offset -> bridge.setTerminalScrollOffset(offset) },
+            onTakeOwnership = { bridge.takeTerminalOwnership() },
             onTapFocus = {
                 if (!terminal.connected && !terminal.connecting) {
                     bridge.selectAgentPane(paneId)
@@ -2559,7 +2478,7 @@ private fun SessionTerminalOverlay(
             },
         )
 
-        // Clean Nimvo KeyDeck
+        // Clean Nimvo KeyDeck (100% real working controls, fade-edge shortcuts, honors ALL Settings prefs)
         AnimatedVisibility(visible = keyDeckVisible) {
             ReflexKeyDeck(
                 mode = KeyDeckMode.TERMINAL,
@@ -2568,8 +2487,12 @@ private fun SessionTerminalOverlay(
                 customShortcuts = ws.customShortcuts,
                 dictation = dictationState,
                 micPassthroughLive = false,
-                showCornerFlicks = showCornerFlicks,
-                hardwareUppercaseClamshell = hardwareUppercase,
+                keyboardScale = prefs.keyboardScale,
+                keyCalloutPopup = prefs.keyCalloutPopup,
+                hapticsEnabled = prefs.haptics,
+                keyRepeatEnabled = prefs.keyRepeat,
+                showCornerFlicks = prefs.cornerFlicks,
+                hardwareUppercaseClamshell = prefs.hardwareUppercase,
                 onEmitOutput = { label, encoded, _ ->
                     bridge.sendTerminalInput(encoded, label)
                 },
@@ -2577,6 +2500,7 @@ private fun SessionTerminalOverlay(
                     val payload = sc.steps.joinToString("")
                     bridge.sendTerminalInput(payload, sc.label)
                 },
+                onPasteClipboard = { pasteClipboard() },
                 onAddShortcut = { bridge.addCustomShortcut(it) },
                 onStartDictation = {
                     host.onStartVoiceDictation { spoken ->
@@ -2598,10 +2522,7 @@ private fun SessionTerminalOverlay(
                     bridge.commitDictationToTerminal(text, sendReturn)
                 },
                 onCycleDictationLanguage = {
-                    val next = when (dictationState.language) {
-                        "English" -> "Auto"
-                        else -> "English"
-                    }
+                    val next = if (dictationState.language == "English") "Auto" else "English"
                     dictationState = dictationState.copy(language = next)
                 },
                 onToggleMacMic = {
@@ -2613,1641 +2534,5 @@ private fun SessionTerminalOverlay(
                 onToggleTrackpadOrDismiss = { keyDeckVisible = false },
             )
         }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 2. FEED SCREEN (Strict Column Layout — Zero Overlapping Elements!)
-// ---------------------------------------------------------------------------
-
-private enum class FeedFilter(val label: String) {
-    ALL("All"),
-    ASKING("Needs you"),
-    UNREAD("Unread"),
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun FeedScreen(
-    items: List<FeedItemModel>,
-    bridge: ReflexCoreBridge,
-    onPlayNativeVideo: (FeedItemModel) -> Unit,
-    onOpenAgentTerminal: (String) -> Unit,
-) {
-    val p = LocalMeniscus.current
-    val scope = rememberCoroutineScope()
-    var filter by remember { mutableStateOf(FeedFilter.ALL) }
-    var repliesSheetPostId by remember { mutableStateOf<String?>(null) }
-    var replyDraft by remember { mutableStateOf("") }
-
-    val filtered = remember(items, filter) {
-        when (filter) {
-            FeedFilter.ALL -> items
-            FeedFilter.ASKING -> items.filter { it.isActionableAsk }
-            FeedFilter.UNREAD -> items.filter { it.unread }
-        }
-    }
-
-    val pagerState = rememberPagerState(pageCount = { filtered.size.coerceAtLeast(1) })
-    val currentPost = filtered.getOrNull(pagerState.currentPage)
-
-    LaunchedEffect(currentPost?.id) {
-        currentPost?.let { post ->
-            if (post.unread) bridge.markFeedRead(post.id)
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(p.canvasBg),
-    ) {
-        // Segmented story progress bar (tight top padding)
-        if (filtered.isNotEmpty()) {
-            val shownBars = filtered.size.coerceAtMost(24)
-            val activeBar = if (filtered.size <= 24) pagerState.currentPage else {
-                ((pagerState.currentPage.toFloat() / filtered.size.coerceAtLeast(1)) * shownBars).toInt().coerceIn(0, shownBars - 1)
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                repeat(shownBars) { idx ->
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(2.5.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    idx == activeBar -> p.ink
-                                    idx < activeBar -> p.ink.copy(alpha = 0.45f)
-                                    else -> p.ink.copy(alpha = 0.16f)
-                                },
-                            ),
-                    )
-                }
-            }
-        }
-
-        // Compact Top HUD Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = if (filtered.isEmpty()) "0 / 0" else "${pagerState.currentPage + 1} / ${filtered.size}",
-                color = p.inkMuted,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.SemiBold,
-            )
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                FeedFilter.entries.forEach { f ->
-                    FilterChipPill(
-                        label = f.label,
-                        active = filter == f,
-                        onClick = {
-                            filter = f
-                            scope.launch { pagerState.scrollToPage(0) }
-                        },
-                    )
-                }
-            }
-
-            if (filtered.size > 1) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(p.surfaceCard)
-                        .clickable(enabled = pagerState.currentPage > 0) {
-                            scope.launch { pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0)) }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous", tint = p.ink, modifier = Modifier.size(18.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(p.surfaceCard)
-                        .clickable(enabled = pagerState.currentPage < filtered.lastIndex) {
-                            scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(filtered.lastIndex)) }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next", tint = p.ink, modifier = Modifier.size(18.dp))
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(p.surfaceCard)
-                    .clickable { bridge.refreshNow() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh feed", tint = p.inkMuted, modifier = Modifier.size(16.dp))
-            }
-        }
-
-        // Main Content Viewport (Strictly bounded — NEVER overlaps footer!)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clipToBounds(),
-        ) {
-            if (filtered.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(Icons.Rounded.SmartDisplay, contentDescription = null, tint = p.inkDim, modifier = Modifier.size(40.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = if (items.isEmpty()) "No feed updates yet" else "No matching feed posts",
-                        color = p.ink,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Agent discoveries, decisions, screenshots, and reels appear here live.",
-                        color = p.inkMuted,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            } else {
-                VerticalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
-                ) { pageIdx ->
-                    val post = filtered.getOrNull(pageIdx) ?: return@VerticalPager
-                    FeedPostCardBody(
-                        post = post,
-                        bridge = bridge,
-                        onPlayVideo = { onPlayNativeVideo(post) },
-                        onSelectOption = { opt -> bridge.replyFeed(post.id, opt.label, opt.key) },
-                    )
-                }
-            }
-        }
-
-        // Strictly Separated Footer (Author Row + Inline Reply Pill)
-        if (currentPost != null) {
-            HorizontalDivider(thickness = 0.75.dp, color = p.glassRim.copy(alpha = 0.55f))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(p.surfaceCard)
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .imePadding(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                // Author row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    HarnessLogoTile(
-                        harness = currentPost.authorKind.ifBlank { currentPost.author },
-                        size = 24.dp,
-                        cornerRadius = 7.dp,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "@${currentPost.author}",
-                            color = p.ink,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val meta = listOfNotNull(
-                            currentPost.project.takeIf { it.isNotBlank() },
-                            currentPost.machineName,
-                            currentPost.timestamp.takeIf { it.isNotBlank() },
-                        ).joinToString(" · ")
-                        if (meta.isNotBlank()) {
-                            Text(
-                                text = meta,
-                                color = p.inkMuted,
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-
-                    // Open agent terminal button
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(p.surfaceElevated)
-                            .border(0.75.dp, p.glassRim, RoundedCornerShape(999.dp))
-                            .clickable {
-                                bridge.openFeedAuthor(currentPost.id) { pane ->
-                                    onOpenAgentTerminal(pane)
-                                }
-                            }
-                            .padding(horizontal = 11.dp, vertical = 6.dp),
-                    ) {
-                        Text("Open", color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    // Replies pill
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(p.surfaceElevated)
-                            .border(0.75.dp, p.glassRim, RoundedCornerShape(999.dp))
-                            .clickable { repliesSheetPostId = currentPost.id }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = "Replies", tint = p.inkMuted, modifier = Modifier.size(14.dp))
-                        Text("${currentPost.replies.size}", color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                // Inline reply input pill
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(p.surfaceElevated)
-                        .border(0.75.dp, p.glassRim, RoundedCornerShape(999.dp))
-                        .padding(start = 14.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (replyDraft.isEmpty()) {
-                            Text(
-                                text = "Reply to ${currentPost.author}…",
-                                color = p.inkMuted,
-                                fontSize = 13.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        BasicTextField(
-                            value = replyDraft,
-                            onValueChange = { replyDraft = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = p.ink, fontSize = 13.5.sp),
-                            cursorBrush = SolidColor(p.toneWorking),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(
-                                onSend = {
-                                    if (replyDraft.isNotBlank()) {
-                                        bridge.replyFeed(currentPost.id, replyDraft)
-                                        replyDraft = ""
-                                    }
-                                },
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    val canReply = replyDraft.isNotBlank()
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(if (canReply) p.toneWorking else Color.Transparent)
-                            .clickable(enabled = canReply) {
-                                bridge.replyFeed(currentPost.id, replyDraft)
-                                replyDraft = ""
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "Send reply",
-                            tint = if (canReply) Color.White else p.inkDim,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    // Replies ModalBottomSheet
-    val sheetPost = remember(items, repliesSheetPostId) {
-        repliesSheetPostId?.let { id -> items.firstOrNull { it.id == id } }
-    }
-    if (sheetPost != null) {
-        FeedRepliesSheet(
-            post = sheetPost,
-            onDismiss = { repliesSheetPostId = null },
-            onSendReply = { text -> bridge.replyFeed(sheetPost.id, text) },
-        )
-    }
-}
-
-@Composable
-private fun FeedPostCardBody(
-    post: FeedItemModel,
-    bridge: ReflexCoreBridge,
-    onPlayVideo: () -> Unit,
-    onSelectOption: (FeedOptionModel) -> Unit,
-) {
-    val p = LocalMeniscus.current
-    val firstImg = post.firstImage
-    val hasVideo = post.videoPath != null
-
-    var loadedBitmap by remember(firstImg?.path, firstImg?.machine) { mutableStateOf<ImageBitmap?>(null) }
-    var imageLoading by remember(firstImg?.path, firstImg?.machine) { mutableStateOf(firstImg != null) }
-
-    LaunchedEffect(firstImg?.path, firstImg?.machine) {
-        if (firstImg == null) {
-            loadedBitmap = null
-            imageLoading = false
-            return@LaunchedEffect
-        }
-        imageLoading = true
-        loadedBitmap = bridge.loadMediaBitmap(firstImg.path, firstImg.machine)
-        imageLoading = false
-    }
-
-    val kindTone = when (post.kind.lowercase()) {
-        "ask", "decision", "blocker" -> p.toneBlocked
-        "discovery", "review" -> p.toneRoute
-        else -> p.toneWorking
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Visual media stage (image or video)
-        if (firstImg != null || hasVideo) {
-            val mediaShape = RoundedCornerShape(16.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 200.dp, max = 380.dp)
-                    .clip(mediaShape)
-                    .background(if (p.isDark) Color(0xFF0E1017) else Color(0xFFE7E9F2))
-                    .border(0.75.dp, p.glassRim, mediaShape)
-                    .clickable(enabled = hasVideo) { onPlayVideo() },
-                contentAlignment = Alignment.Center,
-            ) {
-                when {
-                    loadedBitmap != null -> {
-                        Image(
-                            bitmap = loadedBitmap!!,
-                            contentDescription = firstImg?.displayPath ?: post.title,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    imageLoading -> {
-                        CircularProgressIndicator(color = p.toneWorking, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
-                    }
-                    hasVideo -> {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(24.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(p.toneWorking),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play HDR video", tint = Color.White, modifier = Modifier.size(32.dp))
-                            }
-                            Text("Play HDR video reel", color = p.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-                if (hasVideo && loadedBitmap != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(30.dp))
-                    }
-                }
-            }
-        }
-
-        // Clean Text / Decision Card
-        val cardShape = RoundedCornerShape(18.dp)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(cardShape)
-                .background(p.surfaceCard)
-                .border(
-                    width = if (post.isActionableAsk) 1.25.dp else 0.75.dp,
-                    color = if (post.isActionableAsk) kindTone.copy(alpha = 0.5f) else p.glassRim.copy(alpha = 0.7f),
-                    shape = cardShape,
-                )
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(kindTone.copy(alpha = 0.16f))
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = post.kind.uppercase(Locale.US),
-                        color = kindTone,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp,
-                    )
-                }
-                if (post.status == "resolved") {
-                    Text("Resolved", color = p.toneDone, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-                if (post.project.isNotBlank()) {
-                    Text(
-                        text = post.project,
-                        color = p.inkMuted,
-                        fontSize = 11.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            if (post.title.isNotBlank()) {
-                Text(
-                    text = post.title,
-                    color = p.ink,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 23.sp,
-                )
-            }
-
-            if (post.summary.isNotBlank()) {
-                Text(
-                    text = post.summary,
-                    color = p.ink.copy(alpha = 0.9f),
-                    fontSize = 14.sp,
-                    lineHeight = 21.sp,
-                )
-            }
-
-            if (post.options.isNotEmpty()) {
-                Spacer(Modifier.height(2.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    post.options.forEach { opt ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(p.surfaceElevated)
-                                .border(0.75.dp, p.glassRim, RoundedCornerShape(12.dp))
-                                .clickable { onSelectOption(opt) }
-                                .padding(horizontal = 11.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            MeniscusKeyCapBadge(key = opt.key, tint = kindTone)
-                            Text(opt.label, color = p.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun FeedRepliesSheet(
-    post: FeedItemModel,
-    onDismiss: () -> Unit,
-    onSendReply: (String) -> Unit,
-) {
-    val p = LocalMeniscus.current
-    var draft by remember { mutableStateOf("") }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = p.surfaceCard,
-        contentColor = p.ink,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "Replies (${post.replies.size})",
-                color = p.ink,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 300.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (post.replies.isEmpty()) {
-                    Text("No replies yet. Write a response below.", color = p.inkMuted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
-                } else {
-                    post.replies.forEach { r ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(p.surfaceElevated)
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(r.authorLabel, color = p.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                                Text(r.timeAgo, color = p.inkMuted, fontSize = 11.sp)
-                            }
-                            Text(r.text, color = p.ink.copy(alpha = 0.9f), fontSize = 13.5.sp, lineHeight = 19.sp)
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    placeholder = { Text("Add a reply…", fontSize = 13.sp) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = p.ink,
-                        unfocusedTextColor = p.ink,
-                        focusedBorderColor = p.toneWorking,
-                        unfocusedBorderColor = p.glassRim,
-                    ),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(if (draft.isNotBlank()) p.toneWorking else p.surfaceElevated)
-                        .clickable(enabled = draft.isNotBlank()) {
-                            onSendReply(draft)
-                            draft = ""
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Send",
-                        tint = if (draft.isNotBlank()) Color.White else p.inkDim,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 3. MACS / DESKTOPS SCREEN (Live /api/desktops + Embedded voxl + Phone Share)
-// ---------------------------------------------------------------------------
-
-@Composable
-private fun DesktopsScreen(
-    ws: WorkspaceSnapshot,
-    host: NativeHostActions,
-    bridge: ReflexCoreBridge,
-) {
-    val p = LocalMeniscus.current
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item(key = "header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text("Macs", color = p.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = ws.hostLabel.ifBlank { "Tailscale" },
-                        color = p.inkMuted,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(p.surfaceCard)
-                        .border(0.75.dp, p.glassRim, CircleShape)
-                        .clickable { bridge.refreshNow() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh desktops", tint = p.inkMuted, modifier = Modifier.size(17.dp))
-                }
-            }
-        }
-
-        if (ws.desktops.isEmpty()) {
-            item(key = "no-desktops") {
-                val shape = RoundedCornerShape(16.dp)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(shape)
-                        .background(p.surfaceCard)
-                        .border(0.75.dp, p.glassRim, shape)
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text("No Macs available yet", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "Make sure Reflex is running on your Mac over Tailscale, then pull or tap refresh.",
-                        color = p.inkMuted,
-                        fontSize = 13.sp,
-                    )
-                }
-            }
-        } else {
-            items(ws.desktops, key = { it.id }) { machine ->
-                val starting = machine.id in ws.startingDesktopIds || machine.phase == "starting"
-                val running = machine.phase == "running"
-                val shape = RoundedCornerShape(16.dp)
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(shape)
-                        .background(p.surfaceCard)
-                        .border(
-                            width = if (running) 1.25.dp else 0.75.dp,
-                            color = if (running) p.toneDone.copy(alpha = 0.55f) else p.glassRim.copy(alpha = 0.7f),
-                            shape = shape,
-                        )
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(p.surfaceElevated),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.DesktopMac, contentDescription = null, tint = if (running) p.toneDone else p.ink, modifier = Modifier.size(20.dp))
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(machine.name, color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (machine.local) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(p.toneWorking.copy(alpha = 0.16f))
-                                            .padding(horizontal = 6.dp, vertical = 1.dp),
-                                    ) {
-                                        Text("Host", color = p.toneWorking, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                            val statusText = when {
-                                starting -> "Starting voxl…"
-                                running -> listOfNotNull(
-                                    "Streaming",
-                                    if (machine.viewers > 0) "${machine.viewers} viewer${if (machine.viewers == 1) "" else "s"}" else null,
-                                    machine.model,
-                                ).joinToString(" · ")
-                                !machine.online -> "Offline"
-                                !machine.voxlInstalled -> "voxl not installed"
-                                else -> listOfNotNull(
-                                    "Ready",
-                                    machine.model ?: machine.os,
-                                    machine.voxlVersion?.let { "voxl $it" },
-                                ).joinToString(" · ")
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                AgentBead(
-                                    status = when {
-                                        running -> "done"
-                                        starting -> "blocked"
-                                        !machine.online -> "idle"
-                                        else -> "working"
-                                    },
-                                    size = 6.dp,
-                                )
-                                Text(statusText, color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-
-                    if (!machine.error.isNullOrBlank()) {
-                        Text(machine.error, color = p.toneDanger, fontSize = 12.sp)
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val canConnect = machine.online && machine.voxlInstalled && !starting
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (canConnect) p.toneWorking else p.surfaceElevated)
-                                .clickable(enabled = canConnect) {
-                                    bridge.startAndConnectDesktop(machine.id, machine.name)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = when {
-                                    starting -> "Starting…"
-                                    running -> "Open Desktop"
-                                    else -> "Connect"
-                                },
-                                color = if (canConnect) Color.White else p.inkDim,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        if (running) {
-                            Box(
-                                modifier = Modifier
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(p.toneDanger.copy(alpha = 0.16f))
-                                    .border(0.75.dp, p.toneDanger.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                                    .clickable { bridge.stopDesktop(machine.id) }
-                                    .padding(horizontal = 16.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("Stop", color = p.toneDanger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // This Phone (Native Android Screen Share & Remote Control Card)
-        item(key = "this-phone-card") {
-            val shape = RoundedCornerShape(16.dp)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(shape)
-                    .background(p.surfaceCard)
-                    .border(
-                        width = if (host.isSharing) 1.25.dp else 0.75.dp,
-                        color = if (host.isSharing) p.toneDone.copy(alpha = 0.55f) else p.glassRim.copy(alpha = 0.7f),
-                        shape = shape,
-                    )
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(p.surfaceElevated),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhoneAndroid,
-                            contentDescription = null,
-                            tint = if (host.isSharing) p.toneDone else p.ink,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("This Phone (Screen Share)", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = when {
-                                host.isSharing && host.shareJoined -> "Viewer connected · sharing live"
-                                host.isSharing -> "Waiting for viewer on Mac"
-                                else -> "Stream this Android screen to your Mac"
-                            },
-                            color = if (host.isSharing) p.toneDone else p.inkMuted,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-
-                if (host.isSharing) {
-                    val code = host.shareCode
-                    if (!host.shareJoined && !code.isNullOrBlank() && code.length == 8) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(p.surfaceElevated)
-                                .padding(vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text("PAIRING PIN", color = p.inkMuted, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                            Text(
-                                text = code.chunked(4).joinToString(" "),
-                                color = p.toneWorking,
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                letterSpacing = 2.sp,
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(p.toneDanger.copy(alpha = 0.18f))
-                            .border(0.75.dp, p.toneDanger.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                            .clickable { host.onStopSharing() },
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.StopCircle, contentDescription = null, tint = p.toneDanger, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text("Stop sharing", color = p.toneDanger, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(p.toneWorking)
-                                .clickable { host.onScanShareQr() },
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Scan to share", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(p.surfaceElevated)
-                                .border(0.75.dp, p.glassRim, RoundedCornerShape(10.dp))
-                                .clickable { host.onShareWithPin() },
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.Pin, contentDescription = null, tint = p.ink, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share with PIN", color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-
-                // Accessibility readiness status row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(p.surfaceElevated)
-                        .clickable { host.onOpenAccessibilitySettings() }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AccessibilityNew,
-                        contentDescription = null,
-                        tint = if (host.accessibilityReady) p.toneDone else p.inkMuted,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Remote touch control (Accessibility)", color = p.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                        Text(
-                            text = if (host.accessibilityReady) "Enabled — Mac can tap & type on this phone" else "Tap to enable in Android Accessibility settings",
-                            color = if (host.accessibilityReady) p.toneDone else p.inkMuted,
-                            fontSize = 11.sp,
-                        )
-                    }
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = p.inkDim, modifier = Modifier.size(17.dp))
-                }
-            }
-        }
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun EmbeddedDesktopViewer(
-    url: String,
-    machineName: String,
-    machineId: String?,
-    chromeClientFactory: () -> WebChromeClient,
-    onBack: () -> Unit,
-    onStop: (String) -> Unit,
-) {
-    val p = LocalMeniscus.current
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    with(settings) {
-                        userAgentString += " ReflexAndroid"
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        mediaPlaybackRequiresUserGesture = false
-                    }
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
-                    webViewClient = WebViewClient()
-                    webChromeClient = chromeClientFactory()
-                    loadUrl(url)
-                }
-            },
-            update = { view ->
-                if (view.url != url && !url.isBlank()) {
-                    view.loadUrl(url)
-                }
-            },
-            onRelease = { view ->
-                view.stopLoading()
-                view.loadUrl("about:blank")
-                view.destroy()
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-
-        // Sleek floating top-left Back pill
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(12.dp)
-                .meniscusGlass(
-                    shape = RoundedCornerShape(999.dp),
-                    fill = Color(0xC012141B),
-                    elevation = 10.dp,
-                )
-                .clickable { onBack() }
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Disconnect view", tint = Color.White, modifier = Modifier.size(16.dp))
-            Text(machineName, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-        }
-
-        if (!machineId.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp)
-                    .meniscusGlass(
-                        shape = RoundedCornerShape(999.dp),
-                        fill = Color(0xC032161C),
-                        borderColor = p.toneDanger.copy(alpha = 0.5f),
-                        elevation = 10.dp,
-                    )
-                    .clickable { onStop(machineId) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-            ) {
-                Text("Stop stream", color = Color(0xFFFFA4AB), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 4. PROFILES SCREEN (Live GET /api/profiles matching frontend/src/Profiles.tsx)
-// ---------------------------------------------------------------------------
-
-@Composable
-private fun ProfilesScreen(
-    ws: WorkspaceSnapshot,
-    bridge: ReflexCoreBridge,
-    onLaunchProfile: (String) -> Unit,
-) {
-    val p = LocalMeniscus.current
-
-    LaunchedEffect(Unit) {
-        if (ws.profiles.isEmpty() && !ws.profilesLoading) {
-            bridge.fetchProfiles()
-        }
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item(key = "profiles-header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text("Profiles", color = p.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text("Live account usage & sync status", color = p.inkMuted, fontSize = 12.sp)
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(p.surfaceCard)
-                        .border(0.75.dp, p.glassRim, RoundedCornerShape(999.dp))
-                        .clickable(enabled = !ws.profilesLoading) { bridge.fetchProfiles() }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                ) {
-                    Text(
-                        text = if (ws.profilesLoading) "Loading…" else "Refresh",
-                        color = if (ws.profilesLoading) p.inkMuted else p.ink,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
-
-        if (!ws.profilesError.isNullOrBlank()) {
-            item(key = "profiles-error") {
-                Text(
-                    text = "Couldn't refresh profiles: ${ws.profilesError}",
-                    color = p.toneDanger,
-                    fontSize = 13.sp,
-                )
-            }
-        }
-
-        if (ws.profilesLoading && ws.profiles.isEmpty()) {
-            item(key = "profiles-loading") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(color = p.toneWorking, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text("Loading profiles…", color = p.inkMuted, fontSize = 13.5.sp)
-                }
-            }
-        } else if (ws.profiles.isEmpty()) {
-            item(key = "profiles-empty") {
-                val shape = RoundedCornerShape(16.dp)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(shape)
-                        .background(p.surfaceCard)
-                        .border(0.75.dp, p.glassRim, shape)
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text("No profiles found", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "No Claude, Codex, or Antigravity profiles are configured on this Mac yet.",
-                        color = p.inkMuted,
-                        fontSize = 13.sp,
-                    )
-                }
-            }
-        } else {
-            items(ws.profiles, key = { it.name }) { profile ->
-                ProfileUsageCard(
-                    profile = profile,
-                    onStartSession = { onLaunchProfile(profile.name) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProfileUsageCard(
-    profile: ProfileModel,
-    onStartSession: () -> Unit,
-) {
-    val p = LocalMeniscus.current
-    val shape = RoundedCornerShape(16.dp)
-    val hasWarning = profile.warning || profile.behindMachines.isNotEmpty() || profile.usageStale || profile.windows.isEmpty()
-
-    val tokenLife = remember(profile.tokenExpiresMs) {
-        val exp = profile.tokenExpiresMs ?: return@remember null
-        val mins = ((exp - System.currentTimeMillis()) / 60_000L).toInt()
-        when {
-            mins < 0 -> "token expired"
-            mins < 60 -> "token ${mins}m left"
-            mins < 2880 -> "token ${mins / 60}h left"
-            else -> "token ${mins / 1440}d left"
-        }
-    }
-    val subtitle = listOfNotNull(profile.plan, tokenLife).joinToString(" · ")
-        .ifBlank { if (hasWarning) "Check usage" else "Signed in" }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(p.surfaceCard)
-            .border(0.75.dp, p.glassRim.copy(alpha = 0.7f), shape)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            HarnessLogoTile(harness = profile.harness, size = 34.dp, cornerRadius = 9.dp)
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = profile.name,
-                        color = p.ink,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (profile.isDefault) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(p.toneWorking.copy(alpha = 0.16f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        ) {
-                            Text("Default", color = p.toneWorking, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-                Text(
-                    text = subtitle,
-                    color = if (hasWarning) p.toneBlocked else p.inkMuted,
-                    fontSize = 12.sp,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(p.surfaceElevated)
-                    .border(0.75.dp, p.glassRim, RoundedCornerShape(999.dp))
-                    .clickable { onStartSession() }
-                    .padding(horizontal = 11.dp, vertical = 6.dp),
-            ) {
-                Text("New", color = p.toneWorking, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        if (!profile.refreshOwner.isNullOrBlank()) {
-            Text(
-                text = "Refresh owner · ${profile.refreshOwner}",
-                color = p.inkMuted,
-                fontSize = 11.5.sp,
-            )
-        }
-
-        if (profile.windows.isEmpty()) {
-            Text("Usage unavailable", color = p.inkDim, fontSize = 12.sp)
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                profile.windows.forEach { w ->
-                    val pct = w.percent.coerceIn(0, 100)
-                    val barColor = when {
-                        pct >= 90 -> p.toneDanger
-                        pct >= 70 -> p.toneBlocked
-                        else -> p.toneWorking
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(w.label.ifBlank { "Quota" }, color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            Text(
-                                text = "$pct% used",
-                                color = p.ink,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape)
-                                .background(p.surfaceElevated),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(pct / 100f)
-                                    .clip(CircleShape)
-                                    .background(barColor),
-                            )
-                        }
-                        if (w.resetsAtMs != null && pct > 0) {
-                            Text(
-                                text = "Resets ${formatShortTimestamp(w.resetsAtMs)}",
-                                color = p.inkDim,
-                                fontSize = 11.sp,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (profile.currentMachines.isNotEmpty() || profile.behindMachines.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                profile.currentMachines.forEach { m ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(p.toneDone.copy(alpha = 0.14f))
-                            .padding(horizontal = 7.dp, vertical = 3.dp),
-                    ) {
-                        Text("✓ $m", color = p.toneDone, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-                profile.behindMachines.forEach { m ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(p.toneBlocked.copy(alpha = 0.16f))
-                            .padding(horizontal = 7.dp, vertical = 3.dp),
-                    ) {
-                        Text("⚠ $m · Behind", color = p.toneBlocked, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun formatShortTimestamp(epochMs: Long): String =
-    SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(epochMs))
-
-// ---------------------------------------------------------------------------
-// 5. SETTINGS SCREEN
-// ---------------------------------------------------------------------------
-
-@Composable
-private fun SettingsScreen(
-    ws: WorkspaceSnapshot,
-    host: NativeHostActions,
-    themeMode: MeniscusThemeMode,
-    onThemeChange: (MeniscusThemeMode) -> Unit,
-    showCornerFlicks: Boolean,
-    onShowCornerFlicksChange: (Boolean) -> Unit,
-    hardwareUppercase: Boolean,
-    onHardwareUppercaseChange: (Boolean) -> Unit,
-) {
-    val p = LocalMeniscus.current
-    val cardShape = RoundedCornerShape(16.dp)
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item(key = "settings-header") {
-            Text("Settings", color = p.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        }
-
-        // Paired Mac card
-        item(key = "paired-mac") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(p.surfaceCard)
-                    .border(0.75.dp, p.glassRim.copy(alpha = 0.7f), cardShape)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AgentBead(status = if (ws.connected) "done" else "idle", size = 8.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Paired Mac", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = host.pairedOrigin?.removePrefix("https://") ?: "Not paired",
-                            color = p.inkMuted,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    SettingsActionPill("Scan QR", Icons.Rounded.QrCodeScanner, host.onScanPairQr, Modifier.weight(1f))
-                    SettingsActionPill("QR Image", Icons.Rounded.Image, host.onOpenQrImage, Modifier.weight(1f))
-                    SettingsActionPill("Paste Link", Icons.Rounded.Link, host.onPastePairLink, Modifier.weight(1f))
-                }
-            }
-        }
-
-        // Appearance selector
-        item(key = "appearance") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(p.surfaceCard)
-                    .border(0.75.dp, p.glassRim.copy(alpha = 0.7f), cardShape)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("Appearance", color = p.ink, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(p.surfaceElevated)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    listOf(
-                        MeniscusThemeMode.SYSTEM to "System",
-                        MeniscusThemeMode.DARK to "Dark",
-                        MeniscusThemeMode.LIGHT to "Light",
-                    ).forEach { (m, label) ->
-                        val active = themeMode == m
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (active) p.surfaceCard else Color.Transparent)
-                                .clickable { onThemeChange(m) }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (active) p.ink else p.inkMuted,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Notifications & Phone Control
-        item(key = "notifications-control") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(p.surfaceCard)
-                    .border(0.75.dp, p.glassRim.copy(alpha = 0.7f), cardShape),
-            ) {
-                SettingsToggleRow(
-                    title = "Background alerts",
-                    subtitle = "Notify when agents need input or post to Feed",
-                    checked = host.alertsEnabled,
-                    onCheckedChange = { host.onToggleAlerts() },
-                )
-                HorizontalDivider(thickness = 0.75.dp, color = p.glassRim.copy(alpha = 0.45f))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { host.onOpenAccessibilitySettings() }
-                        .padding(horizontal = 14.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(Icons.Rounded.AccessibilityNew, contentDescription = null, tint = if (host.accessibilityReady) p.toneDone else p.inkMuted, modifier = Modifier.size(19.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Phone Accessibility control", color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text(
-                            text = if (host.accessibilityReady) "Active" else "Off — tap to open Android settings",
-                            color = if (host.accessibilityReady) p.toneDone else p.inkMuted,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = p.inkDim, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-
-        // KeyDeck preferences
-        item(key = "keydeck-prefs") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(p.surfaceCard)
-                    .border(0.75.dp, p.glassRim.copy(alpha = 0.7f), cardShape),
-            ) {
-                SettingsToggleRow(
-                    title = "Corner flick hints",
-                    subtitle = "Show subtle secondary symbol labels on key corners",
-                    checked = showCornerFlicks,
-                    onCheckedChange = onShowCornerFlicksChange,
-                )
-                HorizontalDivider(thickness = 0.75.dp, color = p.glassRim.copy(alpha = 0.45f))
-                SettingsToggleRow(
-                    title = "Clamshell uppercase keycaps",
-                    subtitle = "Match MacBook hardware keycaps on foldables & landscape",
-                    checked = hardwareUppercase,
-                    onCheckedChange = onHardwareUppercaseChange,
-                )
-            }
-        }
-
-        // Classic Web App Fallback + Rust Core Info
-        item(key = "classic-and-core") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(p.surfaceCard)
-                    .border(0.75.dp, p.glassRim.copy(alpha = 0.7f), cardShape),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { host.onSwitchToLegacyWebView() }
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(Icons.Rounded.Web, contentDescription = null, tint = p.toneWorking, modifier = Modifier.size(19.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Open Classic Web App", color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("Switch to the WebView shell hosted by your Mac", color = p.inkMuted, fontSize = 12.sp)
-                    }
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = p.inkDim, modifier = Modifier.size(18.dp))
-                }
-                HorizontalDivider(thickness = 0.75.dp, color = p.glassRim.copy(alpha = 0.45f))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column {
-                        Text("Rust Core (libreflex_client)", color = p.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                        Text(
-                            text = if (ws.rustCoreActive) {
-                                "v${ws.rustCoreVersion ?: "0.1.0"} · ${ws.rustTokenVersion ?: "meniscus"}"
-                            } else {
-                                "JVM fallback mode"
-                            },
-                            color = p.inkMuted,
-                            fontSize = 11.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                    AgentBead(status = if (ws.rustCoreActive) "done" else "idle", size = 7.dp)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsActionPill(
-    label: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val p = LocalMeniscus.current
-    Row(
-        modifier = modifier
-            .height(38.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(p.surfaceElevated)
-            .border(0.75.dp, p.glassRim, RoundedCornerShape(10.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = p.ink, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(label, color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-@Composable
-private fun SettingsToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    val p = LocalMeniscus.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = p.inkMuted, fontSize = 12.sp)
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = p.toneWorking,
-            ),
-        )
     }
 }

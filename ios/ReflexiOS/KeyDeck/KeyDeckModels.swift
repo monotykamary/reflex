@@ -563,6 +563,56 @@ public struct CustomShortcut: Codable, Equatable, Hashable, Identifiable, Sendab
     }
 }
 
+public enum KeyDeckHeightScale: String, CaseIterable, Identifiable, Codable, Sendable {
+    case compact = "compact"
+    case normal = "normal"
+    case tall = "tall"
+
+    public var id: String { rawValue }
+
+    public var shortLabel: String {
+        switch self {
+        case .compact: return "S"
+        case .normal: return "M"
+        case .tall: return "L"
+        }
+    }
+
+    public var heightMultiplier: CGFloat {
+        switch self {
+        case .compact: return 0.88
+        case .normal: return 1.0
+        case .tall: return 1.14
+        }
+    }
+}
+
+/// Canonical top-strip working shortcuts matching `frontend/src/keyboard/keydeck-layouts.ts`
+/// (`CLAMSHELL_TERMINAL_ACTIONS` and `CLAMSHELL_DESKTOP_ACTIONS`). Zero fake app dock icons.
+public enum KeyDeckShortcutPresets {
+    public static let terminal: [CustomShortcut] = [
+        CustomShortcut(id: "term-esc", label: "Esc", steps: [ShortcutStep(modifiers: [], key: "Escape", code: "Escape", displayKey: "Esc")]),
+        CustomShortcut(id: "term-shift-tab", label: "⇧Tab", steps: [ShortcutStep(modifiers: [.shift], key: "Tab", code: "Tab", displayKey: "Tab")]),
+        CustomShortcut(id: "term-ctrl-c", label: "⌃C", steps: [ShortcutStep(modifiers: [.control], key: "c", code: "KeyC", displayKey: "C")]),
+        CustomShortcut(id: "term-ctrl-d", label: "⌃D", steps: [ShortcutStep(modifiers: [.control], key: "d", code: "KeyD", displayKey: "D")]),
+        CustomShortcut(id: "term-clear", label: "/clear", steps: [], terminalText: "/clear\r"),
+        CustomShortcut(id: "term-git-status", label: "git status", steps: [], terminalText: "git status\r"),
+    ]
+
+    public static let desktop: [CustomShortcut] = [
+        CustomShortcut(id: "desk-spotlight", label: "⌘Space", steps: [ShortcutStep(modifiers: [.command], key: " ", code: "Space", displayKey: "␣")]),
+        CustomShortcut(id: "desk-switch-app", label: "⌘Tab", steps: [ShortcutStep(modifiers: [.command], key: "Tab", code: "Tab", displayKey: "Tab")]),
+        CustomShortcut(id: "desk-copy", label: "⌘C", steps: [ShortcutStep(modifiers: [.command], key: "c", code: "KeyC", displayKey: "C")]),
+        CustomShortcut(id: "desk-paste", label: "⌘V", steps: [ShortcutStep(modifiers: [.command], key: "v", code: "KeyV", displayKey: "V")]),
+        CustomShortcut(id: "desk-undo", label: "⌘Z", steps: [ShortcutStep(modifiers: [.command], key: "z", code: "KeyZ", displayKey: "Z")]),
+        CustomShortcut(id: "desk-mission", label: "⌃↑", steps: [ShortcutStep(modifiers: [.control], key: "ArrowUp", code: "ArrowUp", displayKey: "↑")]),
+    ]
+
+    public static func actions(for mode: KeyDeckMode) -> [CustomShortcut] {
+        mode == .terminal ? terminal : desktop
+    }
+}
+
 public struct FrontmostAppContext: Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
@@ -582,63 +632,21 @@ public struct FrontmostAppContext: Equatable, Identifiable, Sendable {
 
     public static let ghostty = FrontmostAppContext(
         id: "com.mitchellh.ghostty",
-        name: "Ghostty",
+        name: "macOS",
         badgeText: ">_",
         symbol: "terminal.fill",
         accentHex: 0x3B82F6,
-        shortcuts: [
-            CustomShortcut(id: "term-t", steps: [ShortcutStep(modifiers: [.command], key: "t", code: "KeyT", displayKey: "T")]),
-            CustomShortcut(id: "term-w", steps: [ShortcutStep(modifiers: [.command], key: "w", code: "KeyW", displayKey: "W")]),
-            CustomShortcut(id: "term-k", steps: [ShortcutStep(modifiers: [.command], key: "k", code: "KeyK", displayKey: "K")]),
-            CustomShortcut(id: "term-c", steps: [ShortcutStep(modifiers: [.control], key: "c", code: "KeyC", displayKey: "C")]),
-            CustomShortcut(id: "term-homerow", label: "Homerow", steps: [ShortcutStep(modifiers: [.command, .shift], key: " ", code: "Space", displayKey: "␣")]),
-        ]
+        shortcuts: KeyDeckShortcutPresets.desktop
     )
 
     public static let claudeTerminal = FrontmostAppContext(
-        id: "reflex.claude",
+        id: "reflex.terminal",
         name: "Terminal",
         badgeText: ">_",
         symbol: "terminal.fill",
         accentHex: 0x3B82F6,
-        shortcuts: [
-            CustomShortcut(id: "cl-git", label: "git status", steps: [], terminalText: "git status\r"),
-            CustomShortcut(id: "cl-clear", label: "/clear", steps: [], terminalText: "/clear\r"),
-            CustomShortcut(id: "cl-stab", label: "⇧Tab", steps: [ShortcutStep(modifiers: [.shift], key: "Tab", code: "Tab", displayKey: "Tab")]),
-            CustomShortcut(id: "cl-compact", label: "/compact", steps: [], terminalText: "/compact\r"),
-            CustomShortcut(id: "cl-ctrlc", label: "^C", steps: [ShortcutStep(modifiers: [.control], key: "c", code: "KeyC", displayKey: "C")]),
-        ]
+        shortcuts: KeyDeckShortcutPresets.terminal
     )
-
-    public static let xcode = FrontmostAppContext(
-        id: "com.apple.dt.Xcode",
-        name: "Xcode",
-        badgeText: "⌘",
-        symbol: "hammer.fill",
-        accentHex: 0x2563EB,
-        shortcuts: [
-            CustomShortcut(id: "xc-r", steps: [ShortcutStep(modifiers: [.command], key: "r", code: "KeyR", displayKey: "R")]),
-            CustomShortcut(id: "xc-b", steps: [ShortcutStep(modifiers: [.command], key: "b", code: "KeyB", displayKey: "B")]),
-            CustomShortcut(id: "xc-o", steps: [ShortcutStep(modifiers: [.command, .shift], key: "o", code: "KeyO", displayKey: "O")]),
-            CustomShortcut(id: "xc-u", steps: [ShortcutStep(modifiers: [.command], key: "u", code: "KeyU", displayKey: "U")]),
-        ]
-    )
-
-    public static let safari = FrontmostAppContext(
-        id: "com.apple.Safari",
-        name: "Safari",
-        badgeText: "🧭",
-        symbol: "safari.fill",
-        accentHex: 0x0EA5E9,
-        shortcuts: [
-            CustomShortcut(id: "sf-l", steps: [ShortcutStep(modifiers: [.command], key: "l", code: "KeyL", displayKey: "L")]),
-            CustomShortcut(id: "sf-r", steps: [ShortcutStep(modifiers: [.command], key: "r", code: "KeyR", displayKey: "R")]),
-            CustomShortcut(id: "sf-back", steps: [ShortcutStep(modifiers: [.command], key: "[", code: "BracketLeft", displayKey: "[")]),
-            CustomShortcut(id: "sf-t", steps: [ShortcutStep(modifiers: [.command], key: "t", code: "KeyT", displayKey: "T")]),
-        ]
-    )
-
-    public static let pinnedMacApps: [FrontmostAppContext] = [claudeTerminal, ghostty, xcode, safari]
 }
 
 // MARK: - KeyDeck Observable State
@@ -647,20 +655,57 @@ public struct FrontmostAppContext: Equatable, Identifiable, Sendable {
 public final class KeyDeckState: ObservableObject {
     @Published public var modifiers = ModifierState()
     @Published public var layer: KeyDeckLayer = .primary
-    @Published public var showCornerFlicks: Bool = true
+    @Published public var heightScale: KeyDeckHeightScale = {
+        let raw = UserDefaults.standard.string(forKey: "reflex.kbdScale") ?? KeyDeckHeightScale.normal.rawValue
+        return KeyDeckHeightScale(rawValue: raw) ?? .normal
+    }() {
+        didSet { UserDefaults.standard.set(heightScale.rawValue, forKey: "reflex.kbdScale") }
+    }
+    @Published public var showKeyCallout: Bool = {
+        UserDefaults.standard.object(forKey: "reflex.preview") as? Bool ?? true
+    }() {
+        didSet { UserDefaults.standard.set(showKeyCallout, forKey: "reflex.preview") }
+    }
+    @Published public var hapticsEnabled: Bool = {
+        UserDefaults.standard.object(forKey: "reflex.haptics") as? Bool ?? true
+    }() {
+        didSet {
+            MeniscusHaptics.shared.isEnabled = hapticsEnabled
+        }
+    }
+    @Published public var keyRepeatEnabled: Bool = {
+        UserDefaults.standard.object(forKey: "reflex.repeat") as? Bool ?? true
+    }() {
+        didSet { UserDefaults.standard.set(keyRepeatEnabled, forKey: "reflex.repeat") }
+    }
+    @Published public var showCornerFlicks: Bool = {
+        UserDefaults.standard.object(forKey: "reflex.flicks") as? Bool ?? true
+    }() {
+        didSet { UserDefaults.standard.set(showCornerFlicks, forKey: "reflex.flicks") }
+    }
     @Published public var hardwareUppercaseClamshell: Bool = true
     @Published public var frontmostApp: FrontmostAppContext = .ghostty
-    @Published public var userShortcuts: [CustomShortcut] = [
-        CustomShortcut(id: "u-url", label: "URL", steps: [ShortcutStep(modifiers: [.command], key: "l", code: "KeyL", displayKey: "L")]),
-        CustomShortcut(id: "u-right", label: "⌃⌥→", steps: [ShortcutStep(modifiers: [.control, .option], key: "ArrowRight", code: "ArrowRight", displayKey: "→")]),
-        CustomShortcut(id: "u-homerow", label: "Homerow", steps: [ShortcutStep(modifiers: [.command, .shift], key: " ", code: "Space", displayKey: "␣")]),
-    ]
+    @Published public var userShortcuts: [CustomShortcut] = {
+        if let data = UserDefaults.standard.data(forKey: "reflex.userShortcuts"),
+           let decoded = try? JSONDecoder().decode([CustomShortcut].self, from: data) {
+            return decoded
+        }
+        return []
+    }() {
+        didSet {
+            if let data = try? JSONEncoder().encode(userShortcuts) {
+                UserDefaults.standard.set(data, forKey: "reflex.userShortcuts")
+            }
+        }
+    }
     @Published public var showShortcutDrawer = false
     @Published public var showShortcutBuilder = false
     @Published public var activeKeyID: String? = nil
     @Published public var heldCallout: (id: String, label: String)? = nil
 
-    public init() {}
+    public init() {
+        MeniscusHaptics.shared.isEnabled = hapticsEnabled
+    }
 
     public func toggleLayer() {
         MeniscusHaptics.shared.modifierToggle()

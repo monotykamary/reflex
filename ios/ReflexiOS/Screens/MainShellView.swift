@@ -113,6 +113,34 @@ public struct MainShellView: View {
         .animation(Motion.pick(Motion.spring, reduce: reduce), value: posture)
         .animation(Motion.pick(Motion.enter, reduce: reduce), value: store.activeDesktop?.id)
         .animation(Motion.pick(Motion.enter, reduce: reduce), value: store.needsPairing)
+        .onChange(of: store.state.railAgents) { _, agents in
+            if initialOpenTerminal && openTerminalAgent == nil, let first = store.selectedAgent ?? agents.first {
+                openTerminalAgent = first
+            }
+        }
+        .onChange(of: store.activeDesktopURL, initial: true) { _, url in
+            remote.streamURL = url
+        }
+        .onChange(of: store.activeDesktop, initial: true) { _, desktop in
+            if let desktop {
+                remote.desktop = desktop
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("reflex.e2e.openTerminal"))) { note in
+            let open = (note.userInfo?["open"] as? Bool) ?? true
+            if open {
+                let pane = note.userInfo?["pane"] as? String
+                let target = pane.flatMap { id in store.state.railAgents.first(where: { $0.pane == id }) }
+                    ?? store.selectedAgent
+                    ?? store.state.railAgents.first
+                if let target {
+                    store.selectedAgentPane = target.pane
+                    openTerminalAgent = target
+                }
+            } else {
+                openTerminalAgent = nil
+            }
+        }
         .sheet(isPresented: $store.showAskSheet) {
             AskRouteSheet(store: store)
         }

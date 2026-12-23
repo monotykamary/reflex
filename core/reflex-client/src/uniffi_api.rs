@@ -334,6 +334,105 @@ impl TerminalSessionHandle {
         eng.snapshot()
     }
 
+    pub fn handle_text_frame(
+        &self,
+        raw: String,
+        now_ms: u64,
+    ) -> Result<TerminalStepResult, ReflexClientError> {
+        let mut eng = self.engine.lock().unwrap();
+        let cmds = eng.handle_text_frame(&raw, now_ms)?;
+        let outbound_json = cmds
+            .into_iter()
+            .map(|OutboundTermCommand::Json(s)| s)
+            .collect();
+        Ok(TerminalStepResult {
+            outbound_json,
+            snapshot: eng.snapshot(),
+        })
+    }
+
+    pub fn handle_binary_frame(
+        &self,
+        frame: Vec<u8>,
+        now_ms: u64,
+    ) -> Result<TerminalStepResult, ReflexClientError> {
+        let mut eng = self.engine.lock().unwrap();
+        let ack = eng.handle_binary_frame(&frame, now_ms)?;
+        let outbound_json = ack
+            .into_iter()
+            .map(|OutboundTermCommand::Json(s)| s)
+            .collect();
+        Ok(TerminalStepResult {
+            outbound_json,
+            snapshot: eng.snapshot(),
+        })
+    }
+
+    pub fn prepare_input(&self, text: String, now_ms: u64) -> TerminalStepResult {
+        let (cmd, snapshot) = {
+            let mut eng = self.engine.lock().unwrap();
+            let cmd = eng.prepare_input(&text, now_ms);
+            (cmd, eng.snapshot())
+        };
+        let OutboundTermCommand::Json(json) = &cmd;
+        let outbound_json = vec![json.clone()];
+        #[cfg(feature = "native-net")]
+        if let Some(tx) = self.outbound_tx.lock().unwrap().as_ref() {
+            let _ = tx.send(cmd);
+        }
+        #[cfg(not(feature = "native-net"))]
+        let _ = cmd;
+        TerminalStepResult {
+            outbound_json,
+            snapshot,
+        }
+    }
+
+    pub fn request_takeover_json(&self, cols: u16, rows: u16) -> Option<String> {
+        let cmd = self.engine.lock().unwrap().request_takeover(cols, rows)?;
+        let OutboundTermCommand::Json(json) = &cmd;
+        let out = json.clone();
+        #[cfg(feature = "native-net")]
+        if let Some(tx) = self.outbound_tx.lock().unwrap().as_ref() {
+            let _ = tx.send(cmd);
+        }
+        #[cfg(not(feature = "native-net"))]
+        let _ = cmd;
+        Some(out)
+    }
+
+    pub fn request_release_json(&self) -> Option<String> {
+        let cmd = self.engine.lock().unwrap().request_release()?;
+        let OutboundTermCommand::Json(json) = &cmd;
+        let out = json.clone();
+        #[cfg(feature = "native-net")]
+        if let Some(tx) = self.outbound_tx.lock().unwrap().as_ref() {
+            let _ = tx.send(cmd);
+        }
+        #[cfg(not(feature = "native-net"))]
+        let _ = cmd;
+        Some(out)
+    }
+
+    pub fn request_resize_json(&self, cols: u16, rows: u16) -> Option<String> {
+        let cmd = self.engine.lock().unwrap().request_resize(cols, rows)?;
+        let OutboundTermCommand::Json(json) = &cmd;
+        let out = json.clone();
+        #[cfg(feature = "native-net")]
+        if let Some(tx) = self.outbound_tx.lock().unwrap().as_ref() {
+            let _ = tx.send(cmd);
+        }
+        #[cfg(not(feature = "native-net"))]
+        let _ = cmd;
+        Some(out)
+    }
+
+    pub fn tick_echo(&self, now_ms: u64) -> TerminalGridSnapshot {
+        let mut eng = self.engine.lock().unwrap();
+        eng.tick_echo(now_ms);
+        eng.snapshot()
+    }
+
     pub fn send_input(&self, text: String, now_ms: u64) -> TerminalGridSnapshot {
         let (cmd, snap) = {
             let mut eng = self.engine.lock().unwrap();
@@ -395,8 +494,8 @@ impl TerminalSessionHandle {
         emitted
     }
 
-    #[cfg(feature = "native-net")]
     pub fn disconnect(&self) {
+        #[cfg(feature = "native-net")]
         self.outbound_tx.lock().unwrap().take();
         self.engine.lock().unwrap().on_disconnect();
     }
@@ -676,5 +775,120 @@ impl ReflexClientHandle {
 
     pub async fn auth_grant(&self) -> Result<AuthGrantResponse, ReflexClientError> {
         self.client.auth_grant().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::echo::WATCHDOG_MS;
+    use flate2::{write::GzEncoder, Compression};
+    use serde_json::Value;
+    use std::io::Write;
+
+    #[test]
+    fn terminal_session_handle_exposes_live_ws_frames_ownership_and_tick_echo() {
+        let handle = TerminalSessionHandle::new_offline("pane-ffi".into(), 80, 24, true);
+
+        // 1. stream v1 -> emits visibility JSON
+        let step1 = handle
+            .handle_text_frame(r#"{"type":"stream","version":1,"codec":"gzip"}"#.into(), 100)
+            .unwrap();
+        assert_eq!(step1.outbound_json.len(), 1);
+        let vis: Value = serde_json::from_str(&step1.outbound_json[0]).unwrap();
+        assert_eq!(vis["type"], "visibility");
+
+        // 2. replay-start -> state (observing) -> binary prompt -> replay-end
+        handle
+            .handle_text_frame(r#"{"type":"replay-start","gen":1,"cols":80,"rows":24}"#.into(), 110)
+            .unwrap();
+        handle
+            .handle_text_frame(
+                r#"{"type":"state","owner":"other","mode":"observing","ptyCols":80,"ptyRows":24,"gen":1,"macOpen":true}"#.into(),
+                115,
+            )
+            .unwrap();
+
+        let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+        gz.write_all(b"user@mac:~$ ").unwrap();
+        let body = gz.finish().unwrap();
+        let mut pkt = TermPacketHeader {
+            compressed: true,
+            kind: 0,
+            serial: 1,
+            base: 0,
+        }
+        .encode()
+        .to_vec();
+        pkt.extend_from_slice(&body);
+
+        let bin_step = handle.handle_binary_frame(pkt, 120).unwrap();
+        assert_eq!(bin_step.outbound_json, vec![r#"{"id":1,"type":"applied"}"#]);
+        assert!(bin_step.snapshot.ownership.in_replay);
+
+        // While replaying, takeover/resize/release must all return None.
+        assert!(handle.request_takeover_json(90, 30).is_none());
+        assert!(handle.request_resize_json(90, 30).is_none());
+        assert!(handle.request_release_json().is_none());
+
+        let end_step = handle
+            .handle_text_frame(r#"{"type":"replay-end","gen":1}"#.into(), 130)
+            .unwrap();
+        assert!(!end_step.snapshot.ownership.in_replay);
+
+        // Observing viewer cannot resize, CAN request takeover.
+        assert!(handle.request_resize_json(90, 30).is_none());
+        let take_json = handle
+            .request_takeover_json(90, 30)
+            .expect("observing viewer can request takeover");
+        let take: Value = serde_json::from_str(&take_json).unwrap();
+        assert_eq!(take["type"], "take");
+        assert_eq!(take["cols"], 90);
+        assert_eq!(take["rows"], 30);
+        assert_eq!(take["gen"], 1);
+
+        // Server grants ownership on gen=2 -> resize & release work cleanly.
+        handle
+            .handle_text_frame(
+                r#"{"type":"state","owner":"phone","mode":"owning","ptyCols":80,"ptyRows":24,"gen":2,"macOpen":true}"#.into(),
+                140,
+            )
+            .unwrap();
+        let resize_json = handle
+            .request_resize_json(100, 32)
+            .expect("owning viewer can resize");
+        let resize: Value = serde_json::from_str(&resize_json).unwrap();
+        assert_eq!(resize["type"], "resize");
+        assert_eq!(resize["cols"], 100);
+        assert_eq!(resize["rows"], 32);
+        assert_eq!(resize["gen"], 2);
+
+        let release_json = handle
+            .request_release_json()
+            .expect("owning viewer can release");
+        let release: Value = serde_json::from_str(&release_json).unwrap();
+        assert_eq!(release["type"], "release");
+        assert_eq!(release["gen"], 2);
+
+        // 3. prepare_input("ls") -> optimistic overlay + outbound JSON; tick_echo expires if silent!
+        let input_step = handle.prepare_input("ls".into(), 200);
+        assert_eq!(input_step.outbound_json.len(), 1);
+        let inp: Value = serde_json::from_str(&input_step.outbound_json[0]).unwrap();
+        assert_eq!(inp["type"], "input");
+        assert_eq!(inp["seq"], 1);
+        assert_eq!(inp["data"], "ls");
+        assert_eq!(
+            input_step
+                .snapshot
+                .echo_overlay
+                .as_ref()
+                .map(|o| o.text.as_str()),
+            Some("ls")
+        );
+
+        let still_active = handle.tick_echo(200 + WATCHDOG_MS - 1);
+        assert!(still_active.echo_overlay.is_some());
+        let expired = handle.tick_echo(200 + WATCHDOG_MS);
+        assert!(expired.echo_overlay.is_none());
     }
 }

@@ -13,23 +13,96 @@ macro_rules! export {
 
 gdp_fun! {
     pub fn Visibility {
-        inputs { permission: Bool, recognized: Bool, evaluating: Bool, question: Bool, escalated: Bool, queued: Bool }
-        returns {
-            visible: bool = !queued && ((permission && recognized && !evaluating && escalated) ||
-                (!permission && question))
+        inputs {
+            permission: Bool,
+            parsed: Bool,
+            recognized: Bool,
+            evaluating: Bool,
+            recently_approved: Bool,
+            question: Bool,
+            escalated: Bool,
+            queued: Bool
         }
-        law handoff("permission requires a completed handoff") {
-            (permission && out.visible) => (recognized && !evaluating && escalated)
+        returns {
+            visible: bool = !queued
+                && ((permission && parsed && recognized && !evaluating && !recently_approved && escalated)
+                    || (!permission && question))
+        }
+        law no_unparsed_permission_flash("unparsed or partial permission frames never flash") {
+            (permission && !parsed) => !out.visible
+        }
+        law no_evaluating_flash("in-flight permission evaluations never flash") {
+            (permission && evaluating) => !out.visible
+        }
+        law no_approved_flash("recently approved permissions never flash while closing") {
+            (permission && recently_approved) => !out.visible
+        }
+        law handoff("permission requires a completed escalation handoff") {
+            (permission && out.visible) => (parsed && recognized && !evaluating && !recently_approved && escalated)
         }
         law queued_hidden("queued input stays hidden") { queued => !out.visible }
-        law surface("show escalated permissions") {
-            (permission && recognized && !evaluating && escalated && !queued) => out.visible
+        law surface("show properly escalated permissions") {
+            (permission && parsed && recognized && !evaluating && !recently_approved && escalated && !queued) => out.visible
         }
-        law question("show questions") { (!permission && question && !queued) => out.visible }
+        law question("show non-permission questions") { (!permission && question && !queued) => out.visible }
     }
 }
 export!(Visibility, VisibilityInput, visible,
-    (permission, recognized, evaluating, question, escalated, queued), o => o.visible as u32);
+    (permission, parsed, recognized, evaluating, recently_approved, question, escalated, queued),
+    o => o.visible as u32);
+
+// Governs whether a finished TUI gate evaluation escalates to manual review or
+// silently rechecks on the next poll (preventing flashes when a spinner ticks or
+// a hook already approved and dismissed the modal).
+gdp_fun! {
+    pub fn Escalation {
+        inputs {
+            enabled: Bool,
+            approved: Bool,
+            rejected: Bool,
+            actionable: Bool,
+            pressed: Bool,
+            screen_drifted: Bool,
+            send_failed: Bool
+        }
+        returns {
+            escalate: bool = !pressed
+                && (send_failed
+                    || !enabled
+                    || !actionable
+                    || (!approved && !rejected)
+                    || (rejected && !screen_drifted)),
+            recheck: bool = !pressed
+                && !send_failed
+                && enabled
+                && actionable
+                && (approved || rejected)
+                && screen_drifted
+        }
+        law approved_drift_never_escalates("an approved prompt whose screen changed never escalates") {
+            (enabled && approved && actionable && screen_drifted && !send_failed && !pressed)
+                => (!out.escalate && out.recheck)
+        }
+        law pressed_never_escalates("a delivered keystroke never escalates immediately") {
+            pressed => (!out.escalate && !out.recheck)
+        }
+        law ask_always_escalates("an explicit ask verdict always escalates") {
+            (!pressed && !approved && !rejected) => out.escalate
+        }
+        law non_actionable_escalates("clipped or non-one-shot prompts always escalate") {
+            (!pressed && !actionable) => out.escalate
+        }
+        law send_failure_escalates("a failed key delivery always escalates") {
+            (!pressed && send_failed) => out.escalate
+        }
+        law mutually_exclusive("cannot escalate and silently recheck together") {
+            !(out.escalate && out.recheck)
+        }
+    }
+}
+export!(Escalation, EscalationInput, escalation,
+    (enabled, approved, rejected, actionable, pressed, screen_drifted, send_failed),
+    o => o.escalate as u32 | ((o.recheck as u32) << 1));
 
 // One-hot mode predicates. With neither set the gate is off. As in the
 // TypeScript reference, approval wins even for inconsistent threshold inputs.
@@ -179,7 +252,57 @@ fn checked_decisions() {
         })+ }
     }
     check!(
-        Gate, Visibility, Diff, Review, Answer, Bridge, Hook, Tier, Order, Batch, Admission,
-        Ownership
+        Gate, Visibility, Escalation, Diff, Review, Answer, Bridge, Hook, Tier, Order, Batch,
+        Admission, Ownership
     );
+}
+
+#[test]
+fn broken_anti_flash_variants_are_refuted() {
+    use gdp_wired::prelude::prove_decision;
+
+    gdp_fun! {
+        fn BrokenVisibilityLeakingUnparsed {
+            inputs {
+                permission: Bool, parsed: Bool, recognized: Bool, evaluating: Bool,
+                recently_approved: Bool, question: Bool, escalated: Bool, queued: Bool
+            }
+            returns {
+                visible: bool = !queued
+                    && ((permission && !parsed)
+                        || (permission && recognized && !evaluating && !recently_approved && escalated)
+                        || (!permission && question))
+            }
+            law no_unparsed_permission_flash("unparsed or partial permission frames never flash") {
+                (permission && !parsed) => !out.visible
+            }
+        }
+    }
+    let v1 = prove_decision(
+        &BrokenVisibilityLeakingUnparsed::machine(),
+        &BrokenVisibilityLeakingUnparsed::laws(),
+    );
+    assert!(!v1.proven, "broken unparsed visibility must be refuted");
+
+    gdp_fun! {
+        fn BrokenEscalationFlashingApprovedDrift {
+            inputs {
+                enabled: Bool, approved: Bool, rejected: Bool, actionable: Bool,
+                pressed: Bool, screen_drifted: Bool, send_failed: Bool
+            }
+            returns {
+                escalate: bool = !pressed,
+                recheck: bool = false
+            }
+            law approved_drift_never_escalates("an approved prompt whose screen changed never escalates") {
+                (enabled && approved && actionable && screen_drifted && !send_failed && !pressed)
+                    => (!out.escalate && out.recheck)
+            }
+        }
+    }
+    let v2 = prove_decision(
+        &BrokenEscalationFlashingApprovedDrift::machine(),
+        &BrokenEscalationFlashingApprovedDrift::laws(),
+    );
+    assert!(!v2.proven, "broken escalation flashing on approved drift must be refuted");
 }

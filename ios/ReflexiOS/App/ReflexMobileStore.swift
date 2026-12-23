@@ -94,6 +94,36 @@ public enum AppAppearanceMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum TerminalStreamMode: String, CaseIterable, Identifiable, Sendable {
+    case auto = "auto"
+    case single = "single"
+    case bytes = "bytes"
+    case raw = "raw"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .auto: return "Auto"
+        case .single: return "Single"
+        case .bytes: return "Bytes"
+        case .raw: return "Raw"
+        }
+    }
+
+    public var queryParam: String {
+        switch self {
+        case .auto, .single: return "screen-v1"
+        case .bytes: return "bytes"
+        case .raw: return "raw"
+        }
+    }
+
+    public var gzipEnabled: Bool {
+        self != .raw
+    }
+}
+
 @MainActor
 public final class ReflexMobileStore: ObservableObject {
     @Published public var selectedTab: MobileTab = .agents
@@ -110,11 +140,19 @@ public final class ReflexMobileStore: ObservableObject {
     @Published public var feed: FeedSnapshotResponse = .empty
     @Published public var stopped: [StoppedInfo] = []
     @Published public var desktops: [DesktopInfo] = []
+    @Published public var desktopSettings: VoxlStreamSettings? = nil
+    @Published public var desktopSettingsArgs: [String] = []
+    @Published public var startingDesktopIDs: Set<String> = []
+    @Published public var desktopsLoading: Bool = false
     @Published public var profiles: [DemoProfileCard] = []
+    @Published public var profilesLoading: Bool = false
+    @Published public var profilesError: String? = nil
 
     @Published public var selectedAgentPane: String? = nil
     @Published public var activeDesktop: DesktopInfo? = nil
     @Published public var activeDesktopURL: URL? = nil
+    @Published public var activeDesktopReadOnly: Bool = false
+    @Published public var desktopLaunchError: String? = nil
     @Published public var peekItem: ItemInfo? = nil
     @Published public var showAskSheet: Bool = false
     @Published public var showPairingSheet: Bool = false
@@ -127,19 +165,105 @@ public final class ReflexMobileStore: ObservableObject {
             UserDefaults.standard.set(appearanceMode.rawValue, forKey: "reflex.appearance")
         }
     }
-    @Published public var selectedTheme: TermTheme = .tokyoNight
-    @Published public var followSystemTerminalTheme: Bool = true
-    @Published public var terminalFontSize: Double = 12.5
+
+    @Published public var terminalThemeName: String = {
+        UserDefaults.standard.string(forKey: "reflex.term") ?? ReflexTerminalThemes.autoName
+    }() {
+        didSet {
+            UserDefaults.standard.set(terminalThemeName, forKey: "reflex.term")
+            followSystemTerminalTheme = (terminalThemeName == ReflexTerminalThemes.autoName)
+            if terminalThemeName != ReflexTerminalThemes.autoName {
+                selectedTheme = ReflexTerminalThemes.theme(named: terminalThemeName, colorScheme: .dark)
+            }
+        }
+    }
+
+    @Published public var selectedTheme: TermTheme = ReflexTerminalThemes.tokyoNight
+    @Published public var followSystemTerminalTheme: Bool = {
+        (UserDefaults.standard.string(forKey: "reflex.term") ?? ReflexTerminalThemes.autoName) == ReflexTerminalThemes.autoName
+    }() {
+        didSet {
+            if followSystemTerminalTheme && terminalThemeName != ReflexTerminalThemes.autoName {
+                terminalThemeName = ReflexTerminalThemes.autoName
+            }
+        }
+    }
+
+    @Published public var terminalFontSize: Double = {
+        let saved = UserDefaults.standard.double(forKey: "reflex.fs")
+        return saved >= 9 && saved <= 22 ? saved : 12.0
+    }() {
+        didSet {
+            let clamped = max(9.0, min(22.0, terminalFontSize))
+            if clamped != terminalFontSize { terminalFontSize = clamped; return }
+            UserDefaults.standard.set(clamped, forKey: "reflex.fs")
+        }
+    }
+
+    @Published public var scaleObserver: Bool = {
+        UserDefaults.standard.object(forKey: "reflex.scaleObs") as? Bool ?? true
+    }() {
+        didSet {
+            UserDefaults.standard.set(scaleObserver, forKey: "reflex.scaleObs")
+        }
+    }
+
+    @Published public var useAskImages: Bool = {
+        UserDefaults.standard.object(forKey: "reflex.askImages") as? Bool ?? true
+    }() {
+        didSet {
+            UserDefaults.standard.set(useAskImages, forKey: "reflex.askImages")
+        }
+    }
+
+    @Published public var decisionImagesAvailable: Bool = true
+
+    @Published public var terminalStreamMode: TerminalStreamMode = {
+        let raw = UserDefaults.standard.string(forKey: "reflex.stream") ?? TerminalStreamMode.auto.rawValue
+        return TerminalStreamMode(rawValue: raw) ?? .auto
+    }() {
+        didSet {
+            UserDefaults.standard.set(terminalStreamMode.rawValue, forKey: "reflex.stream")
+        }
+    }
 
     /// Resolves the active Terminal palette: follows system Light/Dark (Tokyo Night Day / Tokyo Night)
-    /// when `followSystemTerminalTheme` is enabled, or uses the user's explicit custom selection.
+    /// when `"Auto"` is selected, or returns one of the 8 canonical web terminal themes.
     public func resolvedTerminalTheme(for colorScheme: ColorScheme) -> TermTheme {
-        guard followSystemTerminalTheme else { return selectedTheme }
-        return colorScheme == .light ? .tokyoNightDay : .tokyoNight
+        if followSystemTerminalTheme || terminalThemeName == ReflexTerminalThemes.autoName {
+            return ReflexTerminalThemes.theme(named: ReflexTerminalThemes.autoName, colorScheme: colorScheme)
+        }
+        return ReflexTerminalThemes.theme(named: terminalThemeName, colorScheme: colorScheme)
     }
+
+    public func selectTerminalTheme(named name: String) {
+        terminalThemeName = name
+    }
+
     @Published public var gateMode: String = "harmless"
-    @Published public var optimisticEchoEnabled: Bool = true
+    @Published public var optimisticEchoEnabled: Bool = {
+        UserDefaults.standard.object(forKey: "reflex.echo") as? Bool ?? true
+    }() {
+        didSet {
+            UserDefaults.standard.set(optimisticEchoEnabled, forKey: "reflex.echo")
+        }
+    }
     @Published public var statusMessage: String? = nil
+
+    public var isSecureOrigin: Bool {
+        if isDemoMode { return true }
+        guard let url = URL(string: serverURLString) else { return false }
+        if url.scheme?.lowercased() == "https" { return true }
+        let host = (url.host ?? "").lowercased()
+        return host == "localhost" || host == "127.0.0.1" || host == "::1"
+    }
+
+    public var connectionOriginSummary: String {
+        if isDemoMode { return "Demo Mode (local fixtures)" }
+        guard let url = URL(string: serverURLString), !serverURLString.isEmpty else { return "Not paired" }
+        let mode = url.scheme?.lowercased() == "https" ? "HTTPS" : (isSecureOrigin ? "Local" : "HTTP")
+        return "\(url.absoluteString) (\(mode))"
+    }
 
     private var transport: (any ReflexCoreTransport)?
     private var wsTask: Task<Void, Never>?
@@ -203,6 +327,8 @@ public final class ReflexMobileStore: ObservableObject {
         feed = DemoFixtures.feedSnapshot
         stopped = DemoFixtures.stopped
         desktops = DemoFixtures.desktops
+        desktopSettings = VoxlStreamSettings()
+        desktopSettingsArgs = ["--preset", "superfast", "--crf", "18", "--fps", "60"]
         profiles = DemoFixtures.profiles
         peekItem = DemoFixtures.inbox.first
         selectedAgentPane = DemoFixtures.agents.first?.pane
@@ -335,13 +461,146 @@ public final class ReflexMobileStore: ObservableObject {
         if let snap = await transport.fetchFeed(project: nil) {
             feed = snap
         }
-        if let list = await transport.fetchDesktops() {
-            desktops = list
-        }
+        await refreshDesktops(quiet: true)
         if let st = try? await transport.fetchStopped() {
             stopped = st
         }
         await loadLiveProfiles()
+    }
+
+    public func refreshDesktops(quiet: Bool = false) async {
+        if isDemoMode {
+            if desktopSettings == nil { desktopSettings = VoxlStreamSettings() }
+            return
+        }
+        if !quiet { desktopsLoading = true }
+        defer { if !quiet { desktopsLoading = false } }
+        if let list = await transport?.fetchDesktops() {
+            desktops = list
+        }
+        if let client = makeDirectAPIClient(), let sRes = await client.desktopSettings(), sRes.ok {
+            if let s = sRes.settings {
+                desktopSettings = s
+            }
+            if let args = sRes.args {
+                desktopSettingsArgs = args
+            }
+        }
+    }
+
+    public func updateDesktopSettings(_ patch: [String: Any]) async {
+        if isDemoMode {
+            var current = desktopSettings ?? VoxlStreamSettings()
+            if let p = patch["profile"] as? String {
+                current.profile = p
+                switch p {
+                case "sharp":
+                    current.preset = "superfast"; current.crf = 18; current.paintoverCrf = 12; current.minKbps = 2000; current.maxKbps = 45000; current.framerate = 60
+                case "balanced":
+                    current.preset = "veryfast"; current.crf = 22; current.paintoverCrf = 16; current.minKbps = 1500; current.maxKbps = 20000; current.framerate = 60
+                case "low-bandwidth":
+                    current.preset = "ultrafast"; current.crf = 28; current.paintoverCrf = 22; current.minKbps = 800; current.maxKbps = 6000; current.framerate = 30
+                case "stock":
+                    current.preset = "ultrafast"; current.crf = 23; current.paintoverCrf = 18; current.minKbps = 2000; current.maxKbps = 16000; current.framerate = 60
+                default: break
+                }
+            }
+            if let v = patch["showStats"] as? Bool { current.showStats = v }
+            if let v = patch["audioEnabled"] as? Bool { current.audioEnabled = v }
+            if let v = patch["audioBuffer"] as? String { current.audioBuffer = v }
+            if let v = patch["enableResize"] as? Bool { current.enableResize = v }
+            if let v = patch["enableClipboard"] as? String { current.enableClipboard = v }
+            if let v = patch["preset"] as? String { current.preset = v; current.profile = "custom" }
+            if let v = patch["crf"] as? Int { current.crf = v; current.profile = "custom" }
+            if let v = patch["paintoverCrf"] as? Int { current.paintoverCrf = v; current.profile = "custom" }
+            if let v = patch["paintoverBurst"] as? Int { current.paintoverBurst = v; current.profile = "custom" }
+            if let v = patch["paintoverDelayMs"] as? Int { current.paintoverDelayMs = v; current.profile = "custom" }
+            if let v = patch["framerate"] as? Int { current.framerate = v; current.profile = "custom" }
+            if let v = patch["minKbps"] as? Int { current.minKbps = v; current.profile = "custom" }
+            if let v = patch["maxKbps"] as? Int { current.maxKbps = v; current.profile = "custom" }
+            if let v = patch["encoderThreads"] as? Int { current.encoderThreads = v; current.profile = "custom" }
+            if let v = patch["convertThreads"] as? Int { current.convertThreads = v; current.profile = "custom" }
+            if let v = patch["maxCapturePixels"] as? Int { current.maxCapturePixels = v; current.profile = "custom" }
+            if let v = patch["captureScale"] as? Double { current.captureScale = v; current.profile = "custom" }
+            if let v = patch["audioBitrate"] as? Int { current.audioBitrate = v; current.profile = "custom" }
+            if let v = patch["scrollPxPerNotch"] as? Int { current.scrollPxPerNotch = v; current.profile = "custom" }
+            if let v = patch["stripes"] as? Int { current.stripes = v; current.profile = "custom" }
+            if let v = patch["coalesceUs"] as? Int { current.coalesceUs = v; current.profile = "custom" }
+            if let v = patch["adaptiveThreads"] as? Bool { current.adaptiveThreads = v; current.profile = "custom" }
+            if let v = patch["showCursor"] as? Bool { current.showCursor = v; current.profile = "custom" }
+            desktopSettings = current
+            desktopSettingsArgs = ["--preset", current.preset, "--crf", "\(current.crf)", "--fps", "\(current.framerate)"]
+            statusMessage = "Stream settings saved"
+            return
+        }
+        guard let client = makeDirectAPIClient() else { return }
+        if let res = await client.updateDesktopSettings(patch), res.ok {
+            if let s = res.settings { desktopSettings = s }
+            if let args = res.args { desktopSettingsArgs = args }
+            statusMessage = (res.restarted == true) ? "Stream quality updated (restarting stream…)" : "Stream settings saved"
+        } else {
+            statusMessage = "Could not save stream settings"
+        }
+    }
+
+    public func stopDesktop(_ machine: String) async {
+        MeniscusHaptics.shared.modifierToggle()
+        if isDemoMode {
+            if let idx = desktops.firstIndex(where: { $0.id == machine }) {
+                desktops[idx].phase = "ready"
+                desktops[idx].viewers = 0
+            }
+            if activeDesktop?.id == machine { exitDesktop() }
+            statusMessage = "Desktop stream stopped"
+            return
+        }
+        _ = await transport?.desktopStop(machine: machine)
+        if activeDesktop?.id == machine { exitDesktop() }
+        await refreshDesktops(quiet: true)
+        statusMessage = "Desktop stream stopped"
+    }
+
+    public func desktopControl(machine: String, id: String, action: String) async {
+        MeniscusHaptics.shared.modifierToggle()
+        if action == "pause", let desktop = desktops.first(where: { $0.id == machine }) {
+            if !isDemoMode, let client = makeDirectAPIClient() {
+                _ = await client.desktopControl(machine, id: id, action: "pause")
+            }
+            launchDesktop(desktop, readOnly: false)
+            return
+        }
+        if isDemoMode {
+            if let idx = desktops.firstIndex(where: { $0.id == machine }), var cua = desktops[idx].cua {
+                switch action {
+                case "approve", "resume": cua.state = "active"; desktops[idx].cua = cua
+                case "pause": cua.state = "paused"; desktops[idx].cua = cua
+                case "stop": desktops[idx].cua = nil
+                default: break
+                }
+            }
+            statusMessage = "Updated agent desktop control (\(action))"
+            return
+        }
+        guard let client = makeDirectAPIClient() else { return }
+        let ok = await client.desktopControl(machine, id: id, action: action)
+        statusMessage = ok ? "Updated desktop control" : "Control state changed"
+        await refreshDesktops(quiet: true)
+    }
+
+    public func openDesktopPermissions(machine: String, pane: String) async {
+        MeniscusHaptics.shared.keyTap()
+        if isDemoMode {
+            statusMessage = "Opened \(pane == "screen" ? "Screen Recording" : "Accessibility") Settings on \(machine)"
+            return
+        }
+        guard let client = makeDirectAPIClient() else { return }
+        let req = client.request("/api/desktops/permissions", body: ["machine": machine, "pane": pane], timeout: 8)
+        if let (data, _) = try? await URLSession.shared.data(for: req),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            statusMessage = (json["message"] as? String) ?? ((json["ok"] as? Bool) == true ? "Opened System Settings" : "Could not open System Settings")
+        } else {
+            statusMessage = "Could not open System Settings"
+        }
     }
 
     private func makeDirectAPIClient() -> ReflexAPIClient? {
@@ -350,42 +609,84 @@ public final class ReflexMobileStore: ObservableObject {
     }
 
     public func loadLiveProfiles() async {
+        if isDemoMode {
+            profiles = DemoFixtures.profiles
+            profilesError = nil
+            return
+        }
         guard let client = makeDirectAPIClient() else { return }
-        let req = client.request("/api/profiles", timeout: 8)
+        profilesLoading = true
+        profilesError = nil
+        defer { profilesLoading = false }
+
+        let req = client.request("/api/profiles", timeout: 10)
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               (json["ok"] as? Bool) == true,
               let rawList = json["profiles"] as? [[String: Any]] else {
+            profilesError = "Couldn't refresh profiles. Check your connection and try again."
             return
         }
         let mapped: [DemoProfileCard] = rawList.compactMap { item in
-            let kind = (item["kind"] as? String) ?? (item["harness"] as? String) ?? ""
-            let name = (item["profile"] as? String) ?? (item["name"] as? String)
-            let spec = (item["spec"] as? String) ?? ProfileSpec.spec(kind, name)
-            let baseKind = HarnessIdentity.baseKind(kind.isEmpty ? spec : kind)
+            let rawName = (item["name"] as? String) ?? (item["spec"] as? String) ?? ""
+            let rawKind = (item["kind"] as? String) ?? (item["harness"] as? String) ?? ""
+            let rawProf = (item["profile"] as? String)
+            let spec = !rawName.isEmpty ? rawName : ProfileSpec.spec(rawKind, rawProf)
+            let baseKind = HarnessIdentity.baseKind(rawKind.isEmpty ? spec : rawKind)
             guard !spec.isEmpty else { return nil }
+
             let usage = item["usage"] as? [String: Any]
-            let plan = (item["plan"] as? String) ?? (usage?["plan"] as? String) ?? "Signed in"
-            let windowLabel = (item["window"] as? String) ?? (usage?["window"] as? String) ?? "Usage"
-            let percent = (item["percentUsed"] as? Int)
+            let status = item["status"] as? [String: Any]
+            let isDefault = (item["isDefault"] as? Bool) ?? (item["default"] as? Bool) ?? false
+
+            let plan = (usage?["plan"] as? String) ?? (item["plan"] as? String) ?? ""
+            let usageAt = (usage?["at"] as? Int) ?? (usage?["at"] as? Double).map(Int.init)
+            let usageStale = (usage?["stale"] as? Bool) ?? false
+
+            let rawWindows = usage?["windows"] as? [[String: Any]] ?? []
+            let parsedWindows: [ProfileUsageWindow] = rawWindows.compactMap { w in
+                guard let label = w["label"] as? String else { return nil }
+                let pct = (w["percent"] as? Int) ?? (w["percent"] as? Double).map { Int($0.rounded()) } ?? 0
+                let resetsAt = (w["resetsAt"] as? Int) ?? (w["resetsAt"] as? Double).map(Int.init)
+                return ProfileUsageWindow(label: label, percent: pct, resetsAtMs: resetsAt)
+            }
+
+            let fallbackPct = (item["percentUsed"] as? Int)
                 ?? (usage?["percentUsed"] as? Int)
                 ?? (usage?["percent"] as? Int)
+                ?? parsedWindows.first?.percent
                 ?? 0
-            let resets = (item["resetsIn"] as? String)
+            let fallbackWindow = (item["window"] as? String)
+                ?? (usage?["window"] as? String)
+                ?? parsedWindows.first?.label
+                ?? "Usage"
+            let fallbackResets = (item["resetsIn"] as? String)
                 ?? (usage?["resetsIn"] as? String)
                 ?? (usage?["summary"] as? String)
                 ?? "Active"
-            let machines = (item["machines"] as? [String]) ?? [serverName]
-            let isDefault = (item["default"] as? Bool) ?? (item["isDefault"] as? Bool) ?? false
+
+            let refreshOwner = status?["owner"] as? String
+            let tokenExpiresMs = (status?["expires"] as? Int) ?? (status?["expires"] as? Double).map(Int.init)
+            let statusWarning = (status?["warning"] as? Bool) ?? false
+            let currentMachines = (status?["current"] as? [String]) ?? (item["machines"] as? [String]) ?? []
+            let behindMachines = (status?["behind"] as? [String]) ?? []
+
             return DemoProfileCard(
                 id: spec,
                 spec: spec,
                 harness: baseKind.isEmpty ? "claude" : baseKind,
                 plan: plan,
-                windowLabel: windowLabel,
-                percentUsed: max(0, min(100, percent)),
-                resetsIn: resets,
-                syncedMachines: machines,
+                windowLabel: fallbackWindow,
+                percentUsed: max(0, min(100, fallbackPct)),
+                resetsIn: fallbackResets,
+                syncedMachines: currentMachines,
+                behindMachines: behindMachines,
+                refreshOwner: refreshOwner,
+                tokenExpiresMs: tokenExpiresMs,
+                statusWarning: statusWarning,
+                usageUpdatedAtMs: usageAt,
+                usageStale: usageStale,
+                windows: parsedWindows,
                 isDefault: isDefault
             )
         }
@@ -572,53 +873,166 @@ public final class ReflexMobileStore: ObservableObject {
         }
     }
 
-    public func launchDesktop(_ desktop: DesktopInfo) {
+    public func launchDesktop(_ desktop: DesktopInfo, readOnly: Bool = false) {
         MeniscusHaptics.shared.modifierToggle()
         activeDesktop = desktop
+        activeDesktopReadOnly = readOnly
+        desktopLaunchError = nil
         if isDemoMode {
             activeDesktopURL = nil
             return
         }
+
+        // Resolve immediate known URL if already live so stage renders without delay
+        if let existing = resolveDesktopStreamURL(desktop.directUrl ?? desktop.url, machine: desktop.id, readOnly: readOnly) {
+            activeDesktopURL = existing
+        } else {
+            activeDesktopURL = nil
+        }
+
+        startingDesktopIDs.insert(desktop.id)
         Task {
-            if let launch = await transport?.desktopLaunch(machine: desktop.id),
+            defer { startingDesktopIDs.remove(desktop.id) }
+            if !readOnly && desktop.id != "this-mac",
+               let launch = await transport?.desktopLaunch(machine: desktop.id),
                let raw = launch.url ?? launch.cleanUrl,
-               let url = URL(string: raw) {
-                activeDesktopURL = url
-            } else if let direct = desktop.directUrl ?? desktop.url, let url = URL(string: direct) {
-                activeDesktopURL = url
+               let resolved = resolveDesktopStreamURL(raw, machine: desktop.id, readOnly: readOnly) {
+                activeDesktopURL = resolved
+                await refreshDesktops(quiet: true)
+                return
+            }
+
+            if let client = makeDirectAPIClient() {
+                let req = client.request("/api/desktops/start", body: ["machine": desktop.id, "readOnly": readOnly], timeout: 12)
+                if let (data, _) = try? await URLSession.shared.data(for: req),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if (json["ok"] as? Bool) == true {
+                        let rawURL = (json["url"] as? String) ?? (json["cleanUrl"] as? String) ?? desktop.directUrl ?? desktop.url ?? "/desktop/\(desktop.id)/"
+                        if let resolved = resolveDesktopStreamURL(rawURL, machine: desktop.id, readOnly: readOnly) {
+                            activeDesktopURL = resolved
+                            await refreshDesktops(quiet: true)
+                            return
+                        }
+                    } else if let err = json["error"] as? String {
+                        desktopLaunchError = err
+                    }
+                }
+            }
+
+            if activeDesktopURL == nil {
+                if let fallback = resolveDesktopStreamURL(desktop.directUrl ?? desktop.url ?? "/desktop/\(desktop.id)/", machine: desktop.id, readOnly: readOnly) {
+                    activeDesktopURL = fallback
+                } else {
+                    desktopLaunchError = "Could not start desktop stream for \(desktop.name)."
+                }
             }
         }
+    }
+
+    private func resolveDesktopStreamURL(_ raw: String?, machine: String, readOnly: Bool) -> URL? {
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let base = URL(string: serverURLString)
+        guard var comps = URLComponents(string: raw) ?? base.flatMap({ URLComponents(url: URL(string: raw, relativeTo: $0)!, resolvingAgainstBaseURL: true) }) else {
+            return nil
+        }
+        if comps.scheme == nil, let base {
+            if let combined = URL(string: raw, relativeTo: base)?.absoluteURL,
+               let resolved = URLComponents(url: combined, resolvingAgainstBaseURL: true) {
+                comps = resolved
+            }
+        }
+        var items = comps.queryItems ?? []
+        if readOnly && !items.contains(where: { $0.name == "ro" }) {
+            items.append(URLQueryItem(name: "ro", value: "1"))
+        }
+        if !items.isEmpty { comps.queryItems = items }
+        return comps.url
     }
 
     public func exitDesktop() {
         MeniscusHaptics.shared.keyTap()
         activeDesktop = nil
         activeDesktopURL = nil
+        activeDesktopReadOnly = false
+        desktopLaunchError = nil
     }
 
     public func makeTerminalSocket(pane: String, cols: Int, rows: Int) -> URLSessionWebSocketTask? {
         guard !isDemoMode else { return nil }
-        return transport?.openTerminalSocket(pane: pane, cols: cols, rows: rows)
+        return transport?.openTerminalSocket(
+            pane: pane,
+            cols: cols,
+            rows: rows,
+            stream: terminalStreamMode.queryParam,
+            gzip: terminalStreamMode.gzipEnabled
+        )
     }
 
-    public func sendAskPrompt(_ prompt: String, harness: String = "claude[tom]", targetPane: String? = nil) async -> String {
+    public func fetchCandidates(
+        text: String,
+        harness: String? = nil,
+        machine: String? = nil,
+        images: [String] = []
+    ) async -> CandidatesResponse? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if isDemoMode {
+            let lower = trimmed.lowercased()
+            let ranked: [RankedInfo] = state.railAgents.enumerated().map { idx, ag in
+                let hay = "\(ag.title) \(ag.name) \(ag.kind) \(ag.cwd) \(ag.machine)".lowercased()
+                let tokens = lower.split(separator: " ").map(String.init)
+                let hits = tokens.filter { hay.contains($0) }.count
+                let pct = min(98, max(54, 72 + hits * 11 - idx * 4))
+                return RankedInfo(
+                    bp: pct * 100,
+                    label: ag.title.isEmpty ? ag.name : ag.title,
+                    action: ActionInfo(type: "send", pane: ag.pane, cwd: ag.cwd, kind: ag.kind)
+                )
+            }.sorted { $0.bp > $1.bp }
+            return CandidatesResponse(ok: true, ms: 42, threshold: 7000, harness: harness, decision: nil, ranked: ranked, error: nil)
+        }
+        guard let client = makeDirectAPIClient() else { return nil }
+        let sendImages = (useAskImages && decisionImagesAvailable) ? Array(images.prefix(4)) : []
+        return try? await client.candidatesWithMemory(
+            trimmed,
+            harness: harness,
+            machine: (machine == nil || machine == ".") ? nil : machine,
+            images: sendImages,
+            memory: ""
+        )
+    }
+
+    public func sendAskPrompt(
+        _ prompt: String,
+        harness: String = "claude[tom]",
+        machine: String? = nil,
+        targetPane: String? = nil,
+        images: [String] = []
+    ) async -> String {
         MeniscusHaptics.shared.dictationCommit()
+        let prefixedPrompt: String = {
+            if let machine, !machine.isEmpty, machine != ".", !prompt.contains("@\(machine)") {
+                return "@\(machine) \(prompt)"
+            }
+            return prompt
+        }()
         if isDemoMode {
             let target = targetPane.flatMap { id in state.agents.first { $0.pane == id } } ?? state.agents.first
             let label = target?.label ?? "\(harness) · reflex"
+            let imgNote = images.isEmpty ? "" : " (+\(images.count) img)"
             state.receipts.insert(
-                ReceiptInfo(id: Int.random(in: 1000...9999), label: label, ok: true, detail: "Routed: \(prompt.prefix(48))", at: Int(Date().timeIntervalSince1970 * 1000)),
+                ReceiptInfo(id: Int.random(in: 1000...9999), label: label, ok: true, detail: "Routed\(imgNote): \(prefixedPrompt.prefix(44))", at: Int(Date().timeIntervalSince1970 * 1000)),
                 at: 0
             )
-            return "Routed to \(label)"
+            return "Routed to \(label)\(imgNote)"
         }
         guard let transport else { return "Not connected" }
         do {
             if let pane = targetPane {
-                let p = try await transport.send(pane: pane, text: prompt, label: prompt)
+                let p = try await transport.send(pane: pane, text: prefixedPrompt, label: prefixedPrompt)
                 return "Sent: \(p.label)"
             } else {
-                let r = try await transport.route(text: prompt, dry: false)
+                let r = try await transport.route(text: prefixedPrompt, dry: false)
                 return r.route?.label ?? "Dispatched"
             }
         } catch {

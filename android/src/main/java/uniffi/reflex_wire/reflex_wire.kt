@@ -4827,6 +4827,38 @@ public object FfiConverterTypeTerminalRow: FfiConverterRustBuffer<TerminalRow> {
 
 
 
+data class TerminalStepResult (
+    var `outboundJson`: List<kotlin.String>, 
+    var `snapshot`: TerminalGridSnapshot
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTerminalStepResult: FfiConverterRustBuffer<TerminalStepResult> {
+    override fun read(buf: ByteBuffer): TerminalStepResult {
+        return TerminalStepResult(
+            FfiConverterSequenceString.read(buf),
+            FfiConverterTypeTerminalGridSnapshot.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TerminalStepResult) = (
+            FfiConverterSequenceString.allocationSize(value.`outboundJson`) +
+            FfiConverterTypeTerminalGridSnapshot.allocationSize(value.`snapshot`)
+    )
+
+    override fun write(value: TerminalStepResult, buf: ByteBuffer) {
+            FfiConverterSequenceString.write(value.`outboundJson`, buf)
+            FfiConverterTypeTerminalGridSnapshot.write(value.`snapshot`, buf)
+    }
+}
+
+
+
 data class TerminalUrlMatch (
     var `row`: kotlin.UShort, 
     var `startCol`: kotlin.UShort, 

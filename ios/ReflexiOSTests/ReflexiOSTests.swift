@@ -375,5 +375,147 @@ final class ReflexiOSTests: XCTestCase {
         let symSpace = KeyDeckLayouts.compactPortraitSymbols.last?.keys.first(where: { $0.id == "s-space" })
         XCTAssertEqual(symSpace?.role, .space(label: "space"))
         XCTAssertFalse(FrontmostAppContext.claudeTerminal.badgeText.contains("✳"))
+
+        // Real working top-strip presets (zero fake pinned app dock buttons)
+        let termLabels = KeyDeckShortcutPresets.terminal.map(\.displayLabel)
+        XCTAssertEqual(termLabels, ["Esc", "⇧Tab", "⌃C", "⌃D", "/clear", "git status"])
+        let deskLabels = KeyDeckShortcutPresets.desktop.map(\.displayLabel)
+        XCTAssertEqual(deskLabels, ["⌘Space", "⌘Tab", "⌘C", "⌘V", "⌘Z", "⌃↑"])
+    }
+
+    // MARK: - Bundled Terminal Font Cascade (`GeistMono` -> `JuliaMono` -> `Nerd-Symbols`)
+
+    func testBundledTerminalFontsAndGlyphCascade() {
+        ReflexTerminalFonts.registerBundledFontsIfNeeded()
+        let loaded = ReflexTerminalFonts.loadedBundledPostScriptNames()
+        XCTAssertTrue(
+            loaded.contains(ReflexTerminalFonts.primaryPostScriptName),
+            "Expected GeistMono-Regular in app bundle, loaded=\(loaded)"
+        )
+        XCTAssertTrue(
+            loaded.contains(ReflexTerminalFonts.symbolsPostScriptName),
+            "Expected JuliaMono-Regular in app bundle, loaded=\(loaded)"
+        )
+        XCTAssertTrue(
+            loaded.contains(ReflexTerminalFonts.nerdPostScriptName),
+            "Expected BlexMonoNFM in app bundle, loaded=\(loaded)"
+        )
+
+        let font = ReflexTerminalFonts.monoFont(size: 13)
+        let requiredGlyphs: [UnicodeScalar] = [
+            "⏺", "⏵", "⎿", "✻", "❯", "✓", "↳",
+            "─", "│", "╭", "╮", "╰", "╯",
+            UnicodeScalar(0xE0B0)!, // Nerd Powerline arrow
+            UnicodeScalar(0xF015)!, // Nerd Font home icon
+        ]
+        for scalar in requiredGlyphs {
+            XCTAssertTrue(
+                ReflexTerminalFonts.hasGlyph(for: scalar, in: font),
+                "Missing glyph (would render tofu ▯) for U+\(String(scalar.value, radix: 16, uppercase: true)) (\(scalar))"
+            )
+        }
+    }
+
+    // MARK: - Live Rust TerminalSessionHandle + OptimisticEchoEngine + TerminalOwnership
+
+    func testLiveRustTerminalSessionEchoOwnershipAndUrls() throws {
+        let session = RustLiveTerminalSession(pane: "pane-live-echo", cols: 80, rows: 24, isRemote: true)
+        XCTAssertTrue(session.isRustBacked)
+
+        // 1. Handshake stream v1 + state (Mac owns 120x36) + replay-start/end
+        let s0 = try session.handleTextFrame("{\"type\":\"stream\",\"version\":1}", nowMs: 1000)
+        XCTAssertTrue(s0.outboundJson.contains(where: { $0.contains("\"visibility\"") }))
+
+        let s1 = try session.handleTextFrame(
+            "{\"type\":\"state\",\"gen\":2,\"owner\":\"mac\",\"macOpen\":true,\"ptyCols\":120,\"ptyRows\":36}",
+            nowMs: 1010
+        )
+        XCTAssertTrue(s1.ownership.macOpen)
+        XCTAssertFalse(s1.ownership.owns)
+        XCTAssertEqual(s1.ownership.ptyCols, 120)
+        XCTAssertEqual(s1.ownership.ptyRows, 36)
+
+        // Observing Mac: viewport resize MUST be blocked by proven TerminalOwnership law
+        XCTAssertNil(session.requestResizeJson(cols: 60, rows: 20))
+        // Explicit Fit to phone takeover MUST emit take json
+        let takeJson = session.requestTakeoverJson(cols: 60, rows: 20)
+        XCTAssertNotNil(takeJson)
+        XCTAssertTrue(takeJson?.contains("\"take\"") == true)
+
+        // Transition to phone ownership + feed prompt with Claude glyphs and URL
+        _ = try session.handleTextFrame(
+            "{\"type\":\"state\",\"gen\":3,\"owner\":\"phone\",\"macOpen\":true,\"ptyCols\":80,\"ptyRows\":24}",
+            nowMs: 1020
+        )
+        let promptPayload = Data("⏺ Ready · https://reflex.build/docs\r\n❯ ".utf8)
+        // Build v1 binary packet header: flags=0 (uncompressed), serial=1 LE, base=0 LE
+        var pkt = Data([0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+        pkt.append(promptPayload)
+        let afterPrompt = try session.handleBinaryFrame(pkt, nowMs: 1030)
+        XCTAssertTrue(afterPrompt.outboundJson.contains(where: { $0.contains("\"applied\"") }))
+        XCTAssertTrue(afterPrompt.urls.contains(where: { $0.url == "https://reflex.build/docs" }))
+
+        // 2. Prepare user input -> Rust OptimisticEchoEngine produces exact cell-grid echoOverlay!
+        let typed1 = session.prepareInput("h", nowMs: 1100)
+        let typed2 = session.prepareInput("i", nowMs: 1110)
+        XCTAssertTrue(typed1.outboundJson.first?.contains("\"input\"") == true)
+        let overlay = try XCTUnwrap(typed2.echoOverlay, "Expected live cell-grid echoOverlay from Rust OptimisticEchoEngine")
+        XCTAssertEqual(overlay.row, 1)
+        XCTAssertEqual(overlay.col, 2)
+        XCTAssertEqual(overlay.text, "hi")
+        XCTAssertTrue(overlay.showCaret)
+        XCTAssertGreaterThanOrEqual(overlay.clearCols, 3)
+
+        // 3. Input-ack RTT sample + server echoes "hi" -> overlay reconciles cleanly to nil
+        _ = try session.handleTextFrame("{\"type\":\"input-ack\",\"seq\":2}", nowMs: 1190)
+        var echoPkt = Data([0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+        echoPkt.append(Data("hi".utf8))
+        let reconciled = try session.handleBinaryFrame(echoPkt, nowMs: 1200)
+        XCTAssertNil(reconciled.echoOverlay, "Overlay must clear once server confirms echoed bytes")
+
+        // 4. Disabling optimistic echo suppresses predictions
+        session.setOptimisticEchoEnabled(false)
+        let disabledStep = session.prepareInput("z", nowMs: 1300)
+        XCTAssertNil(disabledStep.echoOverlay)
+    }
+
+    // MARK: - All 8 Web Terminal Themes, Profiles Grouping & Missing Media Sanitizer
+
+    func testEightWebTerminalThemesAndProfileLimitGrouping() {
+        let names = ReflexTerminalThemes.allThemes.map(\.name)
+        XCTAssertEqual(
+            names,
+            [
+                "Tokyo Night",
+                "Tokyo Night Storm",
+                "Tokyo Night Day",
+                "Catppuccin Mocha",
+                "Catppuccin Latte",
+                "Dracula",
+                "Gruvbox Dark",
+                "GitHub Light",
+            ]
+        )
+        XCTAssertEqual(ReflexTerminalThemes.theme(named: "Auto", colorScheme: .dark).name, "Tokyo Night")
+        XCTAssertEqual(ReflexTerminalThemes.theme(named: "Auto", colorScheme: .light).name, "Tokyo Night Day")
+        XCTAssertEqual(ReflexTerminalThemes.theme(named: "Dracula", colorScheme: .dark).background, "#282a36")
+
+        let groups = ProfileLimitGrouper.group([
+            ProfileUsageWindow(label: "5h", percent: 34, resetsAtMs: nil),
+            ProfileUsageWindow(label: "Week", percent: 18, resetsAtMs: nil),
+            ProfileUsageWindow(label: "Opus · Week", percent: 42, resetsAtMs: nil),
+        ])
+        XCTAssertEqual(groups.map(\.name), ["All models", "Opus"])
+        XCTAssertEqual(groups[0].entries.map(\.span), ["5h", "Week"])
+        XCTAssertEqual(groups[1].entries.map(\.span), ["Week"])
+
+        let nowMs = 1_700_000_000_000
+        XCTAssertEqual(ProfileLimitGrouper.tokenLife(expiresMs: nowMs - 60_000, nowMs: nowMs), "token expired")
+        XCTAssertEqual(ProfileLimitGrouper.tokenLife(expiresMs: nowMs + 180 * 60_000, nowMs: nowMs), "token 3h left")
+
+        XCTAssertEqual(
+            FeedMediaSanitizer.safeBasename("/Users/monotykamary/VCS/linkme/si-jit-12.png"),
+            "si-jit-12.png"
+        )
     }
 }

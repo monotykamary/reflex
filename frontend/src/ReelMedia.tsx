@@ -1,4 +1,4 @@
-import {memo, useRef, useState} from 'react'
+import {memo, useEffect, useRef, useState} from 'react'
 import {AudioOrb} from './AudioOrb'
 
 export interface Slide {
@@ -16,6 +16,80 @@ export interface MediaState {
   slides: Slide[]
   selected: number
   muted: boolean
+}
+
+function safeBasename(name: string, path: string): string {
+  const candidate = (name || path || '').trim()
+  if (!candidate) return ''
+  const idx = Math.max(candidate.lastIndexOf('/'), candidate.lastIndexOf('\\'))
+  return idx >= 0 ? candidate.slice(idx + 1) : candidate
+}
+
+function MissingMedia({kind, name, path}: {kind: 'image' | 'video'; name: string; path: string}) {
+  const title = kind === 'video' ? 'Video unavailable' : 'Preview unavailable'
+  const fileName = safeBasename(name, path)
+  return (
+    <div className="reel-media-missing" role="status" aria-label={title}>
+      <div className="reel-media-missing-card">
+        <span className="reel-media-missing-icon" aria-hidden="true">
+          {kind === 'video' ? (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.248-3.062A.5.5 0 0 1 22 7.87v8.196" />
+              <path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2" />
+              <line x1="2" x2="22" y1="2" y2="22" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="2" x2="22" y1="2" y2="22" />
+              <path d="M10.41 10.41a2 2 0 1 1-2.83-2.83" />
+              <line x1="13.5" x2="6" y1="13.5" y2="21" />
+              <line x1="18" x2="21" y1="12" y2="15" />
+              <path d="M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59" />
+              <path d="M21 15V5a2 2 0 0 0-2-2H9" />
+            </svg>
+          )}
+        </span>
+        <div className="reel-media-missing-title">{title}</div>
+        {fileName && (
+          <div className="reel-media-missing-name" title={fileName}>
+            {fileName}
+          </div>
+        )}
+        <div className="reel-media-missing-hint">The file may have been moved or removed</div>
+      </div>
+    </div>
+  )
+}
+
+function ReelImage({slide}: {slide: Slide}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const imgRef = useRef<HTMLImageElement>(null)
+  const failed = !slide.src || failedSrc === slide.src
+
+  useEffect(() => {
+    const el = imgRef.current
+    if (!el || failed) return
+    if (el.complete && el.naturalWidth === 0 && Boolean(el.currentSrc)) {
+      setFailedSrc(slide.src)
+    }
+  }, [slide.src, failed])
+
+  if (failed) {
+    return <MissingMedia kind="image" name={slide.name} path={slide.path} />
+  }
+
+  const altText = safeBasename(slide.name, slide.path) || 'Media preview'
+  return (
+    <img
+      ref={imgRef}
+      className="feed-img"
+      loading="lazy"
+      decoding="async"
+      src={slide.src}
+      alt={altText}
+      onError={() => setFailedSrc(slide.src)}
+    />
+  )
 }
 
 function Audio({slide}: {slide: Slide}) {
@@ -37,9 +111,12 @@ function Audio({slide}: {slide: Slide}) {
 
 // A decoded frame reports its transfer function, not the final panel output.
 // Leave playback untouched when WebCodecs or the color metadata is absent.
-function Video({src, muted, loop}: {src: string; muted: boolean; loop: boolean}) {
+function Video({slide, muted, loop}: {slide: Slide; muted: boolean; loop: boolean}) {
   const [hdr, setHdr] = useState('')
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const inspected = useRef(false)
+  const failed = !slide.src || failedSrc === slide.src
+
   function inspect(video: HTMLVideoElement) {
     if (inspected.current || typeof VideoFrame === 'undefined') return
     inspected.current = true
@@ -54,10 +131,23 @@ function Video({src, muted, loop}: {src: string; muted: boolean; loop: boolean})
       frame?.close()
     }
   }
+
+  if (failed) {
+    return <MissingMedia kind="video" name={slide.name} path={slide.path} />
+  }
+
   return (
     <>
-      <video className="feed-video" playsInline loop={loop} muted={muted} preload="metadata"
-        src={src} onPlaying={event => inspect(event.currentTarget)} />
+      <video
+        className="feed-video"
+        playsInline
+        loop={loop}
+        muted={muted}
+        preload="metadata"
+        src={slide.src}
+        onPlaying={(event) => inspect(event.currentTarget)}
+        onError={() => setFailedSrc(slide.src)}
+      />
       {hdr && <span className="feed-hdr">HDR source · {hdr}</span>}
     </>
   )
@@ -80,17 +170,11 @@ export const ReelMedia = memo(function ReelMedia({postId, media}: {postId: strin
             data-slide-src={slide.src}
           >
             {slide.kind === 'video' ? (
-              <Video key={slide.src} src={slide.src} muted={muted} loop={slides.length === 1} />
+              <Video key={slide.src} slide={slide} muted={muted} loop={slides.length === 1} />
             ) : slide.kind === 'audio' ? (
               <Audio slide={slide} />
             ) : (
-              <img
-                className="feed-img"
-                loading="lazy"
-                decoding="async"
-                src={slide.src}
-                alt={slide.label}
-              />
+              <ReelImage key={slide.src} slide={slide} />
             )}
           </div>
         ))}

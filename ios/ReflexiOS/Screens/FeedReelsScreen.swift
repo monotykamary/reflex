@@ -1,8 +1,21 @@
 import AVFoundation
 import Observation
+import PhotosUI
 import ReflexShared
 import SwiftUI
 import UIKit
+
+/// Helper to safely shorten media paths to a clean filename basename (never leaking raw `/Users/...` paths).
+public enum FeedMediaSanitizer {
+    public static func safeBasename(_ displayPath: String?, fallback path: String = "") -> String {
+        let candidate = (displayPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? path.trimmingCharacters(in: .whitespacesAndNewlines)
+            : (displayPath ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty else { return "" }
+        let normalized = candidate.replacingOccurrences(of: "\\", with: "/")
+        return (normalized as NSString).lastPathComponent
+    }
+}
 
 // Native iOS & iPhone Duo Instagram/TikTok Reels Feed — faithfully adapted from macOS `InboxView.swift`
 // & `FeedMediaView.swift`:
@@ -197,6 +210,16 @@ public struct FeedReelsScreen: View {
                 }
                 inlineReplyFocusedPostId = nil
             }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("reflex.e2e.feedSlide"))) { note in
+                if let idx = note.userInfo?["index"] as? Int, let pid = currentID ?? posts.first?.id {
+                    withAnimation(Motion.micro) { slideIndices[pid] = idx }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("reflex.e2e.feedPost"))) { note in
+                if let idx = note.userInfo?["index"] as? Int, posts.indices.contains(idx) {
+                    withAnimation(Motion.micro) { currentID = posts[idx].id }
+                }
+            }
             .sheet(
                 isPresented: Binding(
                     get: { !showSideComments && commentsPost != nil },
@@ -218,7 +241,7 @@ public struct FeedReelsScreen: View {
                             requestJump(for: post, reply: rep)
                         },
                         onSend: { text in
-                            submitReply(post: post, text: text, choiceKey: nil, resolve: false, attachActiveMedia: true)
+                            submitReply(post: post, text: text, choiceKey: nil, resolve: false, attachActiveMedia: true, images: [])
                         },
                         onClose: {
                             commentsOpenPostId = nil
@@ -284,13 +307,14 @@ public struct FeedReelsScreen: View {
                                 MeniscusHaptics.shared.keyTap()
                                 onOpenAgentPane(post.authorPane)
                             },
-                            onReply: { text, choiceKey, resolve, attachMedia in
+                            onReply: { text, choiceKey, resolve, attachMedia, images in
                                 submitReply(
                                     post: post,
                                     text: text,
                                     choiceKey: choiceKey,
                                     resolve: resolve,
-                                    attachActiveMedia: attachMedia
+                                    attachActiveMedia: attachMedia,
+                                    images: images
                                 )
                             }
                         )
@@ -399,6 +423,35 @@ public struct FeedReelsScreen: View {
                     )
                     .transition(.opacity)
                 }
+
+                // Hide HUD button right alongside counter & pause (matches Web/Mac Reels top bar)
+                Button {
+                    MeniscusHaptics.shared.keyTap()
+                    inlineReplyFocusedPostId = nil
+                    withAnimation(Motion.micro) { hudHidden = true }
+                } label: {
+                    Image(systemName: "eye.slash")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(onDark ? Color.white : Color.primary)
+                        .frame(width: 30, height: 30)
+                        .background {
+                            if onDark {
+                                Circle().fill(Color.black.opacity(0.42))
+                            } else {
+                                Circle().fill(ReelHeaderStyle.background)
+                            }
+                        }
+                        .overlay(
+                            Circle().strokeBorder(
+                                onDark ? Color.white.opacity(0.20) : Color.primary.opacity(0.12),
+                                lineWidth: 0.65
+                            )
+                        )
+                        .shadow(color: .black.opacity(onDark ? 0.28 : 0.10), radius: 8, y: 2)
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Hide HUD")
+                .transition(.opacity)
             } else {
                 // Discreet corner restore button while in Clean Viewing mode
                 Button {
@@ -537,7 +590,8 @@ public struct FeedReelsScreen: View {
         text: String,
         choiceKey: String?,
         resolve: Bool,
-        attachActiveMedia: Bool
+        attachActiveMedia: Bool,
+        images: [String] = []
     ) {
         let key = slideKey(for: post)
         let media = attachActiveMedia ? activeMedia(for: post) : nil
@@ -547,14 +601,14 @@ public struct FeedReelsScreen: View {
         let timeMs = (attachActiveMedia && pinnedTime?.pinned == true) ? pinnedTime?.ms : nil
 
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || choiceKey != nil || resolve else { return }
+        guard !trimmed.isEmpty || choiceKey != nil || resolve || !images.isEmpty else { return }
 
         // Clear draft & release CommentTime anchor on submit
         slideDrafts[key] = nil
         draftTimes.slides[key]?.complete(true)
 
-        // When no media slide/timestamp metadata is attached, delegate directly to store.replyToFeed.
-        guard media != nil || timeMs != nil else {
+        // When no media slide/timestamp/image metadata is attached, delegate directly to store.replyToFeed.
+        guard media != nil || timeMs != nil || !images.isEmpty else {
             store.replyToFeed(post: post, body: trimmed, choiceKey: choiceKey, resolve: resolve)
             return
         }
@@ -567,7 +621,7 @@ public struct FeedReelsScreen: View {
             authorLabel: "You",
             body: trimmed,
             choiceKey: choiceKey,
-            images: nil,
+            images: images.isEmpty ? nil : images,
             mediaPath: media?.path,
             mediaDisplayPath: media?.displayPath,
             mediaIndex: mediaIdx,
@@ -592,6 +646,7 @@ public struct FeedReelsScreen: View {
                 id: post.id,
                 body: trimmed,
                 choiceKey: choiceKey,
+                images: images,
                 resolve: resolve,
                 mediaPath: media?.path,
                 mediaDisplayPath: media?.displayPath,
@@ -698,7 +753,7 @@ private struct MobileFeedReelCard: View {
     @Binding var commentJump: CommentJumpRequest?
 
     let onOpenAuthor: () -> Void
-    let onReply: (String, String?, Bool, Bool) -> Void
+    let onReply: (String, String?, Bool, Bool, [String]) -> Void
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -706,6 +761,8 @@ private struct MobileFeedReelCard: View {
     @State private var expandedCaption = false
     @State private var sentBanner: String? = nil
     @State private var sentBannerTask: Task<Void, Never>? = nil
+    @State private var pickedReplyPhoto: PhotosPickerItem? = nil
+    @State private var attachedReplyImage: (thumb: UIImage, dataURI: String)? = nil
 
     private var hasMedia: Bool { !post.visualMedia.isEmpty }
 
@@ -1138,10 +1195,11 @@ private struct MobileFeedReelCard: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     if let item = activeMedia {
+                        let shortName = FeedMediaSanitizer.safeBasename(item.displayPath, fallback: item.path)
                         HStack(spacing: 5) {
                             Image(systemName: item.kind == "video" ? "film" : item.kind == "audio" ? "waveform" : "photo")
                                 .font(.system(size: 9.5, weight: .semibold))
-                            Text(item.displayPath)
+                            Text(shortName)
                                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -1191,7 +1249,7 @@ private struct MobileFeedReelCard: View {
                         HStack(spacing: 4) {
                             Image(systemName: "doc.text")
                                 .font(.system(size: 9.5))
-                            Text(file.displayPath)
+                            Text(FeedMediaSanitizer.safeBasename(file.displayPath, fallback: file.path))
                                 .font(.system(size: 10.5, design: .monospaced))
                                 .lineLimit(1)
                         }
@@ -1211,6 +1269,7 @@ private struct MobileFeedReelCard: View {
                     }
                 }
             }
+            .horizontalEdgeFade(width: 24)
             .padding(.top, 2)
         }
     }
@@ -1223,7 +1282,7 @@ private struct MobileFeedReelCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(post.options) { opt in
                     Button {
-                        onReply(opt.label, opt.key, true, false)
+                        onReply(opt.label, opt.key, true, false, [])
                         showSentBanner("Chose \(opt.label)")
                     } label: {
                         HStack(spacing: 9) {
@@ -1299,13 +1358,59 @@ private struct MobileFeedReelCard: View {
         }
     }
 
-    // MARK: - Right-Side Overlaid Vertical Instagram/TikTok Action Rail (Zero Boxed Container)
+    // MARK: - Right-Side Overlaid Vertical Instagram/TikTok Action Rail (Matches Mac/Web Reels)
 
     private var rightVerticalActionRail: some View {
         VStack(spacing: 12) {
-            // 1. Comments (opens Instagram-style Comments bottom sheet or Unfolded side drawer)
+            // 1. Harness Logo Avatar + Open / Resume pip (matches reference screenshot!)
+            if !post.authorPane.isEmpty {
+                let isLiveAgent = store.state.railAgents.contains(where: { $0.pane == post.authorPane })
+                Button(action: onOpenAuthor) {
+                    VStack(spacing: 3) {
+                        ZStack {
+                            Circle()
+                                .fill(isCinema ? Color.black.opacity(0.54) : MeniscusPalette.cardBg(scheme))
+                                .frame(width: 44, height: 44)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        isCinema ? Color.white.opacity(0.32) : Color.primary.opacity(0.14),
+                                        lineWidth: 1.0
+                                    )
+                                )
+                                .shadow(color: .black.opacity(isCinema ? 0.38 : 0.10), radius: 8, y: 3)
+
+                            HarnessLogoBadge(
+                                kind: resolvedAuthorHarness,
+                                size: 24,
+                                showTile: false,
+                                monochromeTint: isCinema ? .white : nil
+                            )
+                        }
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: isLiveAgent ? "arrow.up.right" : "arrow.uturn.forward")
+                                .font(.system(size: 8.5, weight: .heavy))
+                                .foregroundStyle(.white)
+                                .frame(width: 17, height: 17)
+                                .background(Tone.working, in: Circle())
+                                .overlay(
+                                    Circle().strokeBorder(isCinema ? Color.black : MeniscusPalette.canvasBg(scheme), lineWidth: 1.5)
+                                )
+                                .offset(x: 2, y: 2)
+                        }
+
+                        Text(isLiveAgent ? "Open" : "Resume")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(isCinema ? Color.white.opacity(0.94) : Color.secondary)
+                            .shadow(color: isCinema ? .black.opacity(0.92) : .clear, radius: 3, y: 1)
+                    }
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel(isLiveAgent ? "Open agent terminal" : "Resume agent session")
+            }
+
+            // 2. Comments (opens Instagram-style Comments bottom sheet or Unfolded side drawer)
             railActionButton(
-                symbol: "bubble.right.fill",
+                symbol: "bubble.right",
                 label: post.replies.isEmpty ? "Reply" : "\(post.replies.count)",
                 badge: post.replies.isEmpty ? nil : post.replies.count,
                 tint: showComments ? Tone.working : nil
@@ -1317,27 +1422,7 @@ private struct MobileFeedReelCard: View {
                 }
             }
 
-            // 2. Open Terminal (jumps straight to agent pane)
-            if !post.authorPane.isEmpty {
-                railActionButton(
-                    symbol: "terminal",
-                    label: "Pane",
-                    statusDot: authorBeadStatus,
-                    action: onOpenAuthor
-                )
-            }
-
-            // 3. Clean View / Hide HUD
-            railActionButton(
-                symbol: hudHidden ? "eye" : "eye.slash",
-                label: "Clean"
-            ) {
-                MeniscusHaptics.shared.keyTap()
-                replyFocus.wrappedValue = nil
-                withAnimation(Motion.micro) { hudHidden.toggle() }
-            }
-
-            // 4. Mute / Sound for video & audio reels
+            // 3. Sound / Mute for video & audio reels
             if activeIsPlayable {
                 railActionButton(
                     symbol: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
@@ -1350,7 +1435,7 @@ private struct MobileFeedReelCard: View {
                 }
             }
 
-            // 5. Resolve / Done
+            // 4. Resolve / Done
             let resolved = post.status == "resolved"
             railActionButton(
                 symbol: resolved ? "checkmark.circle.fill" : "checkmark.circle",
@@ -1358,7 +1443,7 @@ private struct MobileFeedReelCard: View {
                 tint: resolved ? Tone.done : nil
             ) {
                 guard !resolved else { return }
-                onReply("Resolved", nil, true, false)
+                onReply("Resolved", nil, true, false, [])
                 showSentBanner("Marked resolved")
             }
         }
@@ -1431,59 +1516,113 @@ private struct MobileFeedReelCard: View {
         .accessibilityLabel(label)
     }
 
-    // MARK: - Inline Glass Reply Capsule with CommentTime Focus Anchoring
+    // MARK: - Inline Glass Reply Capsule with Image Attachment & CommentTime Focus Anchoring
 
     private var inlineReplyCapsule: some View {
         let trimmed = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let canSend = !trimmed.isEmpty
+        let canSend = !trimmed.isEmpty || attachedReplyImage != nil
 
-        return HStack(spacing: 8) {
-            MobileDraftStamp(times: draftTimes, key: activeSlideKey, onDark: isCinema)
-
-            TextField(
-                "",
-                text: draftBinding,
-                prompt: Text(composerPlaceholder)
-                    .foregroundStyle(isCinema ? Color.white.opacity(0.60) : Color.secondary.opacity(0.75))
-            )
-            .font(.system(size: 13.5))
-            .foregroundStyle(isCinema ? Color.white : Color.primary)
-            .textFieldStyle(.plain)
-            .submitLabel(.send)
-            .focused(replyFocus, equals: post.id)
-            .onSubmit { sendInlineDraft() }
-
-            Button(action: sendInlineDraft) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 24))
-                    .foregroundStyle(
-                        canSend
-                            ? Tone.working
-                            : (isCinema ? Color.white.opacity(0.32) : Color.secondary.opacity(0.34))
-                    )
+        return VStack(alignment: .leading, spacing: 6) {
+            if let attached = attachedReplyImage {
+                HStack(spacing: 6) {
+                    Image(uiImage: attached.thumb)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 34, height: 34)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    Text("Image attached")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(isCinema ? Color.white : Color.primary)
+                    Button {
+                        attachedReplyImage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(isCinema ? Color.white.opacity(0.75) : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    isCinema ? Color.black.opacity(0.65) : Color.primary.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
             }
-            .buttonStyle(Pressable())
-            .disabled(!canSend)
-            .accessibilityLabel("Send reply")
+
+            HStack(spacing: 8) {
+                PhotosPicker(selection: $pickedReplyPhoto, matching: .images, photoLibrary: .shared()) {
+                    Image(systemName: attachedReplyImage != nil ? "photo.fill" : "photo")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(
+                            attachedReplyImage != nil
+                                ? Tone.working
+                                : (isCinema ? Color.white.opacity(0.76) : Color.secondary)
+                        )
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Attach image to reply")
+
+                MobileDraftStamp(times: draftTimes, key: activeSlideKey, onDark: isCinema)
+
+                TextField(
+                    "",
+                    text: draftBinding,
+                    prompt: Text(composerPlaceholder)
+                        .foregroundStyle(isCinema ? Color.white.opacity(0.60) : Color.secondary.opacity(0.75))
+                )
+                .font(.system(size: 13.5))
+                .foregroundStyle(isCinema ? Color.white : Color.primary)
+                .textFieldStyle(.plain)
+                .submitLabel(.send)
+                .focused(replyFocus, equals: post.id)
+                .onSubmit { sendInlineDraft() }
+
+                Button(action: sendInlineDraft) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 26))
+                        .foregroundStyle(
+                            canSend
+                                ? Tone.working
+                                : (isCinema ? Color.white.opacity(0.32) : Color.secondary.opacity(0.34))
+                        )
+                }
+                .buttonStyle(Pressable())
+                .disabled(!canSend)
+                .accessibilityLabel("Send reply")
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 6)
+            .frame(minHeight: 42)
+            .background {
+                if isCinema {
+                    Capsule().fill(Color.black.opacity(0.56))
+                } else {
+                    Capsule().fill(Color.primary.opacity(0.07))
+                }
+            }
+            .overlay(
+                Capsule().strokeBorder(
+                    isCinema
+                        ? Color.white.opacity(isReplyFocused ? 0.50 : 0.24)
+                        : Color.primary.opacity(isReplyFocused ? 0.30 : 0.12),
+                    lineWidth: 0.85
+                )
+            )
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 7)
-        .frame(minHeight: 40)
-        .background {
-            if isCinema {
-                Capsule().fill(Color.black.opacity(0.56))
-            } else {
-                Capsule().fill(Color.primary.opacity(0.07))
+        .onChange(of: pickedReplyPhoto) { _, item in
+            guard let item else { return }
+            Task {
+                defer { pickedReplyPhoto = nil }
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let ui = UIImage(data: data),
+                   let jpeg = ui.jpegData(compressionQuality: 0.72) {
+                    let uri = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
+                    attachedReplyImage = (thumb: ui, dataURI: uri)
+                }
             }
         }
-        .overlay(
-            Capsule().strokeBorder(
-                isCinema
-                    ? Color.white.opacity(isReplyFocused ? 0.50 : 0.24)
-                    : Color.primary.opacity(isReplyFocused ? 0.30 : 0.12),
-                lineWidth: 0.85
-            )
-        )
     }
 
     private func beginCommentAnchor() {
@@ -1493,7 +1632,8 @@ private struct MobileFeedReelCard: View {
 
     private func sendInlineDraft() {
         let trimmed = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let imgs = attachedReplyImage.map { [$0.dataURI] } ?? []
+        guard !trimmed.isEmpty || !imgs.isEmpty else { return }
         if draftTimes.slides[activeSlideKey]?.pinned != true {
             beginCommentAnchor()
         }
@@ -1501,10 +1641,11 @@ private struct MobileFeedReelCard: View {
         let idx1 = slideIndex + 1
         let total = post.visualMedia.count
         let multi = total > 1
-        let shortName = media.map { ($0.displayPath as NSString).lastPathComponent } ?? ""
+        let shortName = media.map { FeedMediaSanitizer.safeBasename($0.displayPath, fallback: $0.path) } ?? ""
 
         replyFocus.wrappedValue = nil
-        onReply(trimmed, nil, false, media != nil)
+        attachedReplyImage = nil
+        onReply(trimmed, nil, false, media != nil, imgs)
         let label = media != nil
             ? "Sent on \(multi ? "\(idx1)/\(total) · " : "")\(shortName)"
             : "Reply sent"
@@ -2492,6 +2633,73 @@ private struct MobileReelScrubBar: View {
     }
 }
 
+// MARK: - Clean Meniscus Missing-Media Placeholder (Matches frontend/src/ReelMedia.tsx)
+
+private struct MobileMissingMediaPlaceholder: View {
+    let kind: String
+    let displayPath: String
+    let rawPath: String
+
+    private var isVideo: Bool { kind == "video" }
+    private var title: String { isVideo ? "Video unavailable" : "Preview unavailable" }
+    private var shortName: String { FeedMediaSanitizer.safeBasename(displayPath, fallback: rawPath) }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(hex: 0x0A0C12), Color(hex: 0x111521), Color(hex: 0x090A0F)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            VStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(Color.white.opacity(0.08))
+                        .frame(width: 54, height: 54)
+                        .overlay(
+                            Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                        )
+                    Image(systemName: isVideo ? "video.slash" : "photo.badge.exclamationmark")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.78))
+                }
+
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.92))
+
+                if !shortName.isEmpty {
+                    Text(shortName)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                }
+
+                Text("The file may have been moved or removed")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.48))
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 22)
+            .frame(maxWidth: 280)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+            )
+            .padding(.bottom, 190)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title)\(shortName.isEmpty ? "" : ", \(shortName)")")
+    }
+}
+
 // MARK: - Media Canvases (Live HDR Video/Image + Dotted AudioOrb + Rich Demo Cinema Canvases)
 
 private struct MobileVideoCanvas: View {
@@ -2502,18 +2710,11 @@ private struct MobileVideoCanvas: View {
         ZStack {
             if media.path.hasPrefix("demo://") {
                 DemoCinemaCanvas(path: media.path, controller: controller)
-            } else if let player = controller.player {
+            } else if let player = controller.player, !controller.failed {
                 MobileAVPlayerLayerView(player: player, fill: controller.isPortraitVideo)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if controller.failed {
-                VStack(spacing: 8) {
-                    Image(systemName: "film.stack")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.white.opacity(0.55))
-                    Text("Video unavailable")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.68))
-                }
+                MobileMissingMediaPlaceholder(kind: "video", displayPath: media.displayPath, rawPath: media.path)
             } else {
                 ProgressView()
                     .tint(.white)
@@ -2549,15 +2750,8 @@ private struct MobileImageCanvas: View {
                     .frame(width: geo.size.width, height: geo.size.height)
                     .clipped()
             } else if failed {
-                VStack(spacing: 8) {
-                    Image(systemName: "photo.badge.exclamationmark")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.white.opacity(0.55))
-                    Text("Preview unavailable")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.68))
-                }
-                .frame(width: geo.size.width, height: geo.size.height)
+                MobileMissingMediaPlaceholder(kind: "image", displayPath: media.displayPath, rawPath: media.path)
+                    .frame(width: geo.size.width, height: geo.size.height)
             } else {
                 ProgressView()
                     .tint(.white)
@@ -2566,6 +2760,7 @@ private struct MobileImageCanvas: View {
         }
         .task(id: media.id) {
             guard !media.path.hasPrefix("demo://") else { return }
+            failed = false
             if let hit = Self.cache.object(forKey: media.id as NSString) {
                 image = hit
                 return

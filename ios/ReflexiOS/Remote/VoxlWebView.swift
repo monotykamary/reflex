@@ -10,34 +10,70 @@ import WebKit
 public struct VoxlDesktopWebView: UIViewRepresentable {
     public let url: URL
     public let bearerToken: String
+    public let pairedOriginHost: String?
     @ObservedObject public var remote: RemoteDesktopState
 
-    public init(url: URL, bearerToken: String, remote: RemoteDesktopState) {
+    public init(url: URL, bearerToken: String, pairedOriginHost: String? = nil, remote: RemoteDesktopState) {
         self.url = url
         self.bearerToken = bearerToken
+        self.pairedOriginHost = pairedOriginHost ?? url.host
         self.remote = remote
     }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(remote: remote)
+        Coordinator(remote: remote, pairedOriginHost: pairedOriginHost)
     }
 
     public func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.websiteDataStore = .default()
+
+        // Mark native host so voxl hides redundant web overlays and expose clean native input bridges.
+        let bridgeJS = """
+        window.__reflexNativeHost = true;
+        window.webkit = window.webkit || {};
+        window.webkit.messageHandlers = window.webkit.messageHandlers || {};
+        (function() {
+          const style = document.createElement('style');
+          style.textContent = '#tools, #rx-hotbar, #rx-hotbar-pill { display: none !important; opacity: 0 !important; pointer-events: none !important; } html, body { margin: 0; padding: 0; overflow: hidden; background: #0b0b0d; }';
+          document.documentElement.appendChild(style);
+          function targetEl() {
+            return document.getElementById('surface') || document.getElementById('screen') || document.querySelector('canvas') || document.body;
+          }
+          window.__reflexNativeKey = function(type, key, code, mods) {
+            const m = mods || {};
+            const ev = new KeyboardEvent(type || 'keydown', {
+              key: key, code: code, metaKey: !!m.meta, ctrlKey: !!m.ctrl, altKey: !!m.alt, shiftKey: !!m.shift, repeat: !!m.repeat, bubbles: true, cancelable: true
+            });
+            targetEl().dispatchEvent(ev);
+          };
+          window.__reflexClick = function(button) {
+            const el = targetEl();
+            const r = el.getBoundingClientRect();
+            const cx = r.left + r.width * 0.5, cy = r.top + r.height * 0.5;
+            el.dispatchEvent(new PointerEvent('pointerdown', { button: button || 0, clientX: cx, clientY: cy, bubbles: true }));
+            el.dispatchEvent(new PointerEvent('pointerup', { button: button || 0, clientX: cx, clientY: cy, bubbles: true }));
+          };
+          window.__reflexWheel = function(dx, dy) {
+            targetEl().dispatchEvent(new WheelEvent('wheel', { deltaX: dx || 0, deltaY: dy || 0, bubbles: true, cancelable: true }));
+          };
+        })();
+        """
+        config.userContentController.addUserScript(
+            WKUserScript(source: bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.isOpaque = false
         wv.backgroundColor = UIColor(red: 0.043, green: 0.043, blue: 0.051, alpha: 1)
         wv.scrollView.isScrollEnabled = false
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.uiDelegate = context.coordinator
         wv.navigationDelegate = context.coordinator
 
-        var req = URLRequest(url: url)
-        if !bearerToken.isEmpty {
-            req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
-        }
-        wv.load(req)
+        context.coordinator.load(url: url, bearerToken: bearerToken, into: wv)
 
         Task { @MainActor [weak wv] in
             remote.jsEvaluator = { [weak wv] js in
@@ -47,11 +83,79 @@ public struct VoxlDesktopWebView: UIViewRepresentable {
         return wv
     }
 
-    public func updateUIView(_ uiView: WKWebView, context: Context) {}
+    public func updateUIView(_ uiView: WKWebView, context: Context) {
+        // Strictly avoid reloading WKWebView on SwiftUI state re-renders unless URL actually changed.
+        if context.coordinator.loadedURL != url {
+            context.coordinator.load(url: url, bearerToken: bearerToken, into: uiView)
+        }
+    }
 
     public final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate {
         let remote: RemoteDesktopState
-        init(remote: RemoteDesktopState) { self.remote = remote }
+        let pairedOriginHost: String?
+        var loadedURL: URL?
+        private var triedCanvasFallback = false
+
+        init(remote: RemoteDesktopState, pairedOriginHost: String?) {
+            self.remote = remote
+            self.pairedOriginHost = pairedOriginHost
+        }
+
+        func load(url: URL, bearerToken: String, into webView: WKWebView) {
+            loadedURL = url
+            triedCanvasFallback = url.query?.contains("present=canvas") == true
+
+            let startRequest = {
+                var req = URLRequest(url: url)
+                if !bearerToken.isEmpty {
+                    req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+                }
+                webView.load(req)
+            }
+
+            if !bearerToken.isEmpty, let host = url.host, !host.isEmpty {
+                var props: [HTTPCookiePropertyKey: Any] = [
+                    .domain: host,
+                    .path: "/",
+                    .name: "reflex_session",
+                    .value: bearerToken,
+                    .version: 0,
+                ]
+                if url.scheme?.lowercased() == "https" {
+                    props[.secure] = true
+                }
+                if let cookie = HTTPCookie(properties: props) {
+                    webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
+                        DispatchQueue.main.async { startRequest() }
+                    }
+                    return
+                }
+            }
+            startRequest()
+        }
+
+        public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            attemptCanvasFallback(in: webView)
+        }
+
+        public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            attemptCanvasFallback(in: webView)
+        }
+
+        private func attemptCanvasFallback(in webView: WKWebView) {
+            guard !triedCanvasFallback, let current = loadedURL,
+                  var comps = URLComponents(url: current, resolvingAgainstBaseURL: true) else { return }
+            triedCanvasFallback = true
+            var items = comps.queryItems ?? []
+            if !items.contains(where: { $0.name == "present" }) {
+                items.append(URLQueryItem(name: "present", value: "canvas"))
+                comps.queryItems = items
+                if let fallback = comps.url {
+                    loadedURL = fallback
+                    webView.load(URLRequest(url: fallback))
+                }
+            }
+        }
 
         public func webView(
             _ webView: WKWebView,
@@ -60,7 +164,11 @@ public struct VoxlDesktopWebView: UIViewRepresentable {
             type: WKMediaCaptureType,
             decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
         ) {
-            decisionHandler(.grant)
+            if let paired = pairedOriginHost?.lowercased(), !paired.isEmpty, origin.host.lowercased() == paired {
+                decisionHandler(.grant)
+            } else {
+                decisionHandler(.prompt)
+            }
         }
     }
 }

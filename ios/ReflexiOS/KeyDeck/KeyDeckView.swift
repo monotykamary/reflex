@@ -170,11 +170,11 @@ public struct KeyDeckView: View {
         .meniscusGlassCapsule()
     }
 
-    // MARK: - Portrait 44pt Accessory Strip (Normal vs Active Dictation)
+    // MARK: - Portrait 40pt Accessory Strip (Real Working Shortcuts + Dynamic Edge Fade + Mic)
 
     private var portraitAccessoryStrip: some View {
-        HStack(spacing: 6) {
-            // Remote Desktop back/disconnect action lives right above the keyboard (no extra bottom dock!)
+        HStack(spacing: 8) {
+            // Remote Desktop back/disconnect action lives right above the keyboard
             if mode == .desktop, let onExitRemote {
                 Button {
                     MeniscusHaptics.shared.keyTap()
@@ -209,9 +209,7 @@ public struct KeyDeckView: View {
                 }
                 Divider()
                 Button {
-                    if let text = UIPasteboard.general.string, !text.isEmpty {
-                        onOutput(.commitDictationText(text, pressReturn: false))
-                    }
+                    pasteFromClipboard()
                 } label: {
                     Label("Paste from iPhone", systemImage: "doc.on.clipboard")
                 }
@@ -229,14 +227,12 @@ public struct KeyDeckView: View {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Color.primary.opacity(0.84))
-                    .frame(width: 34, height: 34)
+                    .frame(width: 30, height: 30)
                     .contentShape(Circle())
             }
 
-            // Frontmost App Context Capsule (compresses cleanly when remote actions or dictation are shown)
-            appContextCapsule(maxVisibleShortcuts: speech.isDictating ? 1 : (mode == .desktop && onExitRemote != nil ? 2 : 3))
-
-            Spacer(minLength: 2)
+            // Real, pixel-centered scrollable shortcut strip with dynamic horizontal edge fade
+            workingShortcutStrip(isClamshellStrip: false)
 
             if mode == .desktop, !speech.isDictating, let onOpenPeekAgent {
                 Button {
@@ -268,7 +264,7 @@ public struct KeyDeckView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Color.primary.opacity(0.85))
-                            .frame(width: 32, height: 32)
+                            .frame(width: 30, height: 30)
                     }
                     .buttonStyle(Pressable())
                     .accessibilityLabel("Cancel dictation")
@@ -282,7 +278,7 @@ public struct KeyDeckView: View {
                         Image(systemName: "return")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Color.primary.opacity(0.92))
-                            .frame(width: 32, height: 32)
+                            .frame(width: 30, height: 30)
                     }
                     .buttonStyle(Pressable())
                     .accessibilityLabel("Commit dictation and press Return")
@@ -296,19 +292,19 @@ public struct KeyDeckView: View {
                         Image(systemName: "checkmark")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(MeniscusPalette.commitPrimaryInk(scheme))
-                            .frame(width: 34, height: 34)
+                            .frame(width: 32, height: 32)
                             .background(MeniscusPalette.commitPrimaryBg(scheme), in: Circle())
                     }
                     .buttonStyle(Pressable())
                     .accessibilityLabel("Commit dictation")
                 }
                 .padding(.horizontal, 4)
-                .frame(height: 38)
+                .frame(height: 36)
                 .meniscusGlassCapsule()
                 .transition(.scale(scale: 0.92).combined(with: .opacity))
             } else {
-                // Crisp high-contrast circular Mic button (matches KeyDeck aesthetic: white circle + dark mic)
-                micControlButton(size: 36, clamshellStyle: true)
+                // Crisp high-contrast circular Mic button with clean breathing room from shortcut strip
+                micControlButton(size: 34, clamshellStyle: true)
             }
 
             // Trackpad / Dismiss toggle
@@ -323,7 +319,7 @@ public struct KeyDeckView: View {
                 Image(systemName: mode == .desktop ? "rectangle.and.hand.point.up.left.filled" : "keyboard.chevron.compact.down")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Color.primary.opacity(0.88))
-                    .frame(width: 36, height: 36)
+                    .frame(width: 34, height: 34)
                     .meniscusGlass(Circle(), interactive: true)
             }
             .buttonStyle(Pressable())
@@ -331,122 +327,153 @@ public struct KeyDeckView: View {
         }
     }
 
-    private func appContextCapsule(maxVisibleShortcuts: Int) -> some View {
-        let app = mode == .terminal ? FrontmostAppContext.claudeTerminal : state.frontmostApp
-        let shown = Array(app.shortcuts.prefix(maxVisibleShortcuts))
-        return HStack(spacing: 4) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(shown) { sc in
-                        Button {
-                            state.runShortcut(sc, mode: mode, handler: onOutput)
+    /// Real, pixel-centered working shortcut controls (`Esc`, `⇧Tab`, `⌃C`, `⌃D`, `/clear`, `git status`,
+    /// `Paste`, user shortcuts, `+`, `F1–12` in terminal mode; `⌘Space`, `⌘Tab`, `⌘C`, `⌘V`, `⌘Z`, `⌃↑`,
+    /// `Paste`, user shortcuts, `+` in desktop mode). Zero fake pinned app icons!
+    private func workingShortcutStrip(isClamshellStrip: Bool) -> some View {
+        let presets = KeyDeckShortcutPresets.actions(for: mode)
+        let fnActive = isClamshellStrip ? state.modifiers.isActive(.function) : (state.layer == .symbolsAndFn)
+
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .center, spacing: 6) {
+                ForEach(presets) { sc in
+                    shortcutChipButton(label: sc.displayLabel, active: false) {
+                        state.runShortcut(sc, mode: mode, handler: onOutput)
+                    }
+                }
+
+                // Real clipboard paste action
+                shortcutChipButton(label: "Paste", systemImage: "doc.on.clipboard", active: false) {
+                    pasteFromClipboard()
+                }
+
+                // User custom shortcuts
+                ForEach(state.userShortcuts) { sc in
+                    shortcutChipButton(label: sc.displayLabel, active: false) {
+                        state.runShortcut(sc, mode: mode, handler: onOutput)
+                    }
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            state.removeShortcut(id: sc.id)
                         } label: {
-                            Text(sc.displayLabel)
-                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .foregroundStyle(Color.primary.opacity(0.88))
-                                .padding(.horizontal, 10)
-                                .frame(height: 30)
-                                .background(
-                                    MeniscusPalette.keyFill(scheme),
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(MeniscusPalette.keyRim(scheme), lineWidth: 0.75)
-                                )
-                        }
-                        .buttonStyle(Pressable())
-                        .contextMenu {
-                            Button {
-                                state.showShortcutBuilder = true
-                            } label: {
-                                Label("New Shortcut…", systemImage: "plus")
-                            }
-                            Button {
-                                state.showShortcutDrawer = true
-                            } label: {
-                                Label("All App Shortcuts", systemImage: "list.bullet")
-                            }
+                            Label("Remove Shortcut", systemImage: "trash")
                         }
                     }
                 }
-            }
-            .frame(height: 32)
 
-            Button {
-                MeniscusHaptics.shared.keyTap()
-                state.showShortcutDrawer.toggle()
-            } label: {
-                Image(systemName: state.showShortcutDrawer ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Color.secondary)
-                    .frame(width: 24, height: 30)
+                // "+" Custom Shortcut Builder
+                Button {
+                    MeniscusHaptics.shared.keyTap()
+                    state.showShortcutBuilder = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(Tone.working)
+                        .frame(width: 30, height: 30, alignment: .center)
+                        .background(
+                            Tone.working.opacity(scheme == .dark ? 0.18 : 0.12),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Tone.working.opacity(0.32), lineWidth: 0.7)
+                        )
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Add custom shortcut")
+
+                // F1–12 / Symbols layer toggle
+                shortcutChipButton(
+                    label: fnActive && !isClamshellStrip ? "ABC" : "F1–12",
+                    active: fnActive
+                ) {
+                    if isClamshellStrip {
+                        MeniscusHaptics.shared.modifierToggle()
+                        state.modifiers.tap(.function)
+                    } else {
+                        state.toggleLayer()
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Expand app shortcuts")
+            .padding(.horizontal, 2)
+        }
+        .horizontalEdgeFade(width: 24)
+        .frame(maxWidth: .infinity)
+        .frame(height: 32)
+    }
+
+    private func shortcutChipButton(
+        label: String,
+        systemImage: String? = nil,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            action()
+        } label: {
+            HStack(alignment: .center, spacing: 4) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                Text(label)
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(active ? Color.white : Color.primary.opacity(0.88))
+            .padding(.horizontal, 9.5)
+            .frame(height: 30, alignment: .center)
+            .background(
+                active ? Tone.keyPressedGlow : MeniscusPalette.keyFill(scheme),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(active ? Color.white.opacity(0.28) : MeniscusPalette.keyRim(scheme), lineWidth: 0.7)
+            )
+        }
+        .buttonStyle(Pressable())
+    }
+
+    private func pasteFromClipboard() {
+        MeniscusHaptics.shared.keyTap()
+        if let text = UIPasteboard.general.string, !text.isEmpty {
+            onOutput(.commitDictationText(text, pressReturn: false))
         }
     }
 
-    // MARK: - Clamshell 44pt Top Accessory Strip (Section 3.5 State 3)
+    // MARK: - Clamshell 40pt Top Accessory Strip (Zero Fake Pinned Apps; Language Badge Dictation-Only)
 
     private var clamshellAccessoryStrip: some View {
-        HStack(spacing: 6) {
-            // Language chip (fixedSize so "US ⌄" never compresses)
-            Button {
-                speech.cycleLanguage()
-            } label: {
-                HStack(spacing: 3) {
-                    Text(speech.activeLocaleIdentifier.prefix(2).uppercased())
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .bold))
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(Color.primary.opacity(0.86))
-                .padding(.horizontal, 8)
-                .frame(height: 28)
-                .background(Color.primary.opacity(0.08), in: Capsule())
-            }
-            .buttonStyle(Pressable())
-
-            // Pinned Mac App / Reflex Session switcher icons
-            HStack(spacing: 4) {
-                ForEach(FrontmostAppContext.pinnedMacApps) { app in
-                    let active = state.frontmostApp.id == app.id
-                    Button {
-                        MeniscusHaptics.shared.keyTap()
-                        state.frontmostApp = app
-                        onSwitchApp?(app)
-                    } label: {
-                        VStack(spacing: 2) {
-                            Image(systemName: app.symbol)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(active ? Color(hex: app.accentHex) : Color.primary.opacity(0.74))
-                                .frame(width: 24, height: 24)
-                                .background(
-                                    Color(hex: app.accentHex).opacity(active ? 0.22 : 0.08),
-                                    in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                )
-                            Circle()
-                                .fill(active ? Tone.working : .clear)
-                                .frame(width: 3, height: 3)
-                        }
+        HStack(alignment: .center, spacing: 8) {
+            // Language badge ONLY appears when dictation is active
+            if speech.isDictating {
+                Button {
+                    speech.cycleLanguage()
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(speech.activeLocaleIdentifier.prefix(2).uppercased())
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .bold))
                     }
-                    .buttonStyle(Pressable())
-                    .accessibilityLabel("Switch to \(app.name)")
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(Color.primary.opacity(0.90))
+                    .padding(.horizontal, 9)
+                    .frame(height: 30, alignment: .center)
+                    .background(Tone.working.opacity(0.18), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Tone.working.opacity(0.35), lineWidth: 0.7))
                 }
+                .buttonStyle(Pressable())
+                .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
 
-            Spacer(minLength: 2)
+            // Real, pixel-centered working shortcut strip with dynamic horizontal edge fade
+            workingShortcutStrip(isClamshellStrip: true)
 
-            MeniscusGrabber(width: 26, height: 3.5)
-
-            Spacer(minLength: 2)
-
-            // Right Clamshell Controls: Dictation commit OR Mic + Grid + Return + Trackpad + Overflow
-            HStack(spacing: 4) {
+            // Right Clamshell Controls: Dictation commit OR Mic + Shortcuts + Return + Trackpad + Overflow
+            HStack(alignment: .center, spacing: 6) {
                 if speech.isDictating {
                     HStack(spacing: 4) {
                         Button { speech.cancelDictation() } label: {
@@ -477,7 +504,7 @@ public struct KeyDeckView: View {
                     .frame(height: 34)
                     .meniscusGlassCapsule()
                 } else {
-                    micControlButton(size: 30, clamshellStyle: true)
+                    micControlButton(size: 32, clamshellStyle: true)
                 }
 
                 clamshellMiniButton("square.grid.2x2", label: "Shortcuts") {
@@ -487,8 +514,11 @@ public struct KeyDeckView: View {
                     MeniscusHaptics.shared.keyTap()
                     state.emitKey(key: "Enter", code: "Enter", mode: mode, handler: onOutput)
                 }
-                clamshellMiniButton("rectangle.split.2x1", label: "Toggle Trackpad") {
-                    if let onToggleTrackpad { onToggleTrackpad() } else { onOutput(.switchToTrackpad) }
+                clamshellMiniButton(
+                    mode == .desktop ? "rectangle.split.2x1" : "keyboard.chevron.compact.down",
+                    label: mode == .desktop ? "Toggle Trackpad" : "Hide Keyboard"
+                ) {
+                    if let onToggleTrackpad { onToggleTrackpad() } else { onOutput(mode == .desktop ? .switchToTrackpad : .dismissKeyboard) }
                 }
                 clamshellMiniButton("ellipsis", label: "More") {
                     if let onOpenMenu { onOpenMenu() } else { state.showShortcutBuilder = true }
@@ -579,8 +609,7 @@ public struct KeyDeckView: View {
     // MARK: - Shortcut Drawer
 
     private var shortcutDrawerBar: some View {
-        let app = mode == .terminal ? FrontmostAppContext.claudeTerminal : state.frontmostApp
-        let all = app.shortcuts + state.userShortcuts
+        let all = KeyDeckShortcutPresets.actions(for: mode) + state.userShortcuts
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(all) { sc in
@@ -612,6 +641,7 @@ public struct KeyDeckView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
         }
+        .horizontalEdgeFade(width: 24)
         .meniscusGlassCapsule()
     }
 
@@ -620,12 +650,13 @@ public struct KeyDeckView: View {
     private var keywellGrid: some View {
         let rows = activeRows
         let totalFactors = rows.reduce(CGFloat(0)) { $0 + $1.heightFactor }
+        let scaleMul = state.heightScale.heightMultiplier
         let baseRowH: CGFloat = {
             if let avail = availableHeight {
                 let gridH = max(165, avail - (isClamshell ? 64 : 74) - CGFloat(rows.count - 1) * gapV)
-                return max(isClamshell ? 30 : 37, min(isClamshell ? 44 : 47, gridH / totalFactors))
+                return max(isClamshell ? 30 : 35, min(isClamshell ? 46 : 52, (gridH / totalFactors) * scaleMul))
             }
-            return isClamshell ? 39 : 42
+            return (isClamshell ? 39 : 42) * scaleMul
         }()
 
         return VStack(spacing: gapV) {
@@ -718,6 +749,8 @@ private struct KeyCapTileView: View {
     @State private var showHoldPreview = false
     @State private var activeFlick: String? = nil
     @State private var pressToken = 0
+    @State private var repeatTask: Task<Void, Never>? = nil
+    @State private var didRepeat = false
 
     private var cornerRadius: CGFloat {
         if isFnRow { return MeniscusMetrics.keycapFnRadius }
@@ -806,7 +839,7 @@ private struct KeyCapTileView: View {
         .scaleEffect(isKeyLit ? 0.96 : 1.0)
         .animation(.easeOut(duration: isKeyLit ? 0.01 : 0.11), value: isKeyLit)
         .overlay(alignment: .top) {
-            if !isClamshell && (showHoldPreview || activeFlick != nil) {
+            if state.showKeyCallout && !isClamshell && (showHoldPreview || activeFlick != nil) {
                 let preview = activeFlick ?? primaryPreviewLabel
                 Text(preview)
                     .font(.system(size: 20, weight: .semibold, design: .rounded))
@@ -826,11 +859,12 @@ private struct KeyCapTileView: View {
                 .onChanged { value in
                     if !isPressed {
                         isPressed = true
+                        didRepeat = false
                         pressToken += 1
                         let token = pressToken
                         MeniscusHaptics.shared.keyTap()
-                        // Portrait callout only after 90ms hold (Section 2.5 — zero noise during fast bursts)
-                        if !isClamshell {
+                        // Portrait callout only after 90ms hold when enabled
+                        if state.showKeyCallout && !isClamshell {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
                                 if isPressed && pressToken == token {
                                     showHoldPreview = true
@@ -845,19 +879,70 @@ private struct KeyCapTileView: View {
                                     MeniscusHaptics.shared.modifierToggle()
                                 }
                             }
+                        } else if state.keyRepeatEnabled && isRepeatableKey {
+                            repeatTask?.cancel()
+                            repeatTask = Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(420))
+                                while !Task.isCancelled && isPressed && activeFlick == nil {
+                                    didRepeat = true
+                                    emitPrimaryTap()
+                                    try? await Task.sleep(for: .milliseconds(65))
+                                }
+                            }
                         }
                     }
-                    activeFlick = resolvedFlick(translation: value.translation)
+                    let nextFlick = resolvedFlick(translation: value.translation)
+                    if nextFlick != nil {
+                        repeatTask?.cancel()
+                        repeatTask = nil
+                    }
+                    activeFlick = nextFlick
                 }
                 .onEnded { value in
                     let flick = resolvedFlick(translation: value.translation)
+                    let repeated = didRepeat
+                    repeatTask?.cancel()
+                    repeatTask = nil
                     isPressed = false
                     showHoldPreview = false
                     activeFlick = nil
-                    handleRelease(flick: flick, translation: value.translation)
+                    didRepeat = false
+                    if !repeated {
+                        handleRelease(flick: flick, translation: value.translation)
+                    }
                 }
         )
+        .onDisappear {
+            repeatTask?.cancel()
+            repeatTask = nil
+        }
         .accessibilityAddTraits(.isKeyboardKey)
+    }
+
+    private var isRepeatableKey: Bool {
+        switch spec.role {
+        case .alpha, .dual, .space:
+            return true
+        case .special(let key, _, _, _):
+            return key == "Backspace" || key == "Delete" || key.hasPrefix("Arrow")
+        default:
+            return false
+        }
+    }
+
+    private func emitPrimaryTap() {
+        switch spec.role {
+        case .alpha(let lower, let upper, let code):
+            state.emitKey(key: state.modifiers.isShifted ? upper : lower, code: code, mode: mode, handler: onOutput)
+        case .dual(let primary, let shifted, let code):
+            state.emitKey(key: state.modifiers.isShifted ? shifted : primary, code: code, mode: mode, handler: onOutput)
+        case .space:
+            state.emitKey(key: " ", code: "Space", mode: mode, handler: onOutput)
+        case .special(let key, let code, _, _):
+            state.emitKey(key: key, code: code, mode: mode, handler: onOutput)
+        default:
+            break
+        }
     }
 
     @ViewBuilder

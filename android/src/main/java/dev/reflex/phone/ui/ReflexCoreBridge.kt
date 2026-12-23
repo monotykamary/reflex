@@ -45,19 +45,16 @@ import uniffi.reflex_wire.FeedReplyInfo
 import uniffi.reflex_wire.FeedSnapshotResponse
 import uniffi.reflex_wire.KeyboardLayoutPreset
 import uniffi.reflex_wire.KeyboardLayoutSpec
-import uniffi.reflex_wire.KeyboardOutputMode
 import uniffi.reflex_wire.MeniscusRgba
 import uniffi.reflex_wire.MeniscusTokens
 import uniffi.reflex_wire.ModifierKind
 import uniffi.reflex_wire.ModifierSnapshot
 import uniffi.reflex_wire.RemoteControlSnapshot
-import uniffi.reflex_wire.SpecialKeyAction
 import uniffi.reflex_wire.TerminalColor
 import uniffi.reflex_wire.TerminalColorKind
 import uniffi.reflex_wire.TerminalGridSnapshot as RustTerminalGridSnapshot
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 private const val RUST_LOG_TAG = "ReflexRustCore"
 
@@ -145,7 +142,7 @@ fun meniscusPaletteFromRust(isDark: Boolean): MeniscusPalette {
 }
 
 // ---------------------------------------------------------------------------
-// Real Wire Models (1:1 with daemon/native/src/wire.rs & Contracts.generated.swift)
+// Real Wire Models (1:1 with daemon/native/src/wire.rs & Frontend TSX)
 // ---------------------------------------------------------------------------
 
 @Immutable
@@ -183,6 +180,30 @@ data class ProfileWindowModel(
     val percent: Int,
     val resetsAtMs: Long? = null,
 )
+
+@Immutable
+data class GroupedProfileLimit(
+    val group: String,
+    val entries: List<Pair<String, ProfileWindowModel>>,
+)
+
+/** Exact port of `groupLimits()` from `frontend/src/Profiles.tsx`. */
+fun groupProfileLimits(windows: List<ProfileWindowModel>): List<GroupedProfileLimit> {
+    val groups = LinkedHashMap<String, MutableList<Pair<String, ProfileWindowModel>>>()
+    val periods = setOf("Week", "5h", "5 hours")
+    for (limit in windows) {
+        val parts = limit.label.split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
+        val period = parts.firstOrNull { it in periods }
+        val group = parts.filter { it != period }.joinToString(" · ").ifBlank { "All models" }
+        val span = when (period) {
+            "5 hours" -> "5h"
+            null -> ""
+            else -> period
+        }
+        groups.getOrPut(group) { mutableListOf() }.add(span to limit)
+    }
+    return groups.entries.map { (g, list) -> GroupedProfileLimit(g, list) }
+}
 
 @Immutable
 data class ProfileModel(
@@ -228,16 +249,16 @@ data class RecentSessionModel(
 
 @Immutable
 data class AgentModel(
-    val id: String,          // pane id (e.g. "t145" or "workbench/t12")
-    val name: String,        // raw pane/session name
-    val title: String,       // human session title (e.g. "Linkme chat-first sidebar redesign")
-    val harness: String,     // kind: claude | codex | agy | pi | pi-fabric | opencode | amp
+    val id: String,
+    val name: String,
+    val title: String,
+    val harness: String,
     val profile: String? = null,
     val cwd: String = "",
-    val repo: String = "",   // leaf folder name
-    val status: String = "idle", // working | blocked | done | idle
-    val parent: String? = null,  // parent pane id for nested tree view
-    val remoteHost: String? = null, // machine prefix if pane is "machine/pane"
+    val repo: String = "",
+    val status: String = "idle",
+    val parent: String? = null,
+    val remoteHost: String? = null,
     val blockKind: String? = null,
     val session: String = "",
     val peekQuestion: PeekQuestion? = null,
@@ -287,12 +308,15 @@ data class FeedReplyModel(
     val text: String,
     val timeAgo: String,
     val choiceKey: String? = null,
+    val mediaPath: String? = null,
+    val mediaIndex: Int? = null,
+    val images: List<String> = emptyList(),
 )
 
 @Immutable
 data class FeedItemModel(
     val id: String,
-    val kind: String, // ask | decision | update | discovery | review | blocker
+    val kind: String, // ask | decision | update | discovery | review | blocker | handoff
     val status: String = "open",
     val authorPane: String = "",
     val author: String = "",
@@ -314,6 +338,9 @@ data class FeedItemModel(
     val visualMedia: List<FeedMediaModel>
         get() = media.filter { it.kind == "image" || it.kind == "video" || it.kind == "audio" }
 
+    val docFiles: List<FeedMediaModel>
+        get() = media.filter { it.kind == "file" }
+
     val videoPath: String?
         get() = media.firstOrNull { it.kind == "video" }?.path
 
@@ -325,6 +352,41 @@ data class FeedItemModel(
 }
 
 @Immutable
+data class DesktopCuaModel(
+    val id: String,
+    val state: String, // pending | active | paused
+    val controller: String,
+    val existingProfile: Boolean = false,
+    val observe: Boolean = false,
+    val tool: String = "",
+    val busy: Boolean = false,
+)
+
+@Immutable
+data class DesktopQualitySettings(
+    val profile: String = "sharp",
+    val preset: String = "superfast",
+    val crf: Int = 22,
+    val paintoverCrf: Int = 14,
+    val paintoverBurst: Int = 2,
+    val paintoverDelayMs: Int = 200,
+    val minKbps: Int = 2000,
+    val maxKbps: Int = 12000,
+    val framerate: Int = 60,
+    val showStats: Boolean = false,
+    val audioEnabled: Boolean = true,
+    val audioBitrate: Int = 128000,
+    val audioBuffer: String = "adaptive",
+    val enableResize: Boolean = true,
+    val enableClipboard: String = "true",
+    val maxCapturePixels: Int = 3686400,
+    val captureScale: Double = 0.0,
+    val adaptiveThreads: Boolean = true,
+    val showCursor: Boolean = true,
+    val args: List<String> = emptyList(),
+)
+
+@Immutable
 data class DesktopMachineModel(
     val id: String,
     val name: String,
@@ -333,14 +395,27 @@ data class DesktopMachineModel(
     val host: String? = null,
     val os: String? = null,
     val model: String? = null,
-    val phase: String = "stopped", // running | starting | stopped
+    val phase: String = "stopped", // running | starting | stopped | backoff
     val viewers: Int = 0,
+    val readOnly: Boolean = false,
     val voxlInstalled: Boolean = true,
     val voxlVersion: String? = null,
     val error: String? = null,
+    val errorCode: String? = null,
+    val accessibilityWarning: Boolean = false,
+    val micDevice: String? = null,
+    val micMissingLoopback: Boolean = false,
     val url: String? = null,
     val directUrl: String? = null,
+    val cua: DesktopCuaModel? = null,
     val fps: Int? = null,
+)
+
+@Immutable
+data class UploadedAttachment(
+    val path: String,
+    val name: String,
+    val preview: ImageBitmap? = null,
 )
 
 @Immutable
@@ -357,14 +432,22 @@ data class AskCandidateModel(
     val session: String? = null,
 )
 
+sealed interface AnsiCellColor {
+    data object Default : AnsiCellColor
+    data class Indexed(val index: Int) : AnsiCellColor
+    data class Rgb(val color: Color) : AnsiCellColor
+}
+
 @Immutable
 data class AnsiSpan(
     val text: String,
-    val fg: Color? = null,
-    val bg: Color? = null,
+    val fg: AnsiCellColor = AnsiCellColor.Default,
+    val bg: AnsiCellColor = AnsiCellColor.Default,
     val bold: Boolean = false,
     val dim: Boolean = false,
     val underline: Boolean = false,
+    val inverse: Boolean = false,
+    val cells: Int = text.length,
 )
 
 @Immutable
@@ -374,23 +457,57 @@ data class TerminalLine(
 )
 
 @Immutable
+data class TerminalEchoOverlay(
+    val row: Int,
+    val col: Int,
+    val text: String,
+    val clearCols: Int,
+    val showCaret: Boolean,
+    val bgHex: String?,
+    val suppressed: Boolean,
+)
+
+@Immutable
+data class TerminalUrlLink(
+    val row: Int,
+    val startCol: Int,
+    val endCol: Int,
+    val url: String,
+)
+
+@Immutable
 data class TerminalGridSnapshot(
     val paneId: String = "",
     val paneTitle: String = "",
     val harness: String = "",
     val connected: Boolean = false,
     val connecting: Boolean = false,
-    val ownerLabel: String = "",
+    val owns: Boolean = false,
+    val observingOther: Boolean = false,
+    val inReplay: Boolean = false,
     val macOpen: Boolean = false,
+    val ptyCols: Int = 80,
+    val ptyRows: Int = 24,
     val cols: Int = 80,
     val rows: Int = 24,
+    val scrollbackLen: Int = 0,
+    val scrollOffset: Int = 0,
     val lines: List<TerminalLine> = emptyList(),
+    val urls: List<TerminalUrlLink> = emptyList(),
     val cursorRow: Int = 0,
     val cursorCol: Int = 0,
+    val cursorVisible: Boolean = true,
     val alternateScreen: Boolean = false,
-    val optimisticEcho: String = "",
+    val echoOverlay: TerminalEchoOverlay? = null,
     val kittyFlags: Int = 0,
-)
+) {
+    val ownerLabel: String
+        get() = when {
+            owns -> "phone"
+            observingOther || macOpen -> "other"
+            else -> ""
+        }
+}
 
 @Immutable
 data class ShortcutSpec(
@@ -425,11 +542,13 @@ data class WorkspaceSnapshot(
     val foldersLoading: Boolean = false,
     val harnessChoices: List<String> = listOf("claude", "codex", "agy", "pi", "opencode", "amp"),
     val defaultHarness: String = "claude",
+    val decisionImagesAvailable: Boolean = true,
     val knownMachines: List<String> = emptyList(),
     val profiles: List<ProfileModel> = emptyList(),
     val profilesLoading: Boolean = false,
     val profilesError: String? = null,
     val desktops: List<DesktopMachineModel> = emptyList(),
+    val desktopQuality: DesktopQualitySettings? = null,
     val startingDesktopIds: Set<String> = emptySet(),
     val activeDesktopUrl: String? = null,
     val activeDesktopName: String? = null,
@@ -472,6 +591,8 @@ interface ReflexCoreBridge {
     fun resizeTerminal(cols: Int, rows: Int)
     fun takeTerminalOwnership()
     fun releaseTerminalOwnership()
+    fun setTerminalScrollOffset(offset: Int)
+    fun setOptimisticEchoEnabled(enabled: Boolean)
     fun sendTerminalInput(bytes: String, displayEcho: String = "")
     fun commitDictationToTerminal(text: String, sendReturn: Boolean)
     fun answerPrompt(itemId: Int, pane: String, key: String)
@@ -494,17 +615,40 @@ interface ReflexCoreBridge {
         prompt: String = "",
         onPaneReady: (String) -> Unit = {},
     )
-    fun fetchAskCandidates(query: String)
-    fun sendAskQuery(prompt: String, candidate: AskCandidateModel? = null)
+    fun fetchAskCandidates(query: String, images: List<String> = emptyList(), machine: String? = null)
+    fun sendAskQuery(
+        prompt: String,
+        candidate: AskCandidateModel? = null,
+        images: List<String> = emptyList(),
+        machine: String? = null,
+    )
     fun clearAskCandidates()
     fun markFeedRead(id: String)
-    fun replyFeed(id: String, text: String, choiceKey: String? = null)
+    fun replyFeed(
+        id: String,
+        text: String,
+        choiceKey: String? = null,
+        images: List<String> = emptyList(),
+        mediaPath: String? = null,
+        mediaDisplayPath: String? = null,
+        mediaIndex: Int? = null,
+        mediaCount: Int? = null,
+    )
     fun openFeedAuthor(postId: String, onPaneReady: (String) -> Unit)
-    fun startAndConnectDesktop(machineId: String, machineName: String)
+    fun startAndConnectDesktop(
+        machineId: String,
+        machineName: String,
+        readOnly: Boolean = false,
+        takeoverId: String = "",
+    )
     fun stopDesktop(machineId: String)
+    fun openDesktopPermissions(machineId: String, pane: String)
+    fun controlDesktopCua(machineId: String, cuaId: String, action: String)
+    fun updateDesktopSettings(patch: Map<String, Any>)
     fun closeActiveDesktop()
     fun addCustomShortcut(shortcut: ShortcutSpec)
     fun clearToast()
+    suspend fun uploadImage(name: String, dataUrl: String): String?
     suspend fun loadMediaBitmap(path: String, machine: String?): ImageBitmap?
     fun close()
 }
@@ -516,11 +660,12 @@ object DefaultMacApps {
         badgeGlyph = ">_",
         badgeColor = Color(0xFF5C8CFF),
         shortcuts = listOf(
-            ShortcutSpec("cl-git", "git status", "git status", listOf("git status\r")),
-            ShortcutSpec("cl-clear", "/clear", "/clear", listOf("/clear\r")),
             ShortcutSpec("cl-esc", "Esc", "Esc", listOf("\u001b")),
+            ShortcutSpec("cl-shifttab", "⇧Tab", "⇧Tab", listOf("\u001b[Z")),
             ShortcutSpec("cl-ctrlc", "⌃C", "⌃C", listOf("\u0003")),
-            ShortcutSpec("cl-shifttab", "⇧⇥", "⇧⇥", listOf("\u001b[Z")),
+            ShortcutSpec("cl-ctrld", "⌃D", "⌃D", listOf("\u0004")),
+            ShortcutSpec("cl-clear", "/clear", "/clear", listOf("/clear\r")),
+            ShortcutSpec("cl-git", "git status", "git status", listOf("git status\r")),
         ),
     )
 
@@ -532,7 +677,6 @@ object DefaultMacApps {
 
 // ---------------------------------------------------------------------------
 // Production ReflexCoreBridge: 100% Live Server Data + Live Rust UniFFI Core
-// ZERO fake/demo data in production!
 // ---------------------------------------------------------------------------
 
 class DefaultReflexCoreBridge : ReflexCoreBridge {
@@ -545,7 +689,6 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         .build()
 
     private val rustLock = Any()
-    private val inputSeq = AtomicInteger(0)
 
     private class LiveRustHandles(
         val version: String,
@@ -565,17 +708,19 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
     @Volatile private var activeOrigin: String? = null
     @Volatile private var activeCookie: String? = null
     @Volatile private var lastFeedRev: Long = -1L
+    @Volatile private var optimisticEchoPref: Boolean = true
 
     private var stateWs: WebSocket? = null
     private var stateReconnectJob: Job? = null
     private var pollJob: Job? = null
 
     private var termWs: WebSocket? = null
+    private var echoTickJob: Job? = null
     private var activeTermPane: String? = null
     private var termCols: Int = 64
     private var termRows: Int = 28
 
-    private val mediaCache = object : LruCache<String, ImageBitmap>(24) {}
+    private val mediaCache = object : LruCache<String, ImageBitmap>(32) {}
 
     private val _workspace = MutableStateFlow(
         WorkspaceSnapshot(
@@ -620,7 +765,7 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         }
     }
 
-    // UniFFI Rust helpers (for unit tests + KeyDeck)
+    // UniFFI Rust helpers (for unit tests + KeyDeck + Terminal)
     fun rustKeyboardLayout(preset: KeyboardLayoutPreset): KeyboardLayoutSpec? =
         rust?.let { synchronized(rustLock) { it.keyboard.layout(preset) } }
 
@@ -700,6 +845,7 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                     folders = emptyList(),
                     profiles = emptyList(),
                     desktops = emptyList(),
+                    desktopQuality = null,
                     activeDesktopUrl = null,
                     activeDesktopName = null,
                     activeDesktopMachineId = null,
@@ -741,6 +887,7 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
             fetchStateHttp(origin, cookie)
             fetchFeedHttp(origin, cookie)
             fetchDesktops(origin, cookie)
+            fetchDesktopSettingsHttp(origin, cookie)
             fetchStoppedHttp(origin, cookie)
             fetchConfigHttp(origin, cookie)
         }
@@ -944,7 +1091,6 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
             )
         }
 
-        // Sync feed whenever feed.rev bumps
         val feedMeta = json.optJSONObject("feed")
         val nextRev = feedMeta?.optLong("rev", -1L) ?: -1L
         if (nextRev >= 0L && nextRev != lastFeedRev) {
@@ -988,7 +1134,7 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
     }
 
     // -----------------------------------------------------------------------
-    // /ws/term Live PTY Streaming + Rust vt100 Grid Engine
+    // /ws/term Live PTY Streaming — 100% Wired Through Rust TerminalSessionHandle
     // -----------------------------------------------------------------------
 
     override fun selectAgentPane(paneId: String) {
@@ -1011,12 +1157,14 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         synchronized(rustLock) {
             rust?.let { handles ->
                 runCatching {
-                    handles.terminalSession = TerminalSessionHandle.newOffline(
+                    val fresh = TerminalSessionHandle.newOffline(
                         pane = paneId,
                         cols = termCols.coerceIn(24, 240).toUShort(),
                         rows = termRows.coerceIn(10, 120).toUShort(),
                         isRemote = true,
                     )
+                    fresh.setOptimisticEchoEnabled(optimisticEchoPref)
+                    handles.terminalSession = fresh
                 }
             }
         }
@@ -1029,13 +1177,32 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
             connecting = origin != null && cookie != null,
             cols = termCols,
             rows = termRows,
+            ptyCols = termCols,
+            ptyRows = termRows,
             lines = emptyList(),
         )
 
         if (origin.isNullOrBlank() || cookie.isNullOrBlank()) return
 
+        // Periodic 250ms echo watchdog ticker so stale unconfirmed predictions expire cleanly
+        echoTickJob = scope.launch {
+            while (isActive) {
+                delay(250)
+                if (_terminal.value.echoOverlay != null) {
+                    val snap = synchronized(rustLock) {
+                        rust?.let { handles ->
+                            runCatching {
+                                handles.terminalSession.tickEcho(System.currentTimeMillis().toULong())
+                            }.getOrNull()
+                        }
+                    }
+                    if (snap != null) publishRustTerminalSnapshot(snap, connected = termWs != null)
+                }
+            }
+        }
+
         val encodedPane = URLEncoder.encode(paneId, "UTF-8")
-        val path = "/ws/term?pane=$encodedPane&cols=$termCols&rows=$termRows"
+        val path = "/ws/term?pane=$encodedPane&cols=$termCols&rows=$termRows&stream=v1&codec=gzip"
         val req = authedRequest(wsUrl(origin, path), origin, cookie).build()
         termWs = http.newWebSocket(
             req,
@@ -1049,53 +1216,39 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                     if (termWs !== webSocket) return
                     val raw = bytes.toByteArray()
                     if (raw.isEmpty()) return
-                    feedPtyBytes(raw)
+                    val nowU = System.currentTimeMillis().toULong()
+                    val step = synchronized(rustLock) {
+                        rust?.let { handles ->
+                            runCatching { handles.terminalSession.handleBinaryFrame(raw, nowU) }.getOrNull()
+                        }
+                    }
+                    if (step != null) {
+                        step.outboundJson.forEach { out -> webSocket.send(out) }
+                        publishRustTerminalSnapshot(step.snapshot, connected = true)
+                    } else {
+                        // Pure JVM fallback when native .so is absent
+                        val text = raw.toString(Charsets.UTF_8).replace(ANSI_ESCAPE_REGEX, "")
+                        val rawLines = text.split("\r\n", "\n")
+                        _terminal.update { cur ->
+                            val appended = rawLines.mapIndexed { idx, line ->
+                                TerminalLine(cur.lines.size + idx + 1, listOf(AnsiSpan(line)))
+                            }
+                            cur.copy(connected = true, connecting = false, lines = (cur.lines + appended).takeLast(200))
+                        }
+                    }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     if (termWs !== webSocket) return
-                    runCatching {
-                        val msg = JSONObject(text)
-                        when (msg.optString("type")) {
-                            "state" -> {
-                                val owner = msg.optString("owner", msg.optString("mode"))
-                                val macOpen = msg.optBoolean("macOpen", false)
-                                val ptyCols = msg.optInt("ptyCols", 0)
-                                val ptyRows = msg.optInt("ptyRows", 0)
-                                if (ptyCols > 0 && ptyRows > 0 && (ptyCols != termCols || ptyRows != termRows)) {
-                                    reallocateRustTerminal(paneId, ptyCols, ptyRows)
-                                }
-                                _terminal.update {
-                                    it.copy(
-                                        ownerLabel = owner,
-                                        macOpen = macOpen,
-                                        cols = if (ptyCols > 0) ptyCols else it.cols,
-                                        rows = if (ptyRows > 0) ptyRows else it.rows,
-                                    )
-                                }
-                            }
-                            "replay-start" -> {
-                                val rCols = msg.optInt("cols", termCols).coerceIn(20, 240)
-                                val rRows = msg.optInt("rows", termRows).coerceIn(8, 120)
-                                synchronized(rustLock) {
-                                    rust?.let { handles ->
-                                        runCatching {
-                                            handles.terminalSession = TerminalSessionHandle.newOffline(
-                                                pane = paneId,
-                                                cols = rCols.toUShort(),
-                                                rows = rRows.toUShort(),
-                                                isRemote = true,
-                                            )
-                                        }
-                                    }
-                                }
-                                _terminal.update { it.copy(cols = rCols, rows = rRows, lines = emptyList()) }
-                            }
-                            "data" -> {
-                                val d = msg.optString("data")
-                                if (d.isNotEmpty()) feedPtyBytes(d.toByteArray(Charsets.UTF_8))
-                            }
+                    val nowU = System.currentTimeMillis().toULong()
+                    val step = synchronized(rustLock) {
+                        rust?.let { handles ->
+                            runCatching { handles.terminalSession.handleTextFrame(text, nowU) }.getOrNull()
                         }
+                    }
+                    if (step != null) {
+                        step.outboundJson.forEach { out -> webSocket.send(out) }
+                        publishRustTerminalSnapshot(step.snapshot, connected = true)
                     }
                 }
 
@@ -1114,115 +1267,179 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         )
     }
 
-    private fun reallocateRustTerminal(paneId: String, cols: Int, rows: Int) {
-        synchronized(rustLock) {
-            rust?.let { handles ->
-                runCatching {
-                    handles.terminalSession.resize(cols.coerceIn(20, 240).toUShort(), rows.coerceIn(8, 120).toUShort())
-                }
-            }
+    private fun publishRustTerminalSnapshot(rustSnap: RustTerminalGridSnapshot, connected: Boolean) {
+        val mappedLines = convertRustGridToLines(rustSnap)
+        val mappedUrls = rustSnap.urls.map { u ->
+            TerminalUrlLink(
+                row = u.row.toInt(),
+                startCol = u.startCol.toInt(),
+                endCol = u.endCol.toInt(),
+                url = u.url,
+            )
         }
-    }
-
-    private fun feedPtyBytes(raw: ByteArray) {
-        val nowU = System.currentTimeMillis().toULong()
-        val rustSnap = synchronized(rustLock) {
-            rust?.let { handles ->
-                runCatching { handles.terminalSession.feedBytesOffline(raw, nowU) }.getOrNull()
-            }
+        val mappedEcho = rustSnap.echoOverlay?.let { e ->
+            TerminalEchoOverlay(
+                row = e.row.toInt(),
+                col = e.col.toInt(),
+                text = e.text,
+                clearCols = e.clearCols.toInt(),
+                showCaret = e.showCaret,
+                bgHex = e.bgHex,
+                suppressed = e.suppressed,
+            )
         }
-        if (rustSnap != null) {
-            val mappedLines = convertRustGridToLines(rustSnap)
-            _terminal.update { cur ->
-                cur.copy(
-                    connected = true,
-                    connecting = false,
-                    cols = rustSnap.cols.toInt(),
-                    rows = rustSnap.rows.toInt(),
-                    lines = mappedLines,
-                    cursorRow = rustSnap.cursor.row.toInt(),
-                    cursorCol = rustSnap.cursor.col.toInt(),
-                    alternateScreen = rustSnap.alternateScreen,
-                    optimisticEcho = "",
-                )
-            }
-        } else {
-            // Pure JVM fallback (unit tests without .so)
-            val text = raw.toString(Charsets.UTF_8).replace(ANSI_ESCAPE_REGEX, "")
-            val rawLines = text.split("\r\n", "\n")
-            _terminal.update { cur ->
-                val appended = rawLines.mapIndexed { idx, line ->
-                    TerminalLine(cur.lines.size + idx + 1, listOf(AnsiSpan(line)))
-                }
-                cur.copy(lines = (cur.lines + appended).takeLast(200), optimisticEcho = "")
-            }
+        val prevEcho = _terminal.value.echoOverlay
+        if (prevEcho?.text != mappedEcho?.text || (prevEcho == null) != (mappedEcho == null)) {
+            Log.i(
+                "ReflexEcho",
+                if (mappedEcho != null) {
+                    "overlay ACTIVE row=${mappedEcho.row} col=${mappedEcho.col} text='${mappedEcho.text}' clear=${mappedEcho.clearCols}"
+                } else {
+                    "overlay CLEARED (reconciled) cursor=(${rustSnap.cursor.row},${rustSnap.cursor.col})"
+                },
+            )
+        }
+        val own = rustSnap.ownership
+        _terminal.update { cur ->
+            cur.copy(
+                connected = connected,
+                connecting = false,
+                owns = own.owns,
+                observingOther = own.observingOther,
+                inReplay = own.inReplay,
+                macOpen = own.macOpen,
+                ptyCols = own.ptyCols.toInt(),
+                ptyRows = own.ptyRows.toInt(),
+                cols = rustSnap.cols.toInt(),
+                rows = rustSnap.rows.toInt(),
+                scrollbackLen = rustSnap.scrollbackLen.toInt(),
+                scrollOffset = rustSnap.scrollOffset.toInt(),
+                lines = mappedLines,
+                urls = mappedUrls,
+                cursorRow = rustSnap.cursor.row.toInt(),
+                cursorCol = rustSnap.cursor.col.toInt(),
+                cursorVisible = rustSnap.cursor.visible,
+                alternateScreen = rustSnap.alternateScreen,
+                echoOverlay = mappedEcho,
+            )
         }
     }
 
     override fun detachTerminal() {
+        echoTickJob?.cancel()
+        echoTickJob = null
         termWs?.close(1000, "detach")
         termWs = null
         activeTermPane = null
-        _terminal.update { it.copy(connected = false, connecting = false) }
+        _terminal.update { it.copy(connected = false, connecting = false, echoOverlay = null) }
     }
 
     override fun resizeTerminal(cols: Int, rows: Int) {
         val c = cols.coerceIn(24, 240)
-        val r = rows.coerceIn(10, 120)
-        if (c == termCols && r == termRows) return
+        val r = rows.coerceIn(8, 120)
         termCols = c
         termRows = r
-        reallocateRustTerminal(activeTermPane.orEmpty(), c, r)
         val ws = termWs ?: return
-        val payload = JSONObject().put("type", "resize").put("cols", c).put("rows", r).toString()
-        ws.send(payload)
+        val (json, snap) = synchronized(rustLock) {
+            rust?.let { handles ->
+                val out = runCatching {
+                    handles.terminalSession.requestResizeJson(c.toUShort(), r.toUShort())
+                }.getOrNull()
+                out to runCatching { handles.terminalSession.snapshot() }.getOrNull()
+            } ?: (null to null)
+        }
+        if (json != null) {
+            ws.send(json)
+            if (snap != null) publishRustTerminalSnapshot(snap, connected = true)
+        }
     }
 
     override fun takeTerminalOwnership() {
         val ws = termWs ?: return
-        val payload = JSONObject().put("type", "take").put("cols", termCols).put("rows", termRows).toString()
-        ws.send(payload)
+        val (json, snap) = synchronized(rustLock) {
+            rust?.let { handles ->
+                val out = runCatching {
+                    handles.terminalSession.requestTakeoverJson(
+                        termCols.coerceIn(24, 240).toUShort(),
+                        termRows.coerceIn(8, 120).toUShort(),
+                    )
+                }.getOrNull()
+                out to runCatching { handles.terminalSession.snapshot() }.getOrNull()
+            } ?: (null to null)
+        }
+        if (json != null) {
+            ws.send(json)
+            if (snap != null) publishRustTerminalSnapshot(snap, connected = true)
+        }
     }
 
     override fun releaseTerminalOwnership() {
         val ws = termWs ?: return
-        val payload = JSONObject().put("type", "release").toString()
-        ws.send(payload)
+        val (json, snap) = synchronized(rustLock) {
+            rust?.let { handles ->
+                val out = runCatching { handles.terminalSession.requestReleaseJson() }.getOrNull()
+                out to runCatching { handles.terminalSession.snapshot() }.getOrNull()
+            } ?: (null to null)
+        }
+        if (json != null) {
+            ws.send(json)
+            if (snap != null) publishRustTerminalSnapshot(snap, connected = true)
+        }
+    }
+
+    override fun setTerminalScrollOffset(offset: Int) {
+        val clamped = offset.coerceAtLeast(0)
+        val snap = synchronized(rustLock) {
+            rust?.let { handles ->
+                runCatching {
+                    handles.terminalSession.setScrollOffset(clamped.toUInt())
+                    handles.terminalSession.snapshot()
+                }.getOrNull()
+            }
+        }
+        if (snap != null) {
+            publishRustTerminalSnapshot(snap, connected = termWs != null)
+        } else {
+            _terminal.update { it.copy(scrollOffset = clamped) }
+        }
+    }
+
+    override fun setOptimisticEchoEnabled(enabled: Boolean) {
+        optimisticEchoPref = enabled
+        val snap = synchronized(rustLock) {
+            rust?.let { handles ->
+                runCatching {
+                    handles.terminalSession.setOptimisticEchoEnabled(enabled)
+                    handles.terminalSession.snapshot()
+                }.getOrNull()
+            }
+        }
+        if (snap != null) {
+            publishRustTerminalSnapshot(snap, connected = termWs != null)
+        }
     }
 
     override fun sendTerminalInput(bytes: String, displayEcho: String) {
         if (bytes.isEmpty()) return
-        val nowU = System.currentTimeMillis().toULong()
-        synchronized(rustLock) {
-            rust?.let { handles ->
-                runCatching { handles.terminalSession.sendInput(bytes, nowU) }
-            }
-        }
         val ws = termWs
-        if (ws != null) {
-            val payload = JSONObject()
-                .put("type", "input")
-                .put("seq", inputSeq.incrementAndGet())
-                .put("data", bytes)
-                .toString()
-            ws.send(payload)
-            if (!bytes.startsWith("\u001b")) {
-                _terminal.update { cur ->
-                    val nextEcho = when {
-                        bytes == "\r" || bytes == "\n" -> ""
-                        bytes == "\u007f" || bytes == "\b" -> cur.optimisticEcho.dropLast(1)
-                        bytes.all { it.code >= 32 } -> (cur.optimisticEcho + bytes).takeLast(64)
-                        else -> cur.optimisticEcho
-                    }
-                    cur.copy(optimisticEcho = nextEcho)
-                }
-            }
-        } else {
-            // Reconnect if disconnected when user taps a key
+        if (ws == null) {
             activeTermPane?.let { pane ->
                 val agent = _workspace.value.agents.firstOrNull { it.id == pane }
                 attachTerminal(pane, agent?.displayTitle ?: pane, agent?.harness.orEmpty())
             }
+            return
+        }
+        val nowU = System.currentTimeMillis().toULong()
+        val step = synchronized(rustLock) {
+            rust?.let { handles ->
+                runCatching { handles.terminalSession.prepareInput(bytes, nowU) }.getOrNull()
+            }
+        }
+        if (step != null) {
+            step.outboundJson.forEach { out -> ws.send(out) }
+            publishRustTerminalSnapshot(step.snapshot, connected = true)
+        } else {
+            ws.send(JSONObject().put("type", "input").put("data", bytes).toString())
         }
     }
 
@@ -1236,7 +1453,7 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
     }
 
     // -----------------------------------------------------------------------
-    // /api/feed, /api/feed/reply, /api/feed/read, /api/feed/open, /api/media
+    // /api/feed, /api/feed/reply, /api/feed/read, /api/feed/open, /api/media, /api/upload
     // -----------------------------------------------------------------------
 
     private fun fetchFeedHttp(origin: String, cookie: String) {
@@ -1298,6 +1515,12 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
             for (i in 0 until repliesArr.length()) {
                 val r = repliesArr.optJSONObject(i) ?: continue
                 val rAt = r.optLong("at", nowMs)
+                val imgArr = r.optJSONArray("images") ?: JSONArray()
+                val imgs = buildList {
+                    for (k in 0 until imgArr.length()) {
+                        imgArr.optString(k).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
                 add(
                     FeedReplyModel(
                         id = r.optString("id", "r-$i"),
@@ -1306,6 +1529,9 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                         text = r.optString("body"),
                         timeAgo = formatRelativeTime(nowMs - rAt),
                         choiceKey = r.optString("choiceKey").takeIf { it.isNotBlank() && it != "null" },
+                        mediaPath = r.optString("mediaPath").takeIf { it.isNotBlank() && it != "null" },
+                        mediaIndex = r.takeIf { it.has("mediaIndex") && !it.isNull("mediaIndex") }?.optInt("mediaIndex"),
+                        images = imgs,
                     ),
                 )
             }
@@ -1372,10 +1598,10 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                                 authorLabel = r.authorLabel,
                                 body = r.text,
                                 choiceKey = r.choiceKey,
-                                images = null,
-                                mediaPath = null,
+                                images = r.images.takeIf { it.isNotEmpty() },
+                                mediaPath = r.mediaPath,
                                 mediaDisplayPath = null,
-                                mediaIndex = null,
+                                mediaIndex = r.mediaIndex?.toLong(),
                                 mediaCount = null,
                                 mediaTimeMs = null,
                                 via = "android",
@@ -1420,9 +1646,18 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         }
     }
 
-    override fun replyFeed(id: String, text: String, choiceKey: String?) {
+    override fun replyFeed(
+        id: String,
+        text: String,
+        choiceKey: String?,
+        images: List<String>,
+        mediaPath: String?,
+        mediaDisplayPath: String?,
+        mediaIndex: Int?,
+        mediaCount: Int?,
+    ) {
         val clean = text.trim()
-        if (clean.isEmpty() && choiceKey.isNullOrBlank()) return
+        if (clean.isEmpty() && choiceKey.isNullOrBlank() && images.isEmpty()) return
         val nowMs = System.currentTimeMillis()
         val optimisticReply = FeedReplyModel(
             id = "local-$nowMs",
@@ -1431,6 +1666,9 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
             text = clean.ifBlank { choiceKey.orEmpty() },
             timeAgo = "now",
             choiceKey = choiceKey,
+            mediaPath = mediaPath,
+            mediaIndex = mediaIndex,
+            images = images,
         )
         _feed.update { list ->
             list.map { item ->
@@ -1444,8 +1682,21 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         val origin = activeOrigin ?: return
         val cookie = activeCookie ?: return
         scope.launch {
-            val payload = JSONObject().put("id", id).put("body", clean)
-            if (!choiceKey.isNullOrBlank()) payload.put("choiceKey", choiceKey)
+            val payload = JSONObject()
+                .put("id", id)
+                .put("body", clean)
+                .put("author", "user")
+            if (!choiceKey.isNullOrBlank()) {
+                payload.put("choiceKey", choiceKey)
+                payload.put("resolve", true)
+            }
+            if (images.isNotEmpty()) {
+                payload.put("images", JSONArray(images))
+            }
+            if (!mediaPath.isNullOrBlank()) payload.put("mediaPath", mediaPath)
+            if (!mediaDisplayPath.isNullOrBlank()) payload.put("mediaDisplayPath", mediaDisplayPath)
+            if (mediaIndex != null) payload.put("mediaIndex", mediaIndex)
+            if (mediaCount != null) payload.put("mediaCount", mediaCount)
             val resp = postJson("$origin/api/feed/reply", origin, cookie, payload)
             if (resp?.optBoolean("ok") == true) {
                 fetchFeedHttp(origin, cookie)
@@ -1476,6 +1727,23 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                 withContext(Dispatchers.Main) { onPaneReady(pane) }
             } else {
                 showToast(res?.optString("error")?.takeIf { it.isNotBlank() } ?: "Could not open session")
+            }
+        }
+    }
+
+    override suspend fun uploadImage(name: String, dataUrl: String): String? {
+        val origin = activeOrigin ?: return null
+        val cookie = activeCookie ?: return null
+        return withContext(Dispatchers.IO) {
+            val payload = JSONObject()
+                .put("name", name.ifBlank { "image.png" })
+                .put("dataUrl", dataUrl)
+            val res = postJson("$origin/api/upload", origin, cookie, payload)
+            if (res?.optBoolean("ok") == true) {
+                res.optString("path").takeIf { it.isNotBlank() }
+            } else {
+                showToast(res?.optString("error")?.takeIf { it.isNotBlank() } ?: "Image upload failed")
+                null
             }
         }
     }
@@ -1693,10 +1961,12 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                     }
                 }
                 val dflt = json.optString("harness").ifBlank { "claude" }
+                val decisionImages = json.optBoolean("decisionImages", true)
                 _workspace.update {
                     it.copy(
                         harnessChoices = if (choices.isNotEmpty()) choices else it.harnessChoices,
                         defaultHarness = dflt,
+                        decisionImagesAvailable = decisionImages,
                         knownMachines = machines,
                     )
                 }
@@ -1840,9 +2110,9 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         }
     }
 
-    override fun fetchAskCandidates(query: String) {
+    override fun fetchAskCandidates(query: String, images: List<String>, machine: String?) {
         val trimmed = query.trim()
-        if (trimmed.isEmpty()) {
+        if (trimmed.isEmpty() && images.isEmpty()) {
             clearAskCandidates()
             return
         }
@@ -1850,7 +2120,10 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         val cookie = activeCookie ?: return
         _workspace.update { it.copy(askRouting = true) }
         scope.launch {
-            val res = postJson("$origin/api/candidates", origin, cookie, JSONObject().put("text", trimmed))
+            val payload = JSONObject().put("text", trimmed)
+            if (images.isNotEmpty()) payload.put("images", JSONArray(images))
+            if (!machine.isNullOrBlank()) payload.put("machine", machine)
+            val res = postJson("$origin/api/candidates", origin, cookie, payload)
             val ranked = res?.optJSONArray("ranked") ?: JSONArray()
             val cands = buildList {
                 for (i in 0 until ranked.length()) {
@@ -1878,15 +2151,23 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         }
     }
 
-    override fun sendAskQuery(prompt: String, candidate: AskCandidateModel?) {
+    override fun sendAskQuery(
+        prompt: String,
+        candidate: AskCandidateModel?,
+        images: List<String>,
+        machine: String?,
+    ) {
         val trimmed = prompt.trim()
-        if (trimmed.isEmpty()) return
+        if (trimmed.isEmpty() && images.isEmpty()) return
         val origin = activeOrigin ?: return
         val cookie = activeCookie ?: return
         _workspace.update { it.copy(askRouting = true, lastRouteNote = "Routing…") }
         scope.launch {
             val chosen = candidate ?: run {
-                val res = postJson("$origin/api/candidates", origin, cookie, JSONObject().put("text", trimmed))
+                val candBody = JSONObject().put("text", trimmed)
+                if (images.isNotEmpty()) candBody.put("images", JSONArray(images))
+                if (!machine.isNullOrBlank()) candBody.put("machine", machine)
+                val res = postJson("$origin/api/candidates", origin, cookie, candBody)
                 val first = res?.optJSONArray("ranked")?.optJSONObject(0)
                 val act = first?.optJSONObject("action")
                 if (first != null && act != null) {
@@ -1905,28 +2186,34 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                 } else null
             }
 
+            fun attachExtras(body: JSONObject): JSONObject {
+                if (images.isNotEmpty()) body.put("images", JSONArray(images))
+                if (!machine.isNullOrBlank()) body.put("machine", machine)
+                return body
+            }
+
             val ok = when {
                 chosen?.actionType == "spawn" && !chosen.cwd.isNullOrBlank() -> {
-                    val body = JSONObject().put("cwd", chosen.cwd).put("text", trimmed)
+                    val body = attachExtras(JSONObject().put("cwd", chosen.cwd).put("text", trimmed))
                     if (!chosen.kind.isNullOrBlank()) body.put("kind", chosen.kind)
                     if (!chosen.profile.isNullOrBlank()) body.put("profile", chosen.profile)
                     postJson("$origin/api/spawn", origin, cookie, body)?.optBoolean("ok") == true
                 }
                 chosen?.actionType == "resume" && !chosen.session.isNullOrBlank() -> {
-                    val body = JSONObject().put("session", chosen.session).put("text", trimmed)
+                    val body = attachExtras(JSONObject().put("session", chosen.session).put("text", trimmed))
                     if (!chosen.cwd.isNullOrBlank()) body.put("cwd", chosen.cwd)
                     if (!chosen.kind.isNullOrBlank()) body.put("kind", chosen.kind)
                     postJson("$origin/api/resume", origin, cookie, body)?.optBoolean("ok") == true
                 }
                 !chosen?.pane.isNullOrBlank() -> {
-                    postJson("$origin/api/send", origin, cookie, JSONObject().put("pane", chosen!!.pane).put("text", trimmed))
-                        ?.optBoolean("ok") == true
+                    val body = attachExtras(JSONObject().put("pane", chosen!!.pane).put("text", trimmed))
+                    postJson("$origin/api/send", origin, cookie, body)?.optBoolean("ok") == true
                 }
                 else -> {
                     val fallbackPane = _workspace.value.selectedPaneId ?: _workspace.value.agents.firstOrNull()?.id
                     if (fallbackPane != null) {
-                        postJson("$origin/api/send", origin, cookie, JSONObject().put("pane", fallbackPane).put("text", trimmed))
-                            ?.optBoolean("ok") == true
+                        val body = attachExtras(JSONObject().put("pane", fallbackPane).put("text", trimmed))
+                        postJson("$origin/api/send", origin, cookie, body)?.optBoolean("ok") == true
                     } else false
                 }
             }
@@ -1946,7 +2233,7 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
     }
 
     // -----------------------------------------------------------------------
-    // /api/desktops, /api/desktops/launch, /api/desktops/start, /api/desktops/stop
+    // /api/desktops, /launch, /start, /stop, /permissions, /control, /settings
     // -----------------------------------------------------------------------
 
     private fun fetchDesktops(origin: String, cookie: String) {
@@ -1960,6 +2247,20 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                         val d = arr.optJSONObject(i) ?: continue
                         val id = d.optString("id")
                         if (id.isBlank()) continue
+                        val cuaObj = d.optJSONObject("cua")
+                        val cua = cuaObj?.let { c ->
+                            val cId = c.optString("id")
+                            if (cId.isBlank()) null
+                            else DesktopCuaModel(
+                                id = cId,
+                                state = c.optString("state", "pending"),
+                                controller = c.optString("controller", "Agent"),
+                                existingProfile = c.optBoolean("existingProfile", false),
+                                observe = c.optBoolean("observe", false),
+                                tool = c.optString("tool"),
+                                busy = c.optBoolean("busy", false),
+                            )
+                        }
                         add(
                             DesktopMachineModel(
                                 id = id,
@@ -1971,11 +2272,17 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                                 model = d.optString("model").takeIf { it.isNotBlank() && it != "null" },
                                 phase = d.optString("phase", "stopped"),
                                 viewers = d.optInt("viewers", 0),
-                                voxlInstalled = d.optBoolean("voxlInstalled", true),
+                                readOnly = d.optBoolean("readOnly", false),
+                                voxlInstalled = if (d.has("voxlInstalled") && !d.isNull("voxlInstalled")) d.optBoolean("voxlInstalled", true) else true,
                                 voxlVersion = d.optString("voxlVersion").takeIf { it.isNotBlank() && it != "null" },
                                 error = d.optString("error").takeIf { it.isNotBlank() && it != "null" },
+                                errorCode = d.optString("errorCode").takeIf { it.isNotBlank() && it != "null" },
+                                accessibilityWarning = d.optBoolean("accessibilityWarning", false),
+                                micDevice = d.optString("micDevice").takeIf { it.isNotBlank() && it != "null" },
+                                micMissingLoopback = d.optBoolean("micMissingLoopback", false),
                                 url = d.optString("url").takeIf { it.isNotBlank() && it != "null" },
                                 directUrl = d.optString("directUrl").takeIf { it.isNotBlank() && it != "null" },
+                                cua = cua,
                             ),
                         )
                     }
@@ -1985,14 +2292,53 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         }
     }
 
-    override fun startAndConnectDesktop(machineId: String, machineName: String) {
+    private fun fetchDesktopSettingsHttp(origin: String, cookie: String) {
+        runCatching {
+            http.newCall(authedRequest("$origin/api/desktops/settings", origin, cookie).build()).execute().use { resp ->
+                if (!resp.isSuccessful) return
+                val json = JSONObject(resp.body?.string().orEmpty())
+                if (!json.optBoolean("ok", true)) return
+                val s = json.optJSONObject("settings") ?: return
+                val argsArr = json.optJSONArray("args") ?: JSONArray()
+                val args = buildList {
+                    for (i in 0 until argsArr.length()) {
+                        argsArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+                _workspace.update { it.copy(desktopQuality = parseDesktopQuality(s, args)) }
+            }
+        }
+    }
+
+    override fun startAndConnectDesktop(
+        machineId: String,
+        machineName: String,
+        readOnly: Boolean,
+        takeoverId: String,
+    ) {
         val origin = activeOrigin ?: return
         val cookie = activeCookie ?: return
         _workspace.update { it.copy(startingDesktopIds = it.startingDesktopIds + machineId) }
         scope.launch {
             try {
-                // Direct-first for remote Macs (same as web/app.js)
-                if (machineId != "this-mac") {
+                if (takeoverId.isNotBlank()) {
+                    val pause = postJson(
+                        "$origin/api/desktops/control",
+                        origin,
+                        cookie,
+                        JSONObject().put("machine", machineId).put("id", takeoverId).put("action", "pause"),
+                    )
+                    if (pause?.optBoolean("ok") != true) {
+                        _workspace.update {
+                            it.copy(
+                                startingDesktopIds = it.startingDesktopIds - machineId,
+                                toastMessage = pause?.optString("error")?.takeIf { e -> e.isNotBlank() } ?: "Could not pause automation",
+                            )
+                        }
+                        return@launch
+                    }
+                }
+                if (!readOnly && machineId != "this-mac") {
                     val launch = postJson("$origin/api/desktops/launch", origin, cookie, JSONObject().put("machine", machineId))
                     val directUrl = launch?.optString("url")?.takeIf { it.isNotBlank() }
                     if (launch?.optBoolean("ok") == true && launch.optString("mode") == "direct" && directUrl != null) {
@@ -2008,7 +2354,8 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                         return@launch
                     }
                 }
-                val res = postJson("$origin/api/desktops/start", origin, cookie, JSONObject().put("machine", machineId))
+                val startBody = JSONObject().put("machine", machineId).put("readOnly", readOnly)
+                val res = postJson("$origin/api/desktops/start", origin, cookie, startBody)
                 fetchDesktops(origin, cookie)
                 if (res?.optBoolean("ok") == true) {
                     val id = res.optString("machine").ifBlank { machineId }
@@ -2017,7 +2364,7 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                         it.copy(
                             startingDesktopIds = it.startingDesktopIds - machineId,
                             activeDesktopUrl = "$origin/desktop/$encId/",
-                            activeDesktopName = machineName,
+                            activeDesktopName = if (readOnly) "$machineName (Watch)" else machineName,
                             activeDesktopMachineId = id,
                         )
                     }
@@ -2055,6 +2402,65 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         }
     }
 
+    override fun openDesktopPermissions(machineId: String, pane: String) {
+        val origin = activeOrigin ?: return
+        val cookie = activeCookie ?: return
+        scope.launch {
+            val res = postJson(
+                "$origin/api/desktops/permissions",
+                origin,
+                cookie,
+                JSONObject().put("machine", machineId).put("pane", pane),
+            )
+            showToast(res?.optString("message")?.takeIf { it.isNotBlank() } ?: "Opened System Settings")
+        }
+    }
+
+    override fun controlDesktopCua(machineId: String, cuaId: String, action: String) {
+        val origin = activeOrigin ?: return
+        val cookie = activeCookie ?: return
+        scope.launch {
+            val res = postJson(
+                "$origin/api/desktops/control",
+                origin,
+                cookie,
+                JSONObject().put("machine", machineId).put("id", cuaId).put("action", action),
+            )
+            fetchDesktops(origin, cookie)
+            if (res?.optBoolean("ok") == true) {
+                showToast("Desktop control updated")
+            } else {
+                showToast(res?.optString("error")?.takeIf { it.isNotBlank() } ?: "Control update failed")
+            }
+        }
+    }
+
+    override fun updateDesktopSettings(patch: Map<String, Any>) {
+        val origin = activeOrigin ?: return
+        val cookie = activeCookie ?: return
+        scope.launch {
+            val body = JSONObject()
+            patch.forEach { (k, v) -> body.put(k, v) }
+            val res = postJson("$origin/api/desktops/settings", origin, cookie, body)
+            val s = res?.optJSONObject("settings")
+            if (res?.optBoolean("ok") == true && s != null) {
+                val argsArr = res.optJSONArray("args") ?: JSONArray()
+                val args = buildList {
+                    for (i in 0 until argsArr.length()) {
+                        argsArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+                _workspace.update { it.copy(desktopQuality = parseDesktopQuality(s, args)) }
+                showToast(
+                    if (res.optBoolean("restarted", false)) "Stream quality updated (restarting…)"
+                    else "Stream settings saved",
+                )
+            } else {
+                showToast("Could not save stream settings")
+            }
+        }
+    }
+
     override fun closeActiveDesktop() {
         _workspace.update { it.copy(activeDesktopUrl = null, activeDesktopName = null, activeDesktopMachineId = null) }
     }
@@ -2084,52 +2490,75 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         }.getOrNull()
 
     // -----------------------------------------------------------------------
-    // Rust vt100 TerminalGridSnapshot -> Compose TerminalLine / AnsiSpan
+    // Rust vt100 TerminalGridSnapshot -> Theme-Dynamic Compose TerminalLine
     // -----------------------------------------------------------------------
 
     private fun convertRustGridToLines(snap: RustTerminalGridSnapshot): List<TerminalLine> {
         return snap.lines.map { row ->
             val spans = mutableListOf<AnsiSpan>()
             val buf = StringBuilder()
-            var curFg: Color? = null
-            var curBg: Color? = null
+            var spanCells = 0
+            var curFg: AnsiCellColor = AnsiCellColor.Default
+            var curBg: AnsiCellColor = AnsiCellColor.Default
             var curBold = false
             var curDim = false
             var curUnderline = false
+            var curInverse = false
 
             fun flush() {
                 if (buf.isNotEmpty()) {
-                    spans.add(AnsiSpan(buf.toString(), curFg, curBg, curBold, curDim, curUnderline))
+                    spans.add(
+                        AnsiSpan(
+                            text = buf.toString(),
+                            fg = curFg,
+                            bg = curBg,
+                            bold = curBold,
+                            dim = curDim,
+                            underline = curUnderline,
+                            inverse = curInverse,
+                            cells = spanCells,
+                        ),
+                    )
                     buf.setLength(0)
+                    spanCells = 0
                 }
             }
 
             for (cell in row.cells) {
                 if (cell.wideContinuation) continue
-                val fg = if (cell.inverse) resolveTerminalColor(cell.bg, isBg = true) ?: Color(0xFF0E1017)
-                else resolveTerminalColor(cell.fg, isBg = false)
-                val bg = if (cell.inverse) resolveTerminalColor(cell.fg, isBg = false) ?: Color(0xFFE5E8F0)
-                else resolveTerminalColor(cell.bg, isBg = true)
-
-                if (fg != curFg || bg != curBg || cell.bold != curBold || cell.dim != curDim || cell.underline != curUnderline) {
+                val fg = mapCellColor(cell.fg)
+                val bg = mapCellColor(cell.bg)
+                if (
+                    fg != curFg ||
+                    bg != curBg ||
+                    cell.bold != curBold ||
+                    cell.dim != curDim ||
+                    cell.underline != curUnderline ||
+                    cell.inverse != curInverse
+                ) {
                     flush()
                     curFg = fg
                     curBg = bg
                     curBold = cell.bold
                     curDim = cell.dim
                     curUnderline = cell.underline
+                    curInverse = cell.inverse
                 }
                 buf.append(cell.text.ifEmpty { " " })
+                spanCells += if (cell.wide) 2 else 1
             }
             flush()
-            // Trim trailing unstyled spaces for crisp performance
+
+            // Trim trailing unstyled whitespace for crisp drawing performance
             while (spans.isNotEmpty()) {
                 val last = spans.last()
-                if (last.bg == null && !last.underline && last.text.isBlank()) {
+                if (last.bg == AnsiCellColor.Default && !last.underline && !last.inverse && last.text.isBlank()) {
                     spans.removeAt(spans.lastIndex)
                 } else {
-                    if (last.bg == null && !last.underline) {
-                        spans[spans.lastIndex] = last.copy(text = last.text.trimEnd())
+                    if (last.bg == AnsiCellColor.Default && !last.underline && !last.inverse) {
+                        val trimmed = last.text.trimEnd()
+                        val removed = last.text.length - trimmed.length
+                        spans[spans.lastIndex] = last.copy(text = trimmed, cells = (last.cells - removed).coerceAtLeast(0))
                     }
                     break
                 }
@@ -2138,37 +2567,41 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         }
     }
 
-    private fun resolveTerminalColor(c: TerminalColor, isBg: Boolean): Color? = when (c.kind) {
-        TerminalColorKind.DEFAULT -> null
-        TerminalColorKind.RGB -> Color(c.r.toInt() and 0xFF, c.g.toInt() and 0xFF, c.b.toInt() and 0xFF)
-        TerminalColorKind.INDEXED -> ansi256Color(c.index.toInt() and 0xFF)
+    private fun mapCellColor(c: TerminalColor): AnsiCellColor = when (c.kind) {
+        TerminalColorKind.DEFAULT -> AnsiCellColor.Default
+        TerminalColorKind.RGB -> AnsiCellColor.Rgb(
+            Color(c.r.toInt() and 0xFF, c.g.toInt() and 0xFF, c.b.toInt() and 0xFF),
+        )
+        TerminalColorKind.INDEXED -> AnsiCellColor.Indexed(c.index.toInt() and 0xFF)
     }
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val ANSI_ESCAPE_REGEX = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)""")
 
-        private val ANSI_16 = intArrayOf(
-            0xFF15161E.toInt(), 0xFFF7768E.toInt(), 0xFF9ECE6A.toInt(), 0xFFE0AF68.toInt(),
-            0xFF7AA2F7.toInt(), 0xFFBB9AF7.toInt(), 0xFF7DCFFF.toInt(), 0xFFA9B1D6.toInt(),
-            0xFF414868.toInt(), 0xFFF7768E.toInt(), 0xFF9ECE6A.toInt(), 0xFFE0AF68.toInt(),
-            0xFF7AA2F7.toInt(), 0xFFBB9AF7.toInt(), 0xFF7DCFFF.toInt(), 0xFFC0CAF5.toInt(),
-        )
-
-        private fun ansi256Color(idx: Int): Color = when {
-            idx < 16 -> Color(ANSI_16[idx])
-            idx < 232 -> {
-                val n = idx - 16
-                val r = (n / 36) * 51
-                val g = ((n / 6) % 6) * 51
-                val b = (n % 6) * 51
-                Color(r, g, b)
-            }
-            else -> {
-                val gray = 8 + (idx - 232) * 10
-                Color(gray, gray, gray)
-            }
-        }
+        internal fun parseDesktopQuality(s: JSONObject, args: List<String> = emptyList()): DesktopQualitySettings =
+            DesktopQualitySettings(
+                profile = s.optString("profile", "sharp"),
+                preset = s.optString("preset", "superfast"),
+                crf = s.optInt("crf", 22),
+                paintoverCrf = s.optInt("paintoverCrf", 14),
+                paintoverBurst = s.optInt("paintoverBurst", 2),
+                paintoverDelayMs = s.optInt("paintoverDelayMs", 200),
+                minKbps = s.optInt("minKbps", 2000),
+                maxKbps = s.optInt("maxKbps", 12000),
+                framerate = s.optInt("framerate", 60),
+                showStats = s.optBoolean("showStats", false),
+                audioEnabled = s.optBoolean("audioEnabled", true),
+                audioBitrate = s.optInt("audioBitrate", 128000),
+                audioBuffer = s.optString("audioBuffer", "adaptive"),
+                enableResize = s.optBoolean("enableResize", true),
+                enableClipboard = s.optString("enableClipboard", "true"),
+                maxCapturePixels = s.optInt("maxCapturePixels", 3686400),
+                captureScale = s.optDouble("captureScale", 0.0),
+                adaptiveThreads = s.optBoolean("adaptiveThreads", true),
+                showCursor = s.optBoolean("showCursor", true),
+                args = args,
+            )
 
         internal fun formatRelativeTime(diffMs: Long): String {
             val sec = (diffMs / 1000L).coerceAtLeast(0L)

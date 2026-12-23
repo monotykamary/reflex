@@ -123,7 +123,7 @@ impl Model {
                     && p["seq"] == a["seq"]
                     && p["session"] == a["session"]
                     && (p["screen"] == a["screen"]
-                        || (a["kind"] == "agy"
+                        || (matches!(text(a, "kind"), "claude" | "agy")
                             && crate::gate::same_prompt(text(p, "screen"), screen, pane))
                         || (!matches!(text(a, "kind"), "claude" | "agy")
                             && menu(text(p, "screen"), pane) == options))

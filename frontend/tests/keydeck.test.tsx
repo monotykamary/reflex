@@ -110,8 +110,9 @@ test('Compact Portrait 5-row KeyDeck renders nested 3-layer shell, dual legends,
   })
 })
 
-test('Clamshell 6-row KeyDeck renders 13-key media/Fn strip, 14-col QWERTY, and inverted-T arrows', () => {
+test('Clamshell 6-row KeyDeck renders 13-key media/Fn strip, 14-col QWERTY, inverted-T arrows, and real aligned desktop/terminal action chips (zero fake app dock)', () => {
   withDom(740, (win) => {
+    // 1. Desktop mode: real Mac shortcut chips (⌘Space, ⌘Tab, ⌘C, ⌘V, ⌘Z, ⌃↑, +)
     const rawHost = win.document.createElement('div')
     win.document.body.appendChild(rawHost)
     const host = asEl(rawHost)
@@ -128,8 +129,36 @@ test('Clamshell 6-row KeyDeck renders 13-key media/Fn strip, 14-col QWERTY, and 
     expect(host.querySelectorAll('.rkbd-row.media-row .rkbd-key').length).toBe(13)
     expect(host.querySelector('.rkbd-arrow-stack')).toBeTruthy()
     expect(host.querySelectorAll('.rkbd-arrow-stack .rkbd-key.half').length).toBe(2)
-    expect(host.querySelectorAll('.rkbd-pinned-app').length).toBe(5)
+    // ZERO fake pinned app buttons & ZERO idle language chip clutter
+    expect(host.querySelectorAll('.rkbd-pinned-app').length).toBe(0)
+    expect(host.querySelector('.rkbd-pinned-apps')).toBeNull()
+    expect(host.querySelector('.rkbd-lang-chip')).toBeNull()
     expect(host.querySelector('.rkbd-acc-btn.clamshell-mic')).toBeTruthy()
+
+    // Desktop quick-action chips render and dispatch real chords to voxl
+    const deskChips = Array.from(host.querySelectorAll('.rkbd-action-scroll .rkbd-action-chip'), (el) =>
+      el.textContent?.trim(),
+    )
+    expect(deskChips).toEqual(['⌘Space', '⌘Tab', '⌘C', '⌘V', '⌘Z', '⌃↑'])
+    expect(host.querySelector('.rkbd-action-chip.add')).toBeTruthy()
+
+    asEl(host.querySelector('[data-action-id="desk-spotlight"]')).click()
+    expect(hwEvents.map((e) => `${e.type}:${e.code}`)).toEqual([
+      'keydown:MetaLeft',
+      'keydown:Space',
+      'keyup:Space',
+      'keyup:MetaLeft',
+    ])
+    hwEvents.length = 0
+
+    asEl(host.querySelector('[data-action-id="desk-mission"]')).click()
+    expect(hwEvents.map((e) => `${e.type}:${e.code}`)).toEqual([
+      'keydown:ControlLeft',
+      'keydown:ArrowUp',
+      'keyup:ArrowUp',
+      'keyup:ControlLeft',
+    ])
+    hwEvents.length = 0
 
     // Hardware uppercase letters in clamshell mode
     const qMain = host.querySelector('[data-key-id="2-1"] .main')?.textContent
@@ -152,17 +181,56 @@ test('Clamshell 6-row KeyDeck renders 13-key media/Fn strip, 14-col QWERTY, and 
       shiftKey: true,
     })
 
-    // Clicking a pinned app switches frontmost app
-    const xcodeBtn = asEl(host.querySelector('[data-app-id="xcode"]'))
-    xcodeBtn.click()
-    expect(ctrl.getState().frontmostApp).toBe('xcode')
+    // Language selector ONLY appears while dictation is active
+    ctrl.startDictation('hello')
+    expect(host.querySelector('.rkbd-lang-chip')).toBeTruthy()
+    ctrl.cancelDictation()
+    expect(host.querySelector('.rkbd-lang-chip')).toBeNull()
 
     // Pressing Enter quick button in clamshell strip dispatches hardware keydown/keyup
     const retBtn = asEl(host.querySelector('[aria-label="Return"]'))
     retBtn.click()
     expect(hwEvents.map((e) => `${e.type}:${e.code}`)).toEqual(['keydown:Enter', 'keyup:Enter'])
 
+    // Clicking '+' opens real custom shortcut builder
+    asEl(host.querySelector('[data-action-id="new-shortcut"]')).click()
+    expect(asEl(host.querySelector('.rkbd-shortcut-builder')).hidden).toBe(false)
     ctrl.destroy()
+
+    // 2. Terminal mode: real terminal quick-action chips + Paste + custom shortcut builder
+    const rawTermHost = win.document.createElement('div')
+    win.document.body.appendChild(rawTermHost)
+    const termHost = asEl(rawTermHost)
+    const termSent: string[] = []
+    let pastedCount = 0
+    const termCtrl = create(termHost, {
+      variant: 'clamshell',
+      outputMode: 'terminal',
+      onData: (data) => termSent.push(data),
+      onPaste: () => {
+        pastedCount++
+      },
+    })
+
+    expect(termHost.querySelectorAll('.rkbd-pinned-app').length).toBe(0)
+    expect(termHost.querySelector('.rkbd-lang-chip')).toBeNull()
+    const termChips = Array.from(termHost.querySelectorAll('.rkbd-action-scroll .rkbd-action-chip'), (el) =>
+      el.textContent?.trim(),
+    )
+    expect(termChips).toEqual(['Esc', '⇧Tab', '⌃C', '⌃D', '/clear', 'git status', 'Paste'])
+
+    asEl(termHost.querySelector('[data-action-id="term-esc"]')).click()
+    asEl(termHost.querySelector('[data-action-id="term-shift-tab"]')).click()
+    asEl(termHost.querySelector('[data-action-id="term-ctrl-c"]')).click()
+    asEl(termHost.querySelector('[data-action-id="term-ctrl-d"]')).click()
+    asEl(termHost.querySelector('[data-action-id="term-clear-cmd"]')).click()
+    asEl(termHost.querySelector('[data-action-id="term-git-status"]')).click()
+    asEl(termHost.querySelector('[data-action-id="term-paste"]')).click()
+
+    expect(termSent).toEqual(['\x1b', '\x1b[Z', '\x03', '\x04', '/clear\r', 'git status\r'])
+    expect(pastedCount).toBe(1)
+
+    termCtrl.destroy()
   })
 })
 
@@ -235,7 +303,7 @@ test('Prediction tap-zone model and formal modifier transitions stay intact with
   expect(transitions.consume.locked).toBe('locked')
 })
 
-test('Desktop Remote Overlay mounts 3-capsule hotbar, Top-Right HUD, Zoom Scrubber, and 350ms Drag-Lock', () => {
+test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (#rx-status-hud / #rx-edge-mag), plus Zoom Scrubber and 350ms Drag-Lock', () => {
   withDom(1132, (win) => {
     const doc = win.document
     doc.body.innerHTML = `
@@ -271,8 +339,25 @@ test('Desktop Remote Overlay mounts 3-capsule hotbar, Top-Right HUD, Zoom Scrubb
     expect(doc.getElementById('rx-cap-1')).toBeTruthy()
     expect(doc.getElementById('rx-cap-2')).toBeTruthy()
     expect(doc.getElementById('rx-cap-3')).toBeTruthy()
-    expect(doc.getElementById('rx-status-hud')).toBeTruthy()
-    expect(doc.querySelectorAll('#rx-status-hud svg circle').length).toBe(7)
+    // Fake phone chrome MUST NOT exist
+    expect(doc.getElementById('rx-status-hud')).toBeNull()
+    expect(doc.getElementById('rx-edge-mag')).toBeNull()
+    // No dead/fake sleep or app dock buttons on hotbar
+    expect(doc.querySelector('[data-hb="sleep"]')).toBeNull()
+    expect(doc.querySelector('[data-hb="app"]')).toBeNull()
+
+    // Real hotbar chords dispatch real keydown/keyup on #surface
+    const keyLog: string[] = []
+    doc.getElementById('surface')?.addEventListener('keydown', (ev) => {
+      const ke = ev as unknown as {code: string}
+      keyLog.push(`down:${ke.code}`)
+    })
+    doc.getElementById('surface')?.addEventListener('keyup', (ev) => {
+      const ke = ev as unknown as {code: string}
+      keyLog.push(`up:${ke.code}`)
+    })
+    asEl(doc.querySelector('[data-hb="cmd-tab"]')).click()
+    expect(keyLog).toEqual(['down:MetaLeft', 'down:Tab', 'up:Tab', 'up:MetaLeft'])
 
     // Collapse & expand 3-capsule hotbar
     api.setHotbarCollapsed(true)

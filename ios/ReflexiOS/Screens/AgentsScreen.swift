@@ -1,3 +1,4 @@
+import PhotosUI
 import ReflexShared
 import SwiftUI
 
@@ -88,6 +89,9 @@ public struct AgentsScreen: View {
     @State private var showNewResumeSheet: Bool = false
     @State private var inlineAskDraft: String = ""
     @State private var inlineSending: Bool = false
+    @State private var inlineAskMachine: String = "."
+    @State private var inlinePickedPhoto: PhotosPickerItem? = nil
+    @State private var inlineAttachedImages: [(id: UUID, thumb: UIImage, dataURI: String)] = []
 
     public init(store: ReflexMobileStore, onSelectAgent: @escaping (AgentInfo) -> Void) {
         self.store = store
@@ -497,6 +501,7 @@ public struct AgentsScreen: View {
             }
             .padding(.vertical, 1)
         }
+        .horizontalEdgeFade(width: 24)
     }
 
     private func filterChip(
@@ -795,66 +800,153 @@ public struct AgentsScreen: View {
         }
     }
 
-    // MARK: - Bottom "Ask your agents…" Pill Bar
+    // MARK: - Bottom "Ask your agents…" Pill Bar (with Image Attachment + @ Machine Selector)
 
     private var bottomAskBar: some View {
         let trimmed = inlineAskDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return HStack(spacing: 8) {
-            Button {
-                MeniscusHaptics.shared.keyTap()
-                store.showAskSheet = true
-            } label: {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Tone.route)
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(Pressable())
-            .accessibilityLabel("Open Jev Router")
-
-            TextField("Ask your agents…", text: $inlineAskDraft)
-                .font(.system(size: 14.5))
-                .submitLabel(.send)
-                .onSubmit {
-                    submitInlineAsk()
+        let canSend = !trimmed.isEmpty
+        return VStack(alignment: .leading, spacing: 6) {
+            if !inlineAttachedImages.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(inlineAttachedImages, id: \.id) { item in
+                            ZStack(alignment: .topTrailing) {
+                                Image(uiImage: item.thumb)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: 42, height: 42)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                Button {
+                                    inlineAttachedImages.removeAll { $0.id == item.id }
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(.white, .black.opacity(0.75))
+                                }
+                                .offset(x: 4, y: -4)
+                            }
+                            .padding(.top, 4)
+                        }
+                    }
+                    .padding(.horizontal, 4)
                 }
+                .horizontalEdgeFade(width: 18)
+            }
 
-            Button {
-                if trimmed.isEmpty {
+            HStack(spacing: 6) {
+                // Jev Router Sheet button
+                Button {
                     MeniscusHaptics.shared.keyTap()
                     store.showAskSheet = true
-                } else {
-                    submitInlineAsk()
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Tone.route)
+                        .frame(width: 28, height: 28)
                 }
-            } label: {
-                Image(systemName: inlineSending ? "ellipsis" : "arrow.up")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(trimmed.isEmpty ? Color.secondary : MeniscusPalette.commitPrimaryInk(scheme))
-                    .frame(width: 30, height: 30)
-                    .background(
-                        trimmed.isEmpty
-                            ? Color.primary.opacity(0.10)
-                            : MeniscusPalette.commitPrimaryBg(scheme),
-                        in: Circle()
-                    )
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Open Jev Router")
+
+                // Image attachment picker
+                PhotosPicker(selection: $inlinePickedPhoto, matching: .images, photoLibrary: .shared()) {
+                    Image(systemName: inlineAttachedImages.isEmpty ? "photo" : "photo.fill")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(inlineAttachedImages.isEmpty ? Color.secondary : Tone.working)
+                        .frame(width: 26, height: 28)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Attach image for routing")
+
+                // "@" Machine selector menu
+                if !distinctMachines.isEmpty {
+                    Menu {
+                        Button {
+                            inlineAskMachine = "."
+                        } label: {
+                            Label("This Mac", systemImage: inlineAskMachine == "." ? "checkmark" : "desktopcomputer")
+                        }
+                        ForEach(distinctMachines, id: \.self) { m in
+                            Button {
+                                inlineAskMachine = m
+                            } label: {
+                                Label("@\(m)", systemImage: inlineAskMachine == m ? "checkmark" : "network")
+                            }
+                        }
+                    } label: {
+                        Text(inlineAskMachine == "." ? "@" : "@\(inlineAskMachine)")
+                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(inlineAskMachine == "." ? Color.secondary : Tone.remote)
+                            .padding(.horizontal, 7)
+                            .frame(height: 26)
+                            .background(
+                                (inlineAskMachine == "." ? Color.primary.opacity(0.06) : Tone.remote.opacity(0.15)),
+                                in: Capsule()
+                            )
+                    }
+                    .accessibilityLabel("Select target machine")
+                }
+
+                TextField("Ask your agents…", text: $inlineAskDraft)
+                    .font(.system(size: 14.5))
+                    .submitLabel(.send)
+                    .onSubmit {
+                        submitInlineAsk()
+                    }
+
+                Button {
+                    if !canSend {
+                        MeniscusHaptics.shared.keyTap()
+                        store.showAskSheet = true
+                    } else {
+                        submitInlineAsk()
+                    }
+                } label: {
+                    Image(systemName: inlineSending ? "ellipsis" : "arrow.up")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(!canSend ? Color.secondary : MeniscusPalette.commitPrimaryInk(scheme))
+                        .frame(width: 30, height: 30)
+                        .background(
+                            !canSend
+                                ? Color.primary.opacity(0.10)
+                                : MeniscusPalette.commitPrimaryBg(scheme),
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(Pressable())
+                .disabled(inlineSending)
+                .accessibilityLabel("Send prompt")
             }
-            .buttonStyle(Pressable())
-            .disabled(inlineSending)
-            .accessibilityLabel("Send prompt")
+            .padding(.leading, 8)
+            .padding(.trailing, 7)
+            .frame(height: 44)
+            .meniscusGlassCapsule()
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 7)
-        .frame(height: 44)
-        .meniscusGlassCapsule()
+        .onChange(of: inlinePickedPhoto) { _, item in
+            guard let item else { return }
+            Task {
+                defer { inlinePickedPhoto = nil }
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let ui = UIImage(data: data),
+                   let jpeg = ui.jpegData(compressionQuality: 0.72) {
+                    let uri = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
+                    if inlineAttachedImages.count < 4 {
+                        inlineAttachedImages.append((UUID(), ui, uri))
+                    }
+                }
+            }
+        }
     }
 
     private func submitInlineAsk() {
         let text = inlineAskDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !inlineSending else { return }
+        let imgs = inlineAttachedImages.map(\.dataURI)
+        let machine = inlineAskMachine
         inlineSending = true
         inlineAskDraft = ""
+        inlineAttachedImages = []
         Task {
-            _ = await store.sendAskPrompt(text)
+            _ = await store.sendAskPrompt(text, machine: machine == "." ? nil : machine, images: imgs)
             inlineSending = false
         }
     }
@@ -907,22 +999,26 @@ private struct AgentTreeRow: View {
             // Real harness PNG badge in rounded-8pt tile
             HarnessLogoBadge(kind: agent.kind, size: 28)
 
-            // Title + profile pill + machine pill / Subtitle
+            // Title + profile pill + machine pill (scrollable with edge fade for long titles) / Subtitle
             VStack(alignment: .leading, spacing: 2.5) {
-                HStack(spacing: 6) {
-                    Text(titleText)
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Text(titleText)
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
 
-                    if !profile.isEmpty {
-                        ProfileBadgePill(kind: agent.kind, profile: profile)
-                    }
+                        if !profile.isEmpty {
+                            ProfileBadgePill(kind: agent.kind, profile: profile)
+                        }
 
-                    if agent.remote {
-                        MachineBadgePill(machine: agent.machine)
+                        if agent.remote {
+                            MachineBadgePill(machine: agent.machine)
+                        }
                     }
                 }
+                .horizontalEdgeFade(width: 24)
 
                 Text(subtitleText)
                     .font(.system(size: 12))
@@ -1187,6 +1283,7 @@ public struct NewOrResumeSessionSheet: View {
                                 }
                             }
                         }
+                        .horizontalEdgeFade(width: 24)
                     }
                 }
 
@@ -1300,6 +1397,7 @@ public struct NewOrResumeSessionSheet: View {
                             }
                         }
                     }
+                    .horizontalEdgeFade(width: 24)
                 }
 
                 VStack(alignment: .leading, spacing: 7) {

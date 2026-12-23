@@ -1,7 +1,13 @@
 package dev.reflex.phone.ui
 
+import android.content.Context
+import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.fonts.Font
+import android.graphics.fonts.FontFamily as AndroidFontFamily
+import android.graphics.fonts.FontStyle
+import android.net.Uri
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -12,6 +18,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -24,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -32,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,6 +50,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
@@ -50,7 +60,213 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.math.floor
+import kotlin.math.min
 import kotlin.math.roundToInt
+
+// ---------------------------------------------------------------------------
+// All 8 Terminal Themes + Auto (1:1 exact palette with web/app.js THEMES)
+// ---------------------------------------------------------------------------
+
+@Immutable
+data class TerminalThemeSpec(
+    val name: String,
+    val background: Color,
+    val foreground: Color,
+    val ansi16: List<Color>,
+) {
+    val swatchAccent: Color get() = ansi16.getOrElse(4) { foreground }
+    val isLight: Boolean
+        get() {
+            val luma = 0.299f * background.red + 0.587f * background.green + 0.114f * background.blue
+            return luma > 0.6f
+        }
+
+    fun resolveColor(color: AnsiCellColor, isBg: Boolean): Color? = when (color) {
+        AnsiCellColor.Default -> null
+        is AnsiCellColor.Rgb -> color.color
+        is AnsiCellColor.Indexed -> resolveAnsi256(color.index)
+    }
+
+    fun resolveAnsi256(idx: Int): Color = when {
+        idx in 0..15 -> ansi16.getOrElse(idx) { foreground }
+        idx in 16..231 -> {
+            val n = idx - 16
+            val r = (n / 36) * 51
+            val g = ((n / 6) % 6) * 51
+            val b = (n % 6) * 51
+            Color(r, g, b)
+        }
+        else -> {
+            val gray = (8 + (idx.coerceIn(232, 255) - 232) * 10).coerceIn(0, 255)
+            Color(gray, gray, gray)
+        }
+    }
+}
+
+object TerminalThemes {
+    private fun hex(s: String): Color {
+        val clean = s.trim().removePrefix("#")
+        val value = clean.toLong(16)
+        return Color(
+            red = ((value shr 16) and 0xFF).toInt(),
+            green = ((value shr 8) and 0xFF).toInt(),
+            blue = (value and 0xFF).toInt(),
+        )
+    }
+
+    private fun spec(name: String, bg: String, fg: String, palette: String): TerminalThemeSpec =
+        TerminalThemeSpec(
+            name = name,
+            background = hex(bg),
+            foreground = hex(fg),
+            ansi16 = palette.trim().split(Regex("\\s+")).map(::hex),
+        )
+
+    val tokyoNight = spec(
+        "Tokyo Night",
+        "#1a1b26",
+        "#c0caf5",
+        "#15161e #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #a9b1d6 #414868 #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #c0caf5",
+    )
+    val tokyoNightStorm = spec(
+        "Tokyo Night Storm",
+        "#24283b",
+        "#c0caf5",
+        "#1d202f #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #a9b1d6 #414868 #f7768e #9ece6a #e0af68 #7aa2f7 #bb9af7 #7dcfff #c0caf5",
+    )
+    val tokyoNightDay = spec(
+        "Tokyo Night Day",
+        "#e1e2e7",
+        "#3760bf",
+        "#e9e9ed #f52a65 #587539 #8c6c3e #2e7de9 #9854f1 #007197 #6172b0 #a1a6c5 #f52a65 #587539 #8c6c3e #2e7de9 #9854f1 #007197 #3760bf",
+    )
+    val catppuccinMocha = spec(
+        "Catppuccin Mocha",
+        "#1e1e2e",
+        "#cdd6f4",
+        "#45475a #f38ba8 #a6e3a1 #f9e2af #89b4fa #f5c2e7 #94e2d5 #bac2de #585b70 #f38ba8 #a6e3a1 #f9e2af #89b4fa #f5c2e7 #94e2d5 #a6adc8",
+    )
+    val catppuccinLatte = spec(
+        "Catppuccin Latte",
+        "#eff1f5",
+        "#4c4f69",
+        "#5c5f77 #d20f39 #40a02b #df8e1d #1e66f5 #ea76cb #179299 #acb0be #6c6f85 #d20f39 #40a02b #df8e1d #1e66f5 #ea76cb #179299 #bcc0cc",
+    )
+    val dracula = spec(
+        "Dracula",
+        "#282a36",
+        "#f8f8f2",
+        "#21222c #ff5555 #50fa7b #f1fa8c #bd93f9 #ff79c6 #8be9fd #f8f8f2 #6272a4 #ff6e6e #69ff94 #ffffa5 #d6acff #ff92df #a4ffff #ffffff",
+    )
+    val gruvboxDark = spec(
+        "Gruvbox Dark",
+        "#1d2021",
+        "#ebdbb2",
+        "#282828 #cc241d #98971a #d79921 #458588 #b16286 #689d6a #a89984 #928374 #fb4934 #b8bb26 #fabd2f #83a598 #d3869b #8ec07c #ebdbb2",
+    )
+    val githubLight = spec(
+        "GitHub Light",
+        "#ffffff",
+        "#1f2328",
+        "#24292f #cf222e #116329 #4d2d00 #0969da #8250df #1b7c83 #6e7781 #57606a #a40e26 #1a7f37 #633c01 #218bff #a475f9 #3192aa #8c959f",
+    )
+
+    val namedThemes: List<TerminalThemeSpec> = listOf(
+        tokyoNight,
+        tokyoNightStorm,
+        tokyoNightDay,
+        catppuccinMocha,
+        catppuccinLatte,
+        dracula,
+        gruvboxDark,
+        githubLight,
+    )
+
+    val allOptionNames: List<String> = listOf("Auto") + namedThemes.map { it.name }
+
+    fun resolve(name: String, isDark: Boolean): TerminalThemeSpec {
+        if (name == "Auto" || name.isBlank()) {
+            return if (isDark) tokyoNight else tokyoNightDay
+        }
+        return namedThemes.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            ?: if (isDark) tokyoNight else tokyoNightDay
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Terminal Font Fallback Chain (Geist Mono -> JuliaMono Symbols -> Nerd Symbols)
+// Uses Android API 30+ Typeface.CustomFallbackBuilder so symbols like ⏺ ⏵⏵ ⎿ ✻ ❯ ✓ ↳
+// render as razor-sharp vector glyphs BEFORE Android's system/emoji fallback.
+// ---------------------------------------------------------------------------
+
+private object TerminalFontCache {
+    data class Typefaces(val regular: Typeface, val bold: Typeface)
+
+    @Volatile
+    private var cached: Typefaces? = null
+
+    fun get(context: Context): Typefaces {
+        cached?.let { return it }
+        return synchronized(this) {
+            cached?.let { return@synchronized it }
+            val built = runCatching {
+                val assets = context.assets
+                val geistReg = Font.Builder(assets, "fonts/geist_mono.ttf")
+                    .setWeight(FontStyle.FONT_WEIGHT_NORMAL)
+                    .setSlant(FontStyle.FONT_SLANT_UPRIGHT)
+                    .setFontVariationSettings("'wght' 450")
+                    .build()
+                val geistBold = Font.Builder(assets, "fonts/geist_mono.ttf")
+                    .setWeight(FontStyle.FONT_WEIGHT_BOLD)
+                    .setSlant(FontStyle.FONT_SLANT_UPRIGHT)
+                    .setFontVariationSettings("'wght' 700")
+                    .build()
+                val geistFamily = AndroidFontFamily.Builder(geistReg)
+                    .addFont(geistBold)
+                    .build()
+                val juliaFamily = AndroidFontFamily.Builder(
+                    Font.Builder(assets, "fonts/juliamono_symbols.ttf").build(),
+                ).build()
+                val nerdFamily = AndroidFontFamily.Builder(
+                    Font.Builder(assets, "fonts/nerd_symbols.ttf").build(),
+                ).build()
+
+                val regular = Typeface.CustomFallbackBuilder(geistFamily)
+                    .addCustomFallback(juliaFamily)
+                    .addCustomFallback(nerdFamily)
+                    .setSystemFallback("monospace")
+                    .setStyle(FontStyle(FontStyle.FONT_WEIGHT_NORMAL, FontStyle.FONT_SLANT_UPRIGHT))
+                    .build()
+                val bold = Typeface.CustomFallbackBuilder(geistFamily)
+                    .addCustomFallback(juliaFamily)
+                    .addCustomFallback(nerdFamily)
+                    .setSystemFallback("monospace")
+                    .setStyle(FontStyle(FontStyle.FONT_WEIGHT_BOLD, FontStyle.FONT_SLANT_UPRIGHT))
+                    .build()
+                Typefaces(regular = regular, bold = bold)
+            }.getOrElse {
+                Typefaces(
+                    regular = Typeface.MONOSPACE,
+                    bold = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD),
+                )
+            }
+            cached = built
+            built
+        }
+    }
+}
+
+private fun parseHexColorOrNull(hex: String?): Color? {
+    if (hex.isNullOrBlank()) return null
+    val clean = hex.trim().removePrefix("#")
+    if (clean.length != 6) return null
+    val v = clean.toLongOrNull(16) ?: return null
+    return Color(
+        red = ((v shr 16) and 0xFF).toInt(),
+        green = ((v shr 8) and 0xFF).toInt(),
+        blue = (v and 0xFF).toInt(),
+    )
+}
 
 fun copyVisibleScreenText(snapshot: TerminalGridSnapshot): String =
     snapshot.lines
@@ -58,37 +274,50 @@ fun copyVisibleScreenText(snapshot: TerminalGridSnapshot): String =
         .trimEnd()
 
 /**
- * Real Live Terminal Canvas backed by Rust `vt100` (`TerminalSessionHandle`) over `/ws/term`.
- * - Renders actual PTY grid rows, 24-bit RGB / 256-color / ANSI colors, bold/dim/underline
- * - Strictly clipped (`clipToBounds()`) so terminal output never bleeds over headers or toolbars
- * - Draws cursor at the real PTY `(cursorRow, cursorCol)` with optimistic echo prediction
- * - Reports fitted `(cols, rows)` on layout & pinch-to-zoom so server PTY resizes cleanly
- * - Zero fake hardcoded prompts or mock output
+ * Real Live Terminal Canvas backed 100% by Rust `TerminalSessionHandle`:
+ * - Geist Mono + JuliaMono Symbols + Nerd Symbols custom fallback chain (ZERO tofu boxes)
+ * - Exact cell-coordinate `echoOverlay` rendering + backspace `clearCols` erasure
+ * - All 8 Terminal Themes (+ Auto) with live ANSI-16 recoloring
+ * - `scaleObserver` smooth horizontal fit for Mac-sized PTYs + floating `Mac · cols×rows · Fit to phone` pill
+ * - Real 2000-line Rust scrollback (`setScrollOffset`) + `↓ Live` jump pill
+ * - Clickable `TerminalUrlMatch` links + pinch-to-zoom font size + long-press line copy
  */
 @Composable
 fun ReflexTerminalCanvas(
     snapshot: TerminalGridSnapshot,
+    themeName: String = "Auto",
+    fontSizeSp: Float = 12f,
+    scaleObserver: Boolean = true,
     modifier: Modifier = Modifier,
+    onFontSizeChanged: (Float) -> Unit = {},
     onGridSizeChanged: (cols: Int, rows: Int) -> Unit = { _, _ -> },
+    onScrollOffsetChanged: (Int) -> Unit = {},
+    onTakeOwnership: () -> Unit = {},
     onTapFocus: () -> Unit = {},
 ) {
     val p = LocalMeniscus.current
+    val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
     val clipboard = LocalClipboardManager.current
     val reduce = LocalReduceMotion.current
 
-    var fontSizeSp by remember { mutableFloatStateOf(11.0f) }
-    var scrollOffsetPx by remember { mutableFloatStateOf(0f) }
+    val activeTheme = remember(themeName, p.isDark) { TerminalThemes.resolve(themeName, p.isDark) }
+    val typefaces = remember(context) { TerminalFontCache.get(context) }
+
+    var localFontSp by remember(fontSizeSp) { mutableFloatStateOf(fontSizeSp.coerceIn(8.5f, 22f)) }
+    var panXOffsetPx by remember { mutableFloatStateOf(0f) }
+    var scrollRemainderPx by remember { mutableFloatStateOf(0f) }
     var selectedLineIdx by remember { mutableStateOf<Int?>(null) }
     var showZoomPill by remember { mutableStateOf(false) }
 
     LaunchedEffect(snapshot.paneId) {
-        scrollOffsetPx = 0f
+        panXOffsetPx = 0f
+        scrollRemainderPx = 0f
         selectedLineIdx = null
     }
 
-    LaunchedEffect(showZoomPill, fontSizeSp) {
+    LaunchedEffect(showZoomPill, localFontSp) {
         if (showZoomPill) {
             delay(1400)
             showZoomPill = false
@@ -101,224 +330,384 @@ fun ReflexTerminalCanvas(
         val transition = rememberInfiniteTransition(label = "termCursor")
         val v by transition.animateFloat(
             initialValue = 1f,
-            targetValue = 0.25f,
-            animationSpec = infiniteRepeatable(tween(650, easing = LinearEasing), RepeatMode.Reverse),
+            targetValue = 0.28f,
+            animationSpec = infiniteRepeatable(tween(620, easing = LinearEasing), RepeatMode.Reverse),
             label = "cursorBlink",
         )
         v
     }
 
-    val textPaint = remember {
+    val textPaint = remember(typefaces) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.MONOSPACE
+            typeface = typefaces.regular
         }
     }
-    val boldPaint = remember {
+    val boldPaint = remember(typefaces) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            typeface = typefaces.bold
         }
     }
 
-    val bgColor = if (p.isDark) Color(0xFF0E1017) else Color(0xFFF6F7FB)
-    val defaultFg = if (p.isDark) Color(0xFFE6E9F2) else Color(0xFF1A1D2B)
+    val bgColor = activeTheme.background
+    val defaultFg = activeTheme.foreground
+    val cursorColor = activeTheme.swatchAccent
 
     BoxWithConstraints(
         modifier = modifier
             .clipToBounds()
-            .background(bgColor)
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    if (zoom != 1f) {
-                        fontSizeSp = (fontSizeSp * zoom).coerceIn(8.5f, 20f)
-                        showZoomPill = true
-                    }
-                    scrollOffsetPx = (scrollOffsetPx + pan.y).coerceIn(0f, 1800f)
-                }
-            }
-            .pointerInput(snapshot.lines, fontSizeSp, scrollOffsetPx) {
-                detectTapGestures(
-                    onTap = {
-                        selectedLineIdx = null
-                        onTapFocus()
-                    },
-                    onLongPress = { offset ->
-                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        val lineH = with(density) { (fontSizeSp * 1.38f).sp.toPx() }
-                        val idx = ((offset.y - with(density) { 8.dp.toPx() } + scrollOffsetPx) / lineH).toInt()
-                        if (idx in snapshot.lines.indices) {
-                            selectedLineIdx = idx
-                        }
-                    },
-                )
-            },
+            .background(bgColor),
     ) {
-        val availW = with(density) { (maxWidth - 20.dp).toPx().coerceAtLeast(100f) }
-        val availH = with(density) { (maxHeight - 16.dp).toPx().coerceAtLeast(100f) }
+        val padH = 10.dp
+        val padV = 8.dp
+        val padHPx = with(density) { padH.toPx() }
+        val padVPx = with(density) { padV.toPx() }
+        val availW = with(density) { (maxWidth - padH * 2).toPx().coerceAtLeast(100f) }
+        val availH = with(density) { (maxHeight - padV * 2).toPx().coerceAtLeast(100f) }
 
-        LaunchedEffect(availW, availH, fontSizeSp) {
-            val fontPx = with(density) { fontSizeSp.sp.toPx() }
-            textPaint.textSize = fontPx
-            val charW = textPaint.measureText("M").coerceAtLeast(6f)
-            val lineH = (fontPx * 1.38f).coerceAtLeast(12f)
-            val fittedCols = floor(availW / charW).toInt().coerceIn(32, 220)
-            val fittedRows = floor(availH / lineH).toInt().coerceIn(10, 100)
-            delay(180)
+        val baseFontPx = with(density) { localFontSp.sp.toPx() }
+        val baseCharW = remember(baseFontPx, textPaint) {
+            textPaint.textSize = baseFontPx
+            textPaint.measureText("M").coerceAtLeast(5f)
+        }
+        val baseLineH = (baseFontPx * 1.36f).coerceAtLeast(12f)
+        val fittedCols = floor(availW / baseCharW).toInt().coerceIn(28, 220)
+        val fittedRows = floor(availH / baseLineH).toInt().coerceIn(8, 120)
+
+        val isObservingWiderMac = !snapshot.inReplay &&
+            snapshot.observingOther &&
+            !snapshot.owns &&
+            snapshot.cols > fittedCols
+        val scaleFactor = if (isObservingWiderMac && scaleObserver) {
+            min(1f, availW / (snapshot.cols.coerceAtLeast(1) * baseCharW)).coerceIn(0.45f, 1f)
+        } else {
+            1f
+        }
+        val effectiveCharW = baseCharW * scaleFactor
+        val effectiveLineH = baseLineH * scaleFactor
+        val maxPanX = if (isObservingWiderMac && !scaleObserver) {
+            ((snapshot.cols * baseCharW) - availW).coerceAtLeast(0f)
+        } else {
+            0f
+        }
+
+        LaunchedEffect(maxPanX) {
+            if (maxPanX <= 0f) panXOffsetPx = 0f
+            else panXOffsetPx = panXOffsetPx.coerceIn(0f, maxPanX)
+        }
+
+        LaunchedEffect(fittedCols, fittedRows) {
+            delay(160)
             onGridSizeChanged(fittedCols, fittedRows)
         }
 
-        if (snapshot.lines.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = when {
-                        snapshot.paneId.isBlank() -> "Select an agent to open its live terminal"
-                        snapshot.connecting -> "Connecting to ${snapshot.paneTitle}…"
-                        !snapshot.connected -> "Disconnected · tap to reconnect"
-                        else -> "Waiting for terminal output…"
-                    },
-                    color = p.inkMuted,
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-        } else {
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-            ) {
-                val fontPx = with(density) { fontSizeSp.sp.toPx() }
-                textPaint.textSize = fontPx
-                boldPaint.textSize = fontPx
-                val fm = textPaint.fontMetrics
-                val lineHeight = fontPx * 1.38f
-                val charWidth = textPaint.measureText("M")
-
-                val lines = snapshot.lines
-                val totalHeight = lines.size * lineHeight
-                val baseStartY = if (totalHeight > size.height) {
-                    size.height - totalHeight + scrollOffsetPx
-                } else {
-                    0f
-                }
-
-                lines.forEachIndexed { idx, line ->
-                    val topY = baseStartY + idx * lineHeight
-                    if (topY + lineHeight < -lineHeight || topY > size.height + lineHeight) return@forEachIndexed
-                    val baseline = topY - fm.ascent
-
-                    if (selectedLineIdx == idx) {
-                        drawRect(
-                            color = p.toneWorking.copy(alpha = 0.25f),
-                            topLeft = Offset(0f, topY),
-                            size = Size(size.width, lineHeight),
-                        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(snapshot.scrollOffset, snapshot.scrollbackLen, maxPanX, effectiveLineH) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        if (zoom != 1f) {
+                            val next = (localFontSp * zoom).coerceIn(8.5f, 22f)
+                            if (next != localFontSp) {
+                                localFontSp = next
+                                showZoomPill = true
+                                onFontSizeChanged(next)
+                            }
+                        }
+                        if (maxPanX > 0f && pan.x != 0f) {
+                            panXOffsetPx = (panXOffsetPx - pan.x).coerceIn(0f, maxPanX)
+                        }
+                        if (pan.y != 0f && !snapshot.alternateScreen) {
+                            scrollRemainderPx += pan.y
+                            val rowDelta = (scrollRemainderPx / effectiveLineH).toInt()
+                            if (rowDelta != 0) {
+                                scrollRemainderPx -= rowDelta * effectiveLineH
+                                val nextScroll = (snapshot.scrollOffset + rowDelta)
+                                    .coerceIn(0, snapshot.scrollbackLen.coerceAtLeast(0))
+                                if (nextScroll != snapshot.scrollOffset) {
+                                    onScrollOffsetChanged(nextScroll)
+                                }
+                            }
+                        }
                     }
+                }
+                .pointerInput(snapshot.lines, snapshot.urls, effectiveCharW, effectiveLineH, panXOffsetPx) {
+                    detectTapGestures(
+                        onTap = { offset ->
+                            selectedLineIdx = null
+                            val tappedRow = floor((offset.y - padVPx) / effectiveLineH).toInt()
+                            val tappedCol = floor((offset.x - padHPx + panXOffsetPx) / effectiveCharW).toInt()
+                            val matchedUrl = snapshot.urls.firstOrNull { u ->
+                                u.row == tappedRow && tappedCol in u.startCol until u.endCol
+                            }
+                            if (matchedUrl != null) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(matchedUrl.url))
+                                            .addCategory(Intent.CATEGORY_BROWSABLE),
+                                    )
+                                }
+                            } else {
+                                onTapFocus()
+                            }
+                        },
+                        onLongPress = { offset ->
+                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            val idx = floor((offset.y - padVPx) / effectiveLineH).toInt()
+                            if (idx in snapshot.lines.indices) {
+                                selectedLineIdx = idx
+                            }
+                        },
+                    )
+                },
+        ) {
+            if (snapshot.lines.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = when {
+                            snapshot.paneId.isBlank() -> "Select an agent to open its live terminal"
+                            snapshot.connecting -> "Connecting to ${snapshot.paneTitle}…"
+                            !snapshot.connected -> "Disconnected · tap to reconnect"
+                            else -> "Waiting for terminal output…"
+                        },
+                        color = defaultFg.copy(alpha = 0.6f),
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            } else {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .padding(horizontal = padH, vertical = padV),
+                ) {
+                    val renderFontPx = baseFontPx * scaleFactor
+                    textPaint.textSize = renderFontPx
+                    boldPaint.textSize = renderFontPx
+                    val fm = textPaint.fontMetrics
+                    val lineHeight = effectiveLineH
+                    val charWidth = textPaint.measureText("M").coerceAtLeast(1f)
 
-                    var cursorX = 0f
-                    line.spans.forEach { span ->
-                        val paint = if (span.bold) boldPaint else textPaint
-                        paint.color = (span.fg ?: defaultFg).copy(alpha = if (span.dim) 0.55f else 1f).toArgb()
-                        val width = paint.measureText(span.text)
-                        span.bg?.let { bg ->
-                            drawRect(color = bg, topLeft = Offset(cursorX, topY), size = Size(width, lineHeight))
-                        }
-                        drawIntoCanvas { canvas ->
-                            canvas.nativeCanvas.drawText(span.text, cursorX, baseline, paint)
-                        }
-                        if (span.underline) {
-                            drawLine(
-                                color = (span.fg ?: defaultFg).copy(alpha = 0.85f),
-                                start = Offset(cursorX, baseline + 1.5.dp.toPx()),
-                                end = Offset(cursorX + width, baseline + 1.5.dp.toPx()),
-                                strokeWidth = 1.dp.toPx(),
+                    val echo = snapshot.echoOverlay?.takeIf { !it.suppressed }
+                    val urlsByRow = snapshot.urls.groupBy { it.row }
+
+                    snapshot.lines.forEachIndexed { idx, line ->
+                        val topY = idx * lineHeight
+                        if (topY + lineHeight < 0f || topY > size.height + lineHeight) return@forEachIndexed
+                        val baseline = topY - fm.ascent
+
+                        if (selectedLineIdx == idx) {
+                            drawRect(
+                                color = cursorColor.copy(alpha = 0.25f),
+                                topLeft = Offset(0f, topY),
+                                size = Size(size.width, lineHeight),
                             )
                         }
-                        cursorX += width
-                    }
 
-                    // Draw live cursor + optimistic echo at real PTY cursorRow/cursorCol
-                    if (idx == snapshot.cursorRow) {
-                        var cx = snapshot.cursorCol * charWidth
-                        if (snapshot.optimisticEcho.isNotEmpty()) {
-                            textPaint.color = p.toneWorking.toArgb()
-                            val echoW = textPaint.measureText(snapshot.optimisticEcho)
-                            drawIntoCanvas { canvas ->
-                                canvas.nativeCanvas.drawText(snapshot.optimisticEcho, cx, baseline, textPaint)
+                        var colCursor = 0
+                        line.spans.forEach { span ->
+                            val paint = if (span.bold) boldPaint else textPaint
+                            val resolvedFg = if (span.inverse) {
+                                activeTheme.resolveColor(span.bg, isBg = true) ?: bgColor
+                            } else {
+                                activeTheme.resolveColor(span.fg, isBg = false) ?: defaultFg
                             }
-                            cx += echoW
+                            val resolvedBg = if (span.inverse) {
+                                activeTheme.resolveColor(span.fg, isBg = false) ?: defaultFg
+                            } else {
+                                activeTheme.resolveColor(span.bg, isBg = true)
+                            }
+                            paint.color = resolvedFg.copy(alpha = if (span.dim) 0.55f else 1f).toArgb()
+                            val x = (colCursor * charWidth) - panXOffsetPx
+                            val cellSpanWidth = span.cells * charWidth
+                            if (resolvedBg != null) {
+                                drawRect(
+                                    color = resolvedBg,
+                                    topLeft = Offset(x, topY),
+                                    size = Size(cellSpanWidth.coerceAtLeast(paint.measureText(span.text)), lineHeight),
+                                )
+                            }
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawText(span.text, x, baseline, paint)
+                            }
+                            if (span.underline) {
+                                drawLine(
+                                    color = resolvedFg.copy(alpha = 0.85f),
+                                    start = Offset(x, baseline + 1.5.dp.toPx()),
+                                    end = Offset(x + cellSpanWidth, baseline + 1.5.dp.toPx()),
+                                    strokeWidth = 1.dp.toPx(),
+                                )
+                            }
+                            colCursor += span.cells
                         }
-                        drawRect(
-                            color = p.toneWorking.copy(alpha = cursorAlpha),
-                            topLeft = Offset(cx, topY + 1.dp.toPx()),
-                            size = Size(charWidth * 0.85f, lineHeight - 2.dp.toPx()),
+
+                        // Subtle underline for detected clickable URLs on this row
+                        urlsByRow[idx]?.forEach { urlMatch ->
+                            val ux = (urlMatch.startCol * charWidth) - panXOffsetPx
+                            val uw = ((urlMatch.endCol - urlMatch.startCol).coerceAtLeast(1) * charWidth)
+                            drawLine(
+                                color = cursorColor.copy(alpha = 0.45f),
+                                start = Offset(ux, baseline + 1.5.dp.toPx()),
+                                end = Offset(ux + uw, baseline + 1.5.dp.toPx()),
+                                strokeWidth = 0.9.dp.toPx(),
+                            )
+                        }
+
+                        // Exact cell-coordinate Rust OptimisticEcho overlay rendering
+                        if (echo != null && idx == echo.row && snapshot.scrollOffset == 0) {
+                            val echoX = (echo.col * charWidth) - panXOffsetPx
+                            val eraseCells = maxOf(echo.clearCols, echo.text.length)
+                            if (eraseCells > 0) {
+                                val eraseBg = parseHexColorOrNull(echo.bgHex) ?: bgColor
+                                drawRect(
+                                    color = eraseBg,
+                                    topLeft = Offset(echoX, topY),
+                                    size = Size(eraseCells * charWidth + 1f, lineHeight),
+                                )
+                            }
+                            if (echo.text.isNotEmpty()) {
+                                textPaint.color = defaultFg.toArgb()
+                                drawIntoCanvas { canvas ->
+                                    canvas.nativeCanvas.drawText(echo.text, echoX, baseline, textPaint)
+                                }
+                            }
+                            if (echo.showCaret) {
+                                val caretX = ((echo.col + echo.text.length) * charWidth) - panXOffsetPx
+                                drawRect(
+                                    color = cursorColor.copy(alpha = cursorAlpha),
+                                    topLeft = Offset(caretX, topY + 1.dp.toPx()),
+                                    size = Size(charWidth * 0.85f, lineHeight - 2.dp.toPx()),
+                                )
+                            }
+                        } else if (
+                            echo == null &&
+                            snapshot.scrollOffset == 0 &&
+                            snapshot.cursorVisible &&
+                            idx == snapshot.cursorRow
+                        ) {
+                            val cx = (snapshot.cursorCol * charWidth) - panXOffsetPx
+                            drawRect(
+                                color = cursorColor.copy(alpha = cursorAlpha),
+                                topLeft = Offset(cx, topY + 1.dp.toPx()),
+                                size = Size(charWidth * 0.85f, lineHeight - 2.dp.toPx()),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Floating non-layout-shifting Mac-sized observer pill (ONLY when observing another viewer)
+            AnimatedVisibility(
+                visible = !snapshot.inReplay && snapshot.observingOther && !snapshot.owns && snapshot.connected,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .meniscusGlass(RoundedCornerShape(999.dp), elevation = 8.dp)
+                        .clickable { onTakeOwnership() }
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Text(
+                        text = "Mac · ${snapshot.cols}×${snapshot.rows}",
+                        color = p.inkMuted,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(p.toneWorking.copy(alpha = 0.18f))
+                            .border(0.5.dp, p.toneWorking.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "Fit to phone",
+                            color = p.toneWorking,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
             }
-        }
 
-        AnimatedVisibility(
-            visible = scrollOffsetPx > 36f,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
-        ) {
-            Box(
+            // Scrollback jump-to-live button
+            AnimatedVisibility(
+                visible = snapshot.scrollOffset > 0,
                 modifier = Modifier
-                    .meniscusGlass(RoundedCornerShape(999.dp), elevation = 6.dp)
-                    .clickable { scrollOffsetPx = 0f }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp),
             ) {
-                Text("↓ Live", color = p.ink, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Box(
+                    modifier = Modifier
+                        .meniscusGlass(RoundedCornerShape(999.dp), elevation = 6.dp)
+                        .clickable { onScrollOffsetChanged(0) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "↓ Live (+${snapshot.scrollOffset})",
+                        color = p.ink,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
-        }
 
-        AnimatedVisibility(
-            visible = showZoomPill,
-            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
-        ) {
-            Box(
+            // Pinch-to-zoom HUD pill
+            AnimatedVisibility(
+                visible = showZoomPill,
                 modifier = Modifier
-                    .meniscusGlass(RoundedCornerShape(999.dp), elevation = 6.dp)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .align(Alignment.TopStart)
+                    .padding(10.dp),
             ) {
-                Text(
-                    text = "${fontSizeSp.roundToInt()}sp",
-                    color = p.ink,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                )
+                Box(
+                    modifier = Modifier
+                        .meniscusGlass(RoundedCornerShape(999.dp), elevation = 6.dp)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "${localFontSp.roundToInt()}px",
+                        color = p.ink,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
             }
-        }
 
-        selectedLineIdx?.let { idx ->
-            val rawLine = snapshot.lines.getOrNull(idx)?.spans?.joinToString("") { it.text }.orEmpty()
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 8.dp)
-                    .meniscusGlass(RoundedCornerShape(999.dp), elevation = 10.dp)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Line selected", color = p.inkMuted, fontSize = 11.5.sp)
-                Text(
-                    "Copy",
-                    color = p.toneWorking,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable {
-                        clipboard.setText(AnnotatedString(rawLine))
-                        selectedLineIdx = null
-                    },
-                )
-                Text(
-                    "Cancel",
-                    color = p.ink,
-                    fontSize = 12.sp,
-                    modifier = Modifier.clickable { selectedLineIdx = null },
-                )
+            // Long-press line copy bar
+            selectedLineIdx?.let { idx ->
+                val rawLine = snapshot.lines.getOrNull(idx)?.spans?.joinToString("") { it.text }.orEmpty()
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp)
+                        .meniscusGlass(RoundedCornerShape(999.dp), elevation = 10.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Line selected", color = p.inkMuted, fontSize = 11.5.sp)
+                    Text(
+                        "Copy",
+                        color = p.toneWorking,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            clipboard.setText(AnnotatedString(rawLine))
+                            selectedLineIdx = null
+                        },
+                    )
+                    Text(
+                        "Cancel",
+                        color = p.ink,
+                        fontSize = 12.sp,
+                        modifier = Modifier.clickable { selectedLineIdx = null },
+                    )
+                }
             }
         }
     }

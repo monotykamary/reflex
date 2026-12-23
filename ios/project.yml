@@ -64,6 +64,10 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UIApplicationSupportsMultipleScenes: true
+        UIAppFonts:
+          - geist_mono.ttf
+          - juliamono_symbols.ttf
+          - nerd_symbols.ttf
         UILaunchScreen:
           UIColorName: ""
           UIImageName: ""

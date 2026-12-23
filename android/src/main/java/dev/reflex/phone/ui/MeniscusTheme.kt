@@ -1,8 +1,8 @@
 package dev.reflex.phone.ui
 
 import android.provider.Settings
-import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -12,6 +12,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -35,10 +36,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -52,20 +56,22 @@ import kotlin.math.PI
 import kotlin.math.cos
 
 /**
- * Meniscus x Nimvo Design Tokens matching macOS Design.swift & docs/mobile-nimvo-ux-spec.md.
- *
- * Glass is for controls; dense content sits on solid surfaces; agents live as beads of light;
- * motion is swift, interruptible, and bounce-free.
+ * Meniscus x Nimvo Design Tokens matching web/styles.css (exact Light & Dark neutral surfaces
+ * and semantic tones) & macOS Design.swift.
  */
 @Immutable
 data class MeniscusPalette(
     val isDark: Boolean,
-    val canvasBg: Color,
-    val surfaceCard: Color,
-    val surfaceElevated: Color,
-    val ink: Color,
-    val inkMuted: Color,
-    val inkDim: Color,
+    val canvasBg: Color,        // --bg
+    val surfaceCard: Color,     // --surface
+    val surface2: Color,        // --surface2
+    val surfaceElevated: Color, // --raise solid/tinted control fill
+    val raise: Color,           // --raise translucent chip/hover fill
+    val line: Color,            // --line border
+    val hair: Color,            // --hair divider
+    val ink: Color,             // --ink
+    val inkMuted: Color,        // --ink2
+    val inkDim: Color,          // --ink3
     val glassVeil: Color,
     val glassCapsule: Color,
     val glassRim: Color,
@@ -86,14 +92,14 @@ data class MeniscusPalette(
     val padTouchHalo: Color,
     val padTouchHaloRim: Color,
     val padDragLockOutline: Color,
-    val toneWorking: Color,
-    val toneBlocked: Color,
-    val toneDone: Color,
-    val toneIdle: Color,
-    val toneMicLive: Color,
-    val toneRemote: Color,
-    val toneRoute: Color,
-    val toneDanger: Color,
+    val toneWorking: Color,     // --tone-working
+    val toneBlocked: Color,     // --tone-blocked
+    val toneDone: Color,        // --tone-done
+    val toneIdle: Color,        // --grey
+    val toneMicLive: Color,     // --tone-mic-live
+    val toneRemote: Color,      // --tone-remote
+    val toneRoute: Color,       // --tone-route
+    val toneDanger: Color,      // --red
     val commitPrimaryBg: Color,
     val commitPrimaryInk: Color,
 )
@@ -101,27 +107,31 @@ data class MeniscusPalette(
 val MeniscusDarkPalette = MeniscusPalette(
     isDark = true,
     canvasBg = Color(0xFF0B0B0D),
-    surfaceCard = Color(0xFF14161D),
-    surfaceElevated = Color(0xFF1C1F2A),
-    ink = Color(0xFFF4F5F8),
-    inkMuted = Color(0xFFA7ABB8),
-    inkDim = Color(0x70F4F5F8),
-    glassVeil = Color(0xB8181A22),
-    glassCapsule = Color(0x47000000),
-    glassRim = Color(0x2EFFFFFF),
-    glassRimTop = Color(0x42FFFFFF),
-    deckShell = Color(0xAA161820),
-    deckKeywell = Color(0x380A0B10),
-    deckKeywellRim = Color(0x1AFFFFFF),
+    surfaceCard = Color(0xFF151518),
+    surface2 = Color(0xFF1C1C21),
+    surfaceElevated = Color(0xFF1C1C21),
+    raise = Color(0x0EFFFFFF),
+    line = Color(0x1AFFFFFF),
+    hair = Color(0x13FFFFFF),
+    ink = Color(0xFFF0F0F3),
+    inkMuted = Color(0xA3F0F0F3),
+    inkDim = Color(0x66F0F0F3),
+    glassVeil = Color(0x99181B23),
+    glassCapsule = Color(0x731C202A),
+    glassRim = Color(0x29FFFFFF),
+    glassRimTop = Color(0x38FFFFFF),
+    deckShell = Color(0xEB10141C),
+    deckKeywell = Color(0x400A0B10),
+    deckKeywellRim = Color(0x1CFFFFFF),
     keyFill = Color(0x0FFFFFFF),
-    keyModFill = Color(0x07FFFFFF),
+    keyModFill = Color(0x08FFFFFF),
     keyRim = Color(0x12FFFFFF),
     keyPressedGlow = Color(0xFF3B82F6),
     keyPressedHalo = Color(0xA63B82F6),
     keyLatched = Color(0xD65C8CFF),
     keyLocked = Color(0xFF3B82F6),
-    keyLegendPrimary = Color(0xE0FFFFFF),
-    keyLegendSecondary = Color(0x59FFFFFF),
+    keyLegendPrimary = Color(0xE8F0F0F3),
+    keyLegendSecondary = Color(0x5CF0F0F3),
     padSurface = Color(0xC4262932),
     padTouchHalo = Color(0x5C3B82F6),
     padTouchHaloRim = Color(0xA63B82F6),
@@ -129,39 +139,43 @@ val MeniscusDarkPalette = MeniscusPalette(
     toneWorking = Color(0xFF5C8CFF),
     toneBlocked = Color(0xFFFFB021),
     toneDone = Color(0xFF40D187),
-    toneIdle = Color(0x8CA7ABB8),
+    toneIdle = Color(0xFF70707A),
     toneMicLive = Color(0xFFFF8A2B),
     toneRemote = Color(0xFF29B3C7),
     toneRoute = Color(0xFF9E7AFF),
-    toneDanger = Color(0xFFFF6B7A),
-    commitPrimaryBg = Color(0xFFFFFFFF),
-    commitPrimaryInk = Color(0xFF121318),
+    toneDanger = Color(0xFFF25F66),
+    commitPrimaryBg = Color(0xFFF0F0F3),
+    commitPrimaryInk = Color(0xFF0B0B0D),
 )
 
 val MeniscusLightPalette = MeniscusPalette(
     isDark = false,
     canvasBg = Color(0xFFF4F4F6),
     surfaceCard = Color(0xFFFFFFFF),
-    surfaceElevated = Color(0xFFF0F2F7),
+    surface2 = Color(0xFFFAFAFA),
+    surfaceElevated = Color(0xFFECEEF3),
+    raise = Color(0x0B101016),
+    line = Color(0x1A101016),
+    hair = Color(0x11101016),
     ink = Color(0xFF141418),
-    inkMuted = Color(0xFF5C6070),
-    inkDim = Color(0x70141418),
-    glassVeil = Color(0xD6F6F7FA),
-    glassCapsule = Color(0xDCFFFFFF),
+    inkMuted = Color(0xA3141418),
+    inkDim = Color(0x6B141418),
+    glassVeil = Color(0xC2F6F7FA),
+    glassCapsule = Color(0xC7FFFFFF),
     glassRim = Color(0x1C101016),
-    glassRimTop = Color(0xD9FFFFFF),
-    deckShell = Color(0xF0EEF0F4),
-    deckKeywell = Color(0x9ED8DCE4),
+    glassRimTop = Color(0xE0FFFFFF),
+    deckShell = Color(0xEBEFF1F5),
+    deckKeywell = Color(0x85D8DCE4),
     deckKeywellRim = Color(0x1F101016),
-    keyFill = Color(0xF5FFFFFF),
-    keyModFill = Color(0xEDE2E5EC),
-    keyRim = Color(0x14101016),
+    keyFill = Color(0xF0FFFFFF),
+    keyModFill = Color(0xEBE2E5EC),
+    keyRim = Color(0x17101016),
     keyPressedGlow = Color(0xFF2563EB),
     keyPressedHalo = Color(0x732563EB),
     keyLatched = Color(0xFF3B6CF6),
     keyLocked = Color(0xFF2563EB),
-    keyLegendPrimary = Color(0xEB141418),
-    keyLegendSecondary = Color(0x70141418),
+    keyLegendPrimary = Color(0xE6141418),
+    keyLegendSecondary = Color(0x61141418),
     padSurface = Color(0xD6FFFFFF),
     padTouchHalo = Color(0x3D3B6CF6),
     padTouchHaloRim = Color(0x8C3B6CF6),
@@ -169,14 +183,102 @@ val MeniscusLightPalette = MeniscusPalette(
     toneWorking = Color(0xFF3B6CF6),
     toneBlocked = Color(0xFFD98200),
     toneDone = Color(0xFF1D9A5A),
-    toneIdle = Color(0x8C5C6070),
+    toneIdle = Color(0xFF92929B),
     toneMicLive = Color(0xFFE66A00),
     toneRemote = Color(0xFF0E8FA3),
     toneRoute = Color(0xFF7856EE),
-    toneDanger = Color(0xFFD93848),
+    toneDanger = Color(0xFFE04349),
     commitPrimaryBg = Color(0xFF141418),
     commitPrimaryInk = Color(0xFFFFFFFF),
 )
+
+/**
+ * Dynamic horizontal fade-edge alpha mask matching web/styles.css `.fade-left` / `.fade-right`.
+ * MUST be placed BEFORE `.horizontalScroll(scrollState)` so the mask operates in viewport bounds.
+ * Dynamically activates on the left when [scrollState.canScrollBackward] and on the right when
+ * [scrollState.canScrollForward].
+ */
+fun Modifier.horizontalFadeEdges(
+    scrollState: ScrollState,
+    edgeWidth: Dp = 26.dp,
+): Modifier = this
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        drawContent()
+        val width = size.width
+        if (width <= 1f) return@drawWithContent
+        val leftFade = scrollState.canScrollBackward
+        val rightFade = scrollState.canScrollForward
+        if (!leftFade && !rightFade) return@drawWithContent
+        val edgePx = edgeWidth.toPx().coerceIn(1f, width * 0.45f)
+        val leftFraction = (edgePx / width).coerceIn(0.01f, 0.45f)
+        val rightFraction = (1f - edgePx / width).coerceIn(0.55f, 0.99f)
+        val stops = buildList {
+            if (leftFade) {
+                add(0f to Color.Transparent)
+                add(leftFraction to Color.Black)
+            } else {
+                add(0f to Color.Black)
+            }
+            if (rightFade) {
+                add(rightFraction to Color.Black)
+                add(1f to Color.Transparent)
+            } else {
+                add(1f to Color.Black)
+            }
+        }
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colorStops = stops.toTypedArray(),
+                startX = 0f,
+                endX = width,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
+/**
+ * Dynamic vertical bottom fade mask so scrollable text articles fade gently instead of clipping mid-glyph.
+ * MUST be placed BEFORE `.verticalScroll(scrollState)`.
+ */
+fun Modifier.verticalFadeEdges(
+    scrollState: ScrollState,
+    edgeHeight: Dp = 24.dp,
+): Modifier = this
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        drawContent()
+        val height = size.height
+        if (height <= 1f) return@drawWithContent
+        val topFade = scrollState.canScrollBackward
+        val bottomFade = scrollState.canScrollForward
+        if (!topFade && !bottomFade) return@drawWithContent
+        val edgePx = edgeHeight.toPx().coerceIn(1f, height * 0.35f)
+        val topFraction = (edgePx / height).coerceIn(0.01f, 0.35f)
+        val bottomFraction = (1f - edgePx / height).coerceIn(0.65f, 0.99f)
+        val stops = buildList {
+            if (topFade) {
+                add(0f to Color.Transparent)
+                add(topFraction to Color.Black)
+            } else {
+                add(0f to Color.Black)
+            }
+            if (bottomFade) {
+                add(bottomFraction to Color.Black)
+                add(1f to Color.Transparent)
+            } else {
+                add(1f to Color.Black)
+            }
+        }
+        drawRect(
+            brush = Brush.verticalGradient(
+                colorStops = stops.toTypedArray(),
+                startY = 0f,
+                endY = height,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
 
 /** Emil Kowalski motion discipline: ease-out quint, <= 300ms, bounce-free UI springs. */
 object MeniscusMotion {
@@ -207,7 +309,20 @@ object MeniscusMotion {
         else spring(dampingRatio = 0.65f, stiffness = 420f)
 }
 
-enum class MeniscusThemeMode { DARK, LIGHT, SYSTEM }
+enum class MeniscusThemeMode(val prefKey: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark"),
+    ;
+
+    companion object {
+        fun fromPref(value: String?): MeniscusThemeMode = when (value?.lowercase()) {
+            "light" -> LIGHT
+            "dark" -> DARK
+            else -> SYSTEM
+        }
+    }
+}
 
 val LocalMeniscus = compositionLocalOf { MeniscusDarkPalette }
 val LocalReduceMotion = compositionLocalOf { false }
@@ -271,7 +386,6 @@ fun MeniscusTheme(
 
 /**
  * Floating Liquid Glass capsule / pill surface (Tier 4 elevation).
- * Uses layered top specular refraction highlight + crisp outer rim + soft elevation shadow.
  */
 @Composable
 fun Modifier.meniscusGlass(
@@ -306,9 +420,7 @@ fun Modifier.meniscusGlass(
 }
 
 /**
- * Airy, flat Nimvo Liquid Glass capsule surface:
- * Translucent frosted fill (white 14% over black 28% in dark mode) + razor-thin 0.5dp hairline,
- * zero heavy drop shadow or opaque charcoal block.
+ * Airy, flat Nimvo Liquid Glass capsule surface.
  */
 @Composable
 fun Modifier.nimvoFlatCapsule(
@@ -327,7 +439,7 @@ fun Modifier.nimvoFlatCapsule(
 }
 
 /**
- * Tier 1 — Outer KeyDeck / Trackpad frosted tray shell (flat, airy frosted glass).
+ * Tier 1 — Outer KeyDeck / Trackpad frosted tray shell.
  */
 @Composable
 fun Modifier.deckShellSurface(topRadius: Dp = 24.dp): Modifier {
@@ -376,10 +488,7 @@ fun MeniscusPalette.toneForStatus(status: String): Color = when (status.lowercas
 }
 
 /**
- * Agent Bead of Light matching Design.swift `Bead`:
- * - working: breathes smoothly between 55% and 100% alpha every 2.8s
- * - blocked: wears a luminous 1.9x amber ring
- * - done / remote / route / idle: steady glow matching semantic tone
+ * Agent Bead of Light matching Design.swift `Bead`.
  */
 @Composable
 fun AgentBead(

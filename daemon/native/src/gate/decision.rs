@@ -876,12 +876,25 @@ impl Gate {
             None => context(b, dry, intent).await,
         };
         if !images.is_empty() {
+            let read_only_tool = matches!(
+                tool.to_ascii_lowercase().as_str(),
+                "websearch"
+                    | "webfetch"
+                    | "read"
+                    | "grep"
+                    | "glob"
+                    | "read_file"
+                    | "grep_search"
+                    | "find_by_name"
+                    | "list_dir"
+                    | "ls"
+            );
             let enabled = fs::read(self.dir.join("settings.json"))
                 .await
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
                 .is_some_and(|v| v["decisionImages"] == true);
-            if dry || !enabled || !supports_images() {
+            if dry || read_only_tool || !enabled || !supports_images() {
                 images.clear()
             }
         }

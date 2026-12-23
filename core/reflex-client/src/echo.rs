@@ -148,7 +148,61 @@ impl OptimisticEchoEngine {
         (gate.eligible, gate.predict, password_prompt)
     }
 
-    /// Processes an outgoing user keystroke against the current rendered `vt100::Screen`.
+    /// Advances the watchdog timer so stale unconfirmed predictions expire cleanly
+    /// even when no bytes arrive from the server.
+    pub fn tick(&mut self, now_ms: u64) {
+        if !self.law.state().active {
+            return;
+        }
+        if let Some(oldest) = self.pending.first() {
+            let base = oldest.sent_at_ms.max(self.last_progress_ms);
+            if now_ms.saturating_sub(base) >= WATCHDOG_MS {
+                self.cooldown_until_ms = now_ms.saturating_add(COOLDOWN_MS);
+                self.reset();
+            }
+        } else if self.law.state().deleted > 0 {
+            if now_ms.saturating_sub(self.last_progress_ms) >= WATCHDOG_MS {
+                self.cooldown_until_ms = now_ms.saturating_add(COOLDOWN_MS);
+                self.reset();
+            }
+        } else if now_ms.saturating_sub(self.last_progress_ms) >= WATCHDOG_MS {
+            self.reset();
+        }
+    }
+
+    fn anchor_if_needed(&mut self, screen: &vt100::Screen, now_ms: u64) -> bool {
+        if self.law.state().active {
+            return true;
+        }
+        let (_rows, cols) = screen.size();
+        let (cur_row, cur_col) = screen.cursor_position();
+        let line = row_text(screen, cur_row);
+        let stop_col = compute_stop_col(&line, cur_col, cols);
+        let min_col = compute_min_delete_col(&line, cur_col);
+        if u64::from(cur_col) + 1 >= u64::from(stop_col) || stop_col < 2 {
+            return false;
+        }
+        if stop_col != self.stop_col {
+            self.stop_col = stop_col;
+            self.law = Self::make_law(stop_col);
+        }
+        self.row = cur_row;
+        self.last_progress_ms = now_ms;
+        let _ = self.law.step(OptimisticEchoLawInput {
+            op: EchoOp::Anchor,
+            anchor_col: u64::from(cur_col),
+            min_col: u64::from(min_col),
+            count: 0,
+            keep_trailing: 0,
+            eligible: true,
+            password: false,
+        });
+        self.pending.clear();
+        self.law.state().active
+    }
+
+    /// Processes an outgoing user keystroke (or short printable IME/word burst)
+    /// against the current rendered `vt100::Screen`.
     pub fn on_input(&mut self, data: &str, screen: &vt100::Screen, now_ms: u64) {
         let (eligible, predict, password) = self.evaluate_gate(screen, now_ms);
         if password {
@@ -166,80 +220,83 @@ impl OptimisticEchoEngine {
         }
 
         if data == "\x7f" || data == "\x08" {
-            if self.law.state().active {
-                let before_pending = self.law.state().pending;
-                let _ = self.law.step(OptimisticEchoLawInput {
-                    op: EchoOp::Backspace,
-                    anchor_col: 0,
-                    min_col: 0,
-                    count: 0,
-                    keep_trailing: 0,
-                    eligible,
-                    password: false,
-                });
-                if self.law.state().pending < before_pending {
-                    self.pending.pop();
-                }
-            }
-            return;
-        }
-
-        // Control characters / escape sequences / Enter end speculation cleanly.
-        let mut chars = data.chars();
-        let Some(ch) = chars.next() else {
-            return;
-        };
-        if chars.next().is_some() || !is_single_cell_printable(ch) {
-            self.reset();
-            return;
-        }
-
-        if !predict {
-            return;
-        }
-
-        if !self.law.state().active {
-            let (_rows, cols) = screen.size();
-            let (cur_row, cur_col) = screen.cursor_position();
-            let line = row_text(screen, cur_row);
-            let stop_col = compute_stop_col(&line, cur_col, cols);
-            let min_col = compute_min_delete_col(&line, cur_col);
-            if u64::from(cur_col) + 1 >= u64::from(stop_col) || stop_col < 2 {
+            if !eligible {
+                self.reset();
                 return;
             }
-            if stop_col != self.stop_col {
-                self.stop_col = stop_col;
-                self.law = Self::make_law(stop_col);
+            if !self.law.state().active {
+                if !predict {
+                    return;
+                }
+                let (cur_row, cur_col) = screen.cursor_position();
+                let line = row_text(screen, cur_row);
+                let min_col = compute_min_delete_col(&line, cur_col);
+                if cur_col <= min_col || !self.anchor_if_needed(screen, now_ms) {
+                    return;
+                }
             }
-            self.row = cur_row;
-            self.last_progress_ms = now_ms;
+            let before_pending = self.law.state().pending;
+            let before_deleted = self.law.state().deleted;
             let _ = self.law.step(OptimisticEchoLawInput {
-                op: EchoOp::Anchor,
-                anchor_col: u64::from(cur_col),
-                min_col: u64::from(min_col),
+                op: EchoOp::Backspace,
+                anchor_col: 0,
+                min_col: 0,
                 count: 0,
                 keep_trailing: 0,
                 eligible: true,
                 password: false,
             });
-            self.pending.clear();
+            if self.law.state().pending < before_pending {
+                self.pending.pop();
+            }
+            if self.law.state().deleted > before_deleted && before_deleted == 0 {
+                self.last_progress_ms = now_ms;
+            }
+            return;
         }
 
-        let before = self.law.state().pending;
-        let _ = self.law.step(OptimisticEchoLawInput {
-            op: EchoOp::Append,
-            anchor_col: 0,
-            min_col: 0,
-            count: 0,
-            keep_trailing: 0,
-            eligible: true,
-            password: false,
-        });
-        if self.law.state().pending == before + 1 {
-            self.pending.push(PendingChar {
-                ch,
-                sent_at_ms: now_ms,
+        if data.is_empty() {
+            return;
+        }
+
+        // Control characters, escape sequences, Enter, or large pastes end speculation cleanly.
+        let char_count = data.chars().count();
+        if char_count > MAX_PENDING as usize || !data.chars().all(is_single_cell_printable) {
+            self.reset();
+            return;
+        }
+
+        if !eligible {
+            self.reset();
+            return;
+        }
+        if !predict {
+            return;
+        }
+
+        if !self.anchor_if_needed(screen, now_ms) {
+            return;
+        }
+
+        for ch in data.chars() {
+            let before = self.law.state().pending;
+            let _ = self.law.step(OptimisticEchoLawInput {
+                op: EchoOp::Append,
+                anchor_col: 0,
+                min_col: 0,
+                count: 0,
+                keep_trailing: 0,
+                eligible: true,
+                password: false,
             });
+            if self.law.state().pending == before + 1 {
+                self.pending.push(PendingChar {
+                    ch,
+                    sent_at_ms: now_ms,
+                });
+            } else {
+                break;
+            }
         }
     }
 
@@ -247,6 +304,13 @@ impl OptimisticEchoEngine {
     /// Confirms matching echoed prefixes monotonically, and rolls back mismatched
     /// prefixes while preserving trailing in-flight bytes.
     pub fn reconcile(&mut self, screen: &vt100::Screen, now_ms: u64) {
+        if self.law.state().suppressed {
+            let (password, _) = Self::detect_sensitive_prompt(screen);
+            if !password {
+                self.reset();
+            }
+            return;
+        }
         if !self.law.state().active {
             return;
         }
@@ -270,13 +334,14 @@ impl OptimisticEchoEngine {
         }
 
         // Watchdog expiry on silent/no-echo commands.
-        if let Some(oldest) = self.pending.first() {
-            let base = oldest.sent_at_ms.max(self.last_progress_ms);
-            if now_ms.saturating_sub(base) >= WATCHDOG_MS {
-                self.cooldown_until_ms = now_ms.saturating_add(COOLDOWN_MS);
-                self.reset();
-                return;
-            }
+        self.tick(now_ms);
+        if !self.law.state().active {
+            return;
+        }
+
+        if self.pending.is_empty() && self.law.state().deleted == 0 {
+            self.reset();
+            return;
         }
 
         let (cur_row, cur_col) = screen.cursor_position();
@@ -285,6 +350,7 @@ impl OptimisticEchoEngine {
             return;
         }
 
+        let line_chars: Vec<char> = row_text(screen, self.row).chars().collect();
         let st = self.law.state();
         if st.deleted > 0 {
             let edit_col = st.confirmed_col.saturating_sub(st.deleted);
@@ -301,13 +367,32 @@ impl OptimisticEchoEngine {
                     password: false,
                 });
                 self.last_progress_ms = now_ms;
+                return;
             }
-            return;
+            // If the server coalesced delete + replacement echo into a single frame,
+            // re-anchor at edit_col and fall through to confirm the echoed prefix.
+            let coalesced_match = self.pending.first().is_some_and(|first| {
+                line_chars.get(edit_col as usize).copied() == Some(first.ch)
+            });
+            if coalesced_match {
+                let keep = self.pending.len() as u64;
+                let _ = self.law.step(OptimisticEchoLawInput {
+                    op: EchoOp::MismatchRollback,
+                    anchor_col: 0,
+                    min_col: 0,
+                    count: 0,
+                    keep_trailing: keep,
+                    eligible: true,
+                    password: false,
+                });
+                self.last_progress_ms = now_ms;
+            } else {
+                return;
+            }
         }
 
         // Match confirmed prefix starting at `confirmed_col`.
-        let confirmed_col = st.confirmed_col as usize;
-        let line_chars: Vec<char> = row_text(screen, self.row).chars().collect();
+        let confirmed_col = self.law.state().confirmed_col as usize;
         let mut matched = 0usize;
         let mut mismatch_at = None;
 
@@ -419,7 +504,7 @@ fn row_text(screen: &vt100::Screen, row: u16) -> String {
 }
 
 fn compute_stop_col(line: &str, cur_col: u16, cols: u16) -> u16 {
-    for (idx, ch) in line.chars().enumerate().skip(usize::from(cur_col) + 1) {
+    for (idx, ch) in line.chars().enumerate().skip(usize::from(cur_col)) {
         if matches!(ch, '│' | '┃' | '║' | '┤' | '╡' | '╢' | '╣' | '┐' | '┘' | '╮' | '╯') {
             return (idx as u16).min(cols);
         }
@@ -485,5 +570,100 @@ mod tests {
         echo.reconcile(parser.screen(), 160);
         let ov = echo.overlay().expect("trailing 'bc' preserved");
         assert_eq!(ov.text, "bc");
+    }
+
+    #[test]
+    fn backspace_respects_prompt_wall_and_reconciles_coalesced_retype() {
+        let mut parser = vt100::Parser::new(24, 80, 0);
+        parser.process(b"$ echo");
+        let mut echo = OptimisticEchoEngine::new(true, true);
+
+        // Append "x", then backspace pops pending, then backspaces confirmed "o" without crossing "$ ".
+        echo.on_input("x", parser.screen(), 100);
+        assert_eq!(echo.overlay().unwrap().text, "x");
+        echo.on_input("\x7f", parser.screen(), 110);
+        assert!(echo.overlay().is_none());
+
+        // Erase confirmed "o" then type "a".
+        echo.on_input("\x7f", parser.screen(), 120);
+        let del_ov = echo.overlay().expect("optimistic erase active");
+        assert_eq!(del_ov.col, 5);
+        assert_eq!(del_ov.text, "");
+        echo.on_input("a", parser.screen(), 130);
+        let retype_ov = echo.overlay().expect("retype overlay active");
+        assert_eq!(retype_ov.col, 5);
+        assert_eq!(retype_ov.text, "a");
+
+        // Server coalesces backspace + 'a' into one frame -> reconciles cleanly!
+        parser.process(b"\x08 \x08a");
+        echo.reconcile(parser.screen(), 180);
+        assert!(echo.overlay().is_none());
+
+        // Prompt boundary protection: cannot delete into "$ ".
+        let mut parser2 = vt100::Parser::new(24, 80, 0);
+        parser2.process(b"$ a");
+        let mut echo2 = OptimisticEchoEngine::new(true, true);
+        echo2.on_input("\x7f", parser2.screen(), 100);
+        assert_eq!(echo2.overlay().unwrap().col, 2);
+        echo2.on_input("\x7f", parser2.screen(), 110);
+        assert_eq!(echo2.overlay().unwrap().col, 2, "must never cross prompt boundary");
+    }
+
+    #[test]
+    fn right_border_menu_alt_screen_rtt_and_watchdog_tick_enforced() {
+        // 1. Right border protection ('│' at col 6).
+        let mut border_parser = vt100::Parser::new(24, 20, 0);
+        border_parser.process("$     \u{2502}".as_bytes());
+        border_parser.process(b"\x1b[1;3H"); // cursor at row 0, col 2 ("$ ")
+        let mut echo = OptimisticEchoEngine::new(true, true);
+        echo.on_input("abcdef", border_parser.screen(), 100);
+        let ov = echo.overlay().expect("bounded prediction before border");
+        // stop_col = 6, anchor_col = 2 => at most 3 chars (cols 2,3,4 + caret at 5 < 6)
+        assert_eq!(ov.text, "abc");
+        assert!(u64::from(ov.col) + u64::from(ov.clear_cols) <= 6);
+
+        // 2. Menu row suppresses prediction.
+        let mut menu_parser = vt100::Parser::new(24, 80, 0);
+        menu_parser.process("Continue? [y/n] ".as_bytes());
+        let mut menu_echo = OptimisticEchoEngine::new(true, true);
+        menu_echo.on_input("y", menu_parser.screen(), 100);
+        assert!(menu_echo.overlay().is_none());
+
+        // 3. Alternate screen suppresses and clears active prediction.
+        let mut alt_parser = vt100::Parser::new(24, 80, 0);
+        alt_parser.process(b"$ ");
+        let mut alt_echo = OptimisticEchoEngine::new(true, true);
+        alt_echo.on_input("vim", alt_parser.screen(), 100);
+        assert_eq!(alt_echo.overlay().unwrap().text, "vim");
+        alt_parser.process(b"\x1b[?1049h");
+        alt_echo.reconcile(alt_parser.screen(), 150);
+        assert!(alt_echo.overlay().is_none());
+        alt_echo.on_input("j", alt_parser.screen(), 200);
+        assert!(alt_echo.overlay().is_none());
+
+        // 4. Fast RTT below threshold disables prediction; slow RTT enables it.
+        let mut rtt_parser = vt100::Parser::new(24, 80, 0);
+        rtt_parser.process(b"$ ");
+        let mut rtt_echo = OptimisticEchoEngine::new(true, false);
+        rtt_echo.record_rtt_sample(15);
+        rtt_echo.on_input("a", rtt_parser.screen(), 100);
+        assert!(rtt_echo.overlay().is_none());
+        for _ in 0..8 {
+            rtt_echo.record_rtt_sample(120);
+        }
+        rtt_echo.on_input("ls", rtt_parser.screen(), 200);
+        assert_eq!(rtt_echo.overlay().unwrap().text, "ls");
+
+        // 5. Watchdog tick expires unconfirmed prediction and triggers cooldown.
+        rtt_echo.tick(200 + WATCHDOG_MS - 1);
+        assert!(rtt_echo.overlay().is_some());
+        rtt_echo.tick(200 + WATCHDOG_MS);
+        assert!(rtt_echo.overlay().is_none());
+        // Still inside cooldown: next keystroke suppressed.
+        rtt_echo.on_input("x", rtt_parser.screen(), 200 + WATCHDOG_MS + 100);
+        assert!(rtt_echo.overlay().is_none());
+        // After cooldown elapses: prediction resumes cleanly.
+        rtt_echo.on_input("x", rtt_parser.screen(), 200 + WATCHDOG_MS + COOLDOWN_MS + 1);
+        assert_eq!(rtt_echo.overlay().unwrap().text, "x");
     }
 }

@@ -1,8 +1,17 @@
 import ReflexShared
 import SwiftUI
+import UserNotifications
 
-// Settings Screen — Connection, KeyDeck & Trackpad Controls, Terminal Theme,
-// Permission Guard, UniFFI Bridge Status, AND iPhone Duo 5-Posture Simulator Switcher.
+// Settings Screen — 100% parity with `frontend/src/Settings.tsx`:
+// - Ask (`Use images for routing`)
+// - Appearance (`System` / `Light` / `Dark`)
+// - Terminal Theme (visual swatch grid: Auto + all 8 web themes)
+// - Mobile Terminal & Code Keyboard (font size −/+, Scale Mac-sized terminal,
+//   Keyboard height S/M/L, Key callout popup, Haptic feedback, Key repeat,
+//   Corner flick hints, Optimistic typing)
+// - Connection (Terminal stream mode, Origin/HTTPS status, Notifications,
+//   Pair QR, Unpair / Sign Out)
+// - Remote Desktop & iPhone Duo Posture Engine (Demo triggers strictly in Demo Mode).
 
 public struct SettingsScreen: View {
     @ObservedObject public var store: ReflexMobileStore
@@ -13,6 +22,7 @@ public struct SettingsScreen: View {
     public var onLaunchRemoteDemo: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
 
     public init(
         store: ReflexMobileStore,
@@ -30,21 +40,186 @@ public struct SettingsScreen: View {
         self.onLaunchRemoteDemo = onLaunchRemoteDemo
     }
 
+    private var notificationButtonTitle: String {
+        switch notificationStatus {
+        case .authorized, .provisional, .ephemeral: return "Enabled"
+        case .denied: return "Blocked"
+        case .notDetermined: return "Enable"
+        @unknown default: return "Enable"
+        }
+    }
+
     public var body: some View {
         NavigationStack {
             Form {
-                // Connection & UniFFI Transport
-                Section("Connection & Core Transport") {
-                    HStack {
-                        AgentBead(status: store.connected ? "done" : "blocked", size: 9)
+                // 1. Ask
+                Section {
+                    HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(store.isDemoMode ? "Offline Demo Mode" : store.serverName)
+                            Text("Use images for routing")
                                 .font(.system(size: 14.5, weight: .semibold))
-                            Text(store.transportBackend.rawValue)
+                            Text(store.decisionImagesAvailable
+                                 ? "Send up to four previews to the decision model while typing on this device."
+                                 : "Text only. Check the decision model and routing settings on your Mac.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle("", isOn: $store.useAskImages)
+                            .labelsHidden()
+                            .disabled(!store.decisionImagesAvailable)
+                    }
+                } header: {
+                    Text("Ask")
+                }
+
+                // 2. Appearance
+                Section("Appearance") {
+                    Picker("Appearance", selection: $store.appearanceMode) {
+                        ForEach(AppAppearanceMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                // 3. Terminal Theme (Auto + all 8 Web Swatches)
+                Section("Terminal Theme") {
+                    terminalThemeSwatchGrid
+                        .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+                }
+
+                // 4. Mobile Terminal & Code Keyboard
+                Section("Mobile Terminal & Code Keyboard") {
+                    // Terminal font size (- / 12pt / +)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Terminal font size")
+                                .font(.system(size: 14.5, weight: .semibold))
+                            Text("Pinch or tap − / + inside any terminal.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        HStack(spacing: 8) {
+                            Button {
+                                MeniscusHaptics.shared.keyTap()
+                                store.terminalFontSize = max(9.0, store.terminalFontSize - 1.0)
+                            } label: {
+                                Text("−")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .frame(width: 30, height: 30)
+                                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+
+                            Text("\(Int(store.terminalFontSize.rounded()))pt")
+                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                                .frame(minWidth: 34)
+
+                            Button {
+                                MeniscusHaptics.shared.keyTap()
+                                store.terminalFontSize = min(22.0, store.terminalFontSize + 1.0)
+                            } label: {
+                                Text("+")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .frame(width: 30, height: 30)
+                                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Scale Mac-sized terminal
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Scale Mac-sized terminal")
+                                .font(.system(size: 14.5, weight: .semibold))
+                            Text("Fit a wider Mac window cleanly without taking its size.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            MeniscusHaptics.shared.keyTap()
+                            store.scaleObserver.toggle()
+                        } label: {
+                            Text(store.scaleObserver ? "On" : "Pan 1:1")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(store.scaleObserver ? .white : .primary)
+                                .padding(.horizontal, 12)
+                                .frame(height: 30)
+                                .background(store.scaleObserver ? Tone.keyPressedGlow : Color.primary.opacity(0.08), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Keyboard height (S / M / L)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Keyboard height")
+                                .font(.system(size: 14.5, weight: .semibold))
+                            Text("Size of keys in KeyDeck.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("Keyboard height", selection: $keyDeck.heightScale) {
+                            ForEach(KeyDeckHeightScale.allCases) { scale in
+                                Text(scale.shortLabel).tag(scale)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 132)
+                    }
+
+                    prefToggle(
+                        title: "Key callout popup",
+                        subtitle: "Show a magnified key on holds and swipes.",
+                        isOn: $keyDeck.showKeyCallout
+                    )
+                    prefToggle(
+                        title: "Haptic feedback",
+                        subtitle: "Subtle vibration on key taps.",
+                        isOn: $keyDeck.hapticsEnabled
+                    )
+                    prefToggle(
+                        title: "Key repeat",
+                        subtitle: "Hold a key or arrow to repeat.",
+                        isOn: $keyDeck.keyRepeatEnabled
+                    )
+                    prefToggle(
+                        title: "Corner flick hints",
+                        subtitle: "Display quick symbol flicks on portrait keys.",
+                        isOn: $keyDeck.showCornerFlicks
+                    )
+                    prefToggle(
+                        title: "Optimistic typing",
+                        subtitle: "Instant local cell-grid echo on remote/mobile links.",
+                        isOn: $store.optimisticEchoEnabled
+                    )
+                }
+
+                // 5. Connection
+                Section("Connection") {
+                    Picker("Terminal stream", selection: $store.terminalStreamMode) {
+                        ForEach(TerminalStreamMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+
+                    HStack(alignment: .top, spacing: 10) {
+                        AgentBead(status: store.connected ? "done" : "blocked", size: 9)
+                            .padding(.top, 5)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Origin")
+                                .font(.system(size: 14.5, weight: .semibold))
+                            Text(store.connectionOriginSummary)
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(.secondary)
                             if store.rustCoreReport.isActive {
-                                Text("UniFFI Rust v\(store.rustCoreReport.coreVersion) · \(store.rustCoreReport.tokenVersion)")
+                                Text("Rust UniFFI v\(store.rustCoreReport.coreVersion) · \(store.rustCoreReport.tokenVersion)")
                                     .font(.system(size: 10.5, design: .monospaced))
                                     .foregroundStyle(Tone.done)
                             }
@@ -57,11 +232,27 @@ public struct SettingsScreen: View {
                         .controlSize(.small)
                     }
 
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Notifications")
+                                .font(.system(size: 14.5, weight: .semibold))
+                            Text("Agent prompts, new feed posts and replies on this device.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(notificationButtonTitle) {
+                            requestNotifications()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
                     if !store.isDemoMode && !store.serverURLString.isEmpty {
                         Button(role: .destructive) {
                             store.unpair()
                         } label: {
-                            Label("Unpair Mac", systemImage: "link.badge.minus")
+                            Label("Unpair / Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
                         }
                     }
 
@@ -75,81 +266,18 @@ public struct SettingsScreen: View {
                     }
                 }
 
-                // iPhone Duo 5-Posture Simulator & Verification Switcher
-                Section {
-                    Picker("Simulated Posture", selection: $postureEngine.simulatedPosture) {
-                        Text("Automatic (Live Hardware / Window)").tag(DevicePosture?.none)
-                        ForEach(DevicePosture.allCases) { p in
-                            Label(p.title, systemImage: p.symbol).tag(DevicePosture?.some(p))
+                // 6. Remote Desktop Controls & Virtual Display
+                Section("Remote Desktop & Virtual Display") {
+                    Picker("Default Preset", selection: $remote.selectedPreset) {
+                        ForEach(VirtualDisplayPreset.allCases) { preset in
+                            Text("\(preset.title) (\(preset.rawValue))").tag(preset)
                         }
                     }
-
-                    HStack {
-                        Text("Active Posture")
-                        Spacer()
-                        Text(postureEngine.geometry.posture.title)
-                            .foregroundStyle(Tone.working)
-                            .fontWeight(.semibold)
-                    }
-
-                    if let angle = postureEngine.geometry.hingeAngleDegrees {
-                        HStack {
-                            Text("Hinge Angle / Crease")
-                            Spacer()
-                            Text("\(Int(angle))° · \(Int(postureEngine.geometry.hingeCreaseHeight))pt dead-zone")
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Button {
-                        onLaunchRemoteDemo()
-                    } label: {
-                        Label("Open Remote Mac Stage", systemImage: "play.rectangle.fill")
-                            .foregroundStyle(Tone.working)
-                    }
-                } header: {
-                    Text("iPhone Duo Posture Engine")
-                } footer: {
-                    Text("Runtime iOS 27.1+ UIHingeInteraction + reservedRegions(kind: .division) activates automatically on iPhone Duo; use this switcher to preview every posture in Simulator.")
-                }
-
-                // Interactive Demo Scenarios (for instant verification & recording)
-                Section("Remote Desktop Demo Triggers") {
-                    Button("Toggle KeyDeck Overlay") {
-                        remote.showKeyboard.toggle()
-                        onLaunchRemoteDemo()
-                    }
-                    Button("Simulate Live Dictation Pill") {
-                        remote.showKeyboard = true
-                        speech.startDictation()
-                        onLaunchRemoteDemo()
-                    }
-                    Button("Simulate 'Your Mac Is Listening' Mic Banner") {
-                        speech.triggerMacListeningPrompt(appName: "Zoom")
-                        onLaunchRemoteDemo()
-                    }
-                    Button("Simulate 350ms Drag Lock") {
-                        remote.engageDragLock()
-                        onLaunchRemoteDemo()
-                    }
-                    Button("Simulate Face ID Mac Lockscreen") {
-                        remote.macScreenLocked = true
-                        onLaunchRemoteDemo()
-                    }
-                    Button("Open Shortcut Builder") {
-                        keyDeck.showShortcutBuilder = true
-                    }
-                }
-
-                // KeyDeck & Controls Ergonomics
-                Section("Reflex KeyDeck & Pointer") {
-                    Toggle("Code Keys Corner Flicks", isOn: $keyDeck.showCornerFlicks)
-                    Toggle("Clamshell Hardware Uppercase", isOn: $keyDeck.hardwareUppercaseClamshell)
+                    Toggle("Match Device Shape (250ms Debounce)", isOn: $remote.matchDeviceShape)
+                    Toggle("Solo Virtual Display (Darken Mac Screens)", isOn: $remote.soloVirtualDisplay)
                     Toggle("Overlay Controls (Zero Window Reflow)", isOn: $remote.overlayControls)
                     Toggle("Natural Scroll Direction", isOn: $remote.naturalScroll)
                     Toggle("Left-Handed Corner Controls", isOn: $remote.leftHandedControls)
-                    Toggle("Auto-Show Keyboard on Text Fields", isOn: $remote.autoShowKeyboard)
                     VStack(alignment: .leading) {
                         HStack {
                             Text("Trackpad Speed")
@@ -160,41 +288,120 @@ public struct SettingsScreen: View {
                         }
                         Slider(value: $remote.trackingSpeed, in: 0.5...2.0, step: 0.1)
                     }
+                    Button {
+                        keyDeck.showShortcutBuilder = true
+                    } label: {
+                        Label("Manage Custom Shortcuts", systemImage: "command")
+                    }
                 }
 
-                // Virtual Display
-                Section("Virtual Display") {
-                    Picker("Default Preset", selection: $remote.selectedPreset) {
-                        ForEach(VirtualDisplayPreset.allCases) { preset in
-                            Text("\(preset.title) (\(preset.rawValue))").tag(preset)
+                // 7. iPhone Duo Posture Engine (Demo triggers strictly visible in Demo Mode)
+                if store.isDemoMode {
+                    Section("iPhone Duo Posture Simulator (Demo)") {
+                        Picker("Simulated Posture", selection: $postureEngine.simulatedPosture) {
+                            Text("Automatic (Live Hardware / Window)").tag(DevicePosture?.none)
+                            ForEach(DevicePosture.allCases) { p in
+                                Label(p.title, systemImage: p.symbol).tag(DevicePosture?.some(p))
+                            }
                         }
-                    }
-                    Toggle("Match Device Shape (250ms Debounce)", isOn: $remote.matchDeviceShape)
-                    Toggle("Solo Virtual Display (Darken Mac Screens)", isOn: $remote.soloVirtualDisplay)
-                }
-
-                // Appearance, Terminal & Permission Guard
-                Section("Appearance, Terminal & Permission Guard") {
-                    Picker("App Theme", selection: $store.appearanceMode) {
-                        ForEach(AppAppearanceMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    Picker("Terminal Theme", selection: $store.selectedTheme) {
-                        ForEach(TermTheme.builtIn) { theme in
-                            Text(theme.name).tag(theme)
-                        }
-                    }
-                    Toggle("Optimistic Local Echo", isOn: $store.optimisticEchoEnabled)
-                    Picker("Permission Guard", selection: $store.gateMode) {
-                        Text("Off (Ask All)").tag("off")
-                        Text("Harmless").tag("harmless")
-                        Text("Intent-Aligned").tag("intent")
+                        Button("Open Remote Mac Demo Stage", action: onLaunchRemoteDemo)
                     }
                 }
             }
             .navigationTitle("Settings")
             .contentMargins(.bottom, 80, for: .scrollContent)
+            .task {
+                await refreshNotificationStatus()
+            }
+        }
+    }
+
+    // MARK: - Terminal Theme Swatch Grid (Auto + all 8 Web Themes)
+
+    private var terminalThemeSwatchGrid: some View {
+        let cols = [
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8),
+            GridItem(.flexible(), spacing: 8),
+        ]
+        let autoResolved = ReflexTerminalThemes.theme(named: ReflexTerminalThemes.autoName, colorScheme: scheme)
+
+        return LazyVGrid(columns: cols, spacing: 8) {
+            themeSwatchTile(
+                name: ReflexTerminalThemes.autoName,
+                bgHex: autoResolved.background,
+                accentHex: autoResolved.palette.count > 4 ? autoResolved.palette[4] : autoResolved.foreground,
+                selected: store.terminalThemeName == ReflexTerminalThemes.autoName
+            )
+
+            ForEach(ReflexTerminalThemes.allThemes) { theme in
+                themeSwatchTile(
+                    name: theme.name,
+                    bgHex: theme.background,
+                    accentHex: theme.palette.count > 4 ? theme.palette[4] : theme.foreground,
+                    selected: store.terminalThemeName == theme.name
+                )
+            }
+        }
+    }
+
+    private func themeSwatchTile(name: String, bgHex: String, accentHex: String, selected: Bool) -> some View {
+        Button {
+            MeniscusHaptics.shared.keyTap()
+            store.selectTerminalTheme(named: name)
+        } label: {
+            VStack(spacing: 5) {
+                Text("Aa")
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color(hex: accentHex))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(Color(hex: bgHex), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                selected ? Tone.working : Color.primary.opacity(0.14),
+                                lineWidth: selected ? 2.0 : 0.7
+                            )
+                    )
+
+                Text(name)
+                    .font(.system(size: 10.5, weight: selected ? .bold : .medium))
+                    .foregroundStyle(selected ? Tone.working : .primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(4)
+            .background(
+                selected ? Tone.working.opacity(0.10) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func prefToggle(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 14.5, weight: .semibold))
+                Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle("", isOn: isOn).labelsHidden()
+        }
+    }
+
+    private func refreshNotificationStatus() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        notificationStatus = settings.authorizationStatus
+    }
+
+    private func requestNotifications() {
+        MeniscusHaptics.shared.keyTap()
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
+            Task { @MainActor in
+                await refreshNotificationStatus()
+            }
         }
     }
 }

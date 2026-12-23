@@ -1784,7 +1784,19 @@ public protocol TerminalSessionHandleProtocol : AnyObject {
     
     func feedBytesOffline(bytes: Data, nowMs: UInt64)  -> TerminalGridSnapshot
     
+    func handleBinaryFrame(frame: Data, nowMs: UInt64) throws  -> TerminalStepResult
+    
+    func handleTextFrame(raw: String, nowMs: UInt64) throws  -> TerminalStepResult
+    
+    func prepareInput(text: String, nowMs: UInt64)  -> TerminalStepResult
+    
     func release()  -> Bool
+    
+    func requestReleaseJson()  -> String?
+    
+    func requestResizeJson(cols: UInt16, rows: UInt16)  -> String?
+    
+    func requestTakeoverJson(cols: UInt16, rows: UInt16)  -> String?
     
     func resize(cols: UInt16, rows: UInt16)  -> Bool
     
@@ -1799,6 +1811,8 @@ public protocol TerminalSessionHandleProtocol : AnyObject {
     func snapshot()  -> TerminalGridSnapshot
     
     func takeover(cols: UInt16, rows: UInt16)  -> Bool
+    
+    func tickEcho(nowMs: UInt64)  -> TerminalGridSnapshot
     
 }
 
@@ -1902,9 +1916,61 @@ open func feedBytesOffline(bytes: Data, nowMs: UInt64) -> TerminalGridSnapshot {
 })
 }
     
+open func handleBinaryFrame(frame: Data, nowMs: UInt64)throws  -> TerminalStepResult {
+    return try  FfiConverterTypeTerminalStepResult_lift(try rustCallWithError(FfiConverterTypeReflexClientError.lift) {
+    uniffi_reflex_client_fn_method_terminalsessionhandle_handle_binary_frame(self.uniffiClonePointer(),
+        FfiConverterData.lower(frame),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+open func handleTextFrame(raw: String, nowMs: UInt64)throws  -> TerminalStepResult {
+    return try  FfiConverterTypeTerminalStepResult_lift(try rustCallWithError(FfiConverterTypeReflexClientError.lift) {
+    uniffi_reflex_client_fn_method_terminalsessionhandle_handle_text_frame(self.uniffiClonePointer(),
+        FfiConverterString.lower(raw),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+open func prepareInput(text: String, nowMs: UInt64) -> TerminalStepResult {
+    return try!  FfiConverterTypeTerminalStepResult_lift(try! rustCall() {
+    uniffi_reflex_client_fn_method_terminalsessionhandle_prepare_input(self.uniffiClonePointer(),
+        FfiConverterString.lower(text),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
 open func release() -> Bool {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_reflex_client_fn_method_terminalsessionhandle_release(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+open func requestReleaseJson() -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_reflex_client_fn_method_terminalsessionhandle_request_release_json(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+open func requestResizeJson(cols: UInt16, rows: UInt16) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_reflex_client_fn_method_terminalsessionhandle_request_resize_json(self.uniffiClonePointer(),
+        FfiConverterUInt16.lower(cols),
+        FfiConverterUInt16.lower(rows),$0
+    )
+})
+}
+    
+open func requestTakeoverJson(cols: UInt16, rows: UInt16) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_reflex_client_fn_method_terminalsessionhandle_request_takeover_json(self.uniffiClonePointer(),
+        FfiConverterUInt16.lower(cols),
+        FfiConverterUInt16.lower(rows),$0
     )
 })
 }
@@ -1960,6 +2026,14 @@ open func takeover(cols: UInt16, rows: UInt16) -> Bool {
     uniffi_reflex_client_fn_method_terminalsessionhandle_takeover(self.uniffiClonePointer(),
         FfiConverterUInt16.lower(cols),
         FfiConverterUInt16.lower(rows),$0
+    )
+})
+}
+    
+open func tickEcho(nowMs: UInt64) -> TerminalGridSnapshot {
+    return try!  FfiConverterTypeTerminalGridSnapshot_lift(try! rustCall() {
+    uniffi_reflex_client_fn_method_terminalsessionhandle_tick_echo(self.uniffiClonePointer(),
+        FfiConverterUInt64.lower(nowMs),$0
     )
 })
 }
@@ -2923,6 +2997,8 @@ fileprivate struct FfiConverterSequenceTypeStoppedInfo: FfiConverterRustBuffer {
 
 
 
+
+
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_MAYBE_READY: Int8 = 1
 
@@ -3195,7 +3271,25 @@ private var initializationResult: InitializationResult = {
     if (uniffi_reflex_client_checksum_method_terminalsessionhandle_feed_bytes_offline() != 24078) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_reflex_client_checksum_method_terminalsessionhandle_handle_binary_frame() != 10045) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_reflex_client_checksum_method_terminalsessionhandle_handle_text_frame() != 9252) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_reflex_client_checksum_method_terminalsessionhandle_prepare_input() != 1544) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_reflex_client_checksum_method_terminalsessionhandle_release() != 63712) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_reflex_client_checksum_method_terminalsessionhandle_request_release_json() != 40149) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_reflex_client_checksum_method_terminalsessionhandle_request_resize_json() != 12258) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_reflex_client_checksum_method_terminalsessionhandle_request_takeover_json() != 27610) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_reflex_client_checksum_method_terminalsessionhandle_resize() != 61741) {
@@ -3217,6 +3311,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_reflex_client_checksum_method_terminalsessionhandle_takeover() != 24003) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_reflex_client_checksum_method_terminalsessionhandle_tick_echo() != 19230) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_reflex_client_checksum_method_virtualkeyboardhandle_encode_char() != 24283) {

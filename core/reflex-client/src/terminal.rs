@@ -104,6 +104,14 @@ impl TerminalSessionEngine {
         self.parser.screen_mut().set_scrollback(clamped);
     }
 
+    pub fn tick_echo(&mut self, now_ms: u64) {
+        self.echo.tick(now_ms);
+    }
+
+    pub fn echo_rtt_ms(&self) -> Option<u64> {
+        self.echo.ema_rtt_ms()
+    }
+
     /// Feeds raw VT100 bytes directly into the parser (used offline or after packet decoding).
     pub fn process_bytes(&mut self, bytes: &[u8], now_ms: u64) {
         self.parser.process(bytes);
@@ -173,6 +181,7 @@ impl TerminalSessionEngine {
                     self.stream_v1 = true;
                     self.input_seq = 0;
                     self.input_ack = 0;
+                    self.last_input_sent_ms = None;
                     outbound.push(OutboundTermCommand::Json(
                         json!({ "type": "visibility", "view": "visible" }).to_string(),
                     ));
@@ -246,6 +255,13 @@ impl TerminalSessionEngine {
                                 self.last_input_sent_ms = None;
                             }
                         }
+                    }
+                }
+            }
+            "data" => {
+                if let Some(data) = msg["data"].as_str() {
+                    if !data.is_empty() {
+                        self.process_bytes(data.as_bytes(), now_ms);
                     }
                 }
             }
@@ -384,6 +400,7 @@ impl TerminalSessionEngine {
             server_owns: false,
             dims_changed: false,
         });
+        self.last_input_sent_ms = None;
         self.echo.reset();
     }
 
@@ -545,7 +562,12 @@ pub fn connection_snapshot(
 
 /// Validates origin & token credentials before feeding them to `ConnectionLifecycle`.
 pub fn validate_auth_binding(base_url: &str, token: &str, origin: Option<&str>) -> (bool, bool) {
-    let has_token = !token.trim().is_empty();
+    let trimmed = token.trim();
+    let has_token = if let Some(val) = trimmed.strip_prefix("reflex_session=") {
+        !val.split(';').next().unwrap_or("").trim().is_empty()
+    } else {
+        !trimmed.is_empty()
+    };
     let origin_valid = match origin {
         None => base_url.starts_with("http://") || base_url.starts_with("https://"),
         Some(orig) => {
@@ -680,7 +702,12 @@ pub mod live {
                     return;
                 }
             };
-            if let Ok(val) = HeaderValue::from_str(&format!("Bearer {}", config.token)) {
+            let trimmed_tok = config.token.trim();
+            if trimmed_tok.starts_with("reflex_session=") {
+                if let Ok(val) = HeaderValue::from_str(trimmed_tok) {
+                    req.headers_mut().insert(header::COOKIE, val);
+                }
+            } else if let Ok(val) = HeaderValue::from_str(&format!("Bearer {trimmed_tok}")) {
                 req.headers_mut().insert(header::AUTHORIZATION, val);
             }
             if let Some(orig) = &config.origin {
@@ -930,5 +957,99 @@ mod tests {
         .unwrap();
         assert!(eng.request_resize(50, 20).is_none());
         assert!(eng.request_takeover(50, 20).is_some());
+    }
+
+    #[test]
+    fn full_live_ws_term_sequence_with_optimistic_echo_input_ack_and_reconcile() {
+        let mut eng = TerminalSessionEngine::new("pane-live", 80, 24, true);
+
+        // 1. stream v1 handshake
+        let out = eng
+            .handle_text_frame(r#"{"type":"stream","version":1,"codec":"gzip"}"#, 100)
+            .unwrap();
+        assert_eq!(out.len(), 1);
+        let OutboundTermCommand::Json(ref vis_json) = out[0];
+        let vis: Value = serde_json::from_str(vis_json).unwrap();
+        assert_eq!(vis["type"], "visibility");
+        assert_eq!(vis["view"], "visible");
+
+        // 2. state -> replay-start -> binary prompt bytes -> replay-end
+        eng.handle_text_frame(
+            r#"{"type":"state","owner":"phone","mode":"owning","ptyCols":80,"ptyRows":24,"gen":1,"macOpen":false}"#,
+            110,
+        )
+        .unwrap();
+        eng.handle_text_frame(
+            r#"{"type":"replay-start","gen":1,"cols":80,"rows":24}"#,
+            115,
+        )
+        .unwrap();
+
+        let make_pkt = |serial: u32, payload: &[u8], compressed: bool| -> Vec<u8> {
+            let body = if compressed {
+                let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+                gz.write_all(payload).unwrap();
+                gz.finish().unwrap()
+            } else {
+                payload.to_vec()
+            };
+            let hdr = TermPacketHeader {
+                compressed,
+                kind: 0,
+                serial,
+                base: 0,
+            };
+            let mut pkt = hdr.encode().to_vec();
+            pkt.extend_from_slice(&body);
+            pkt
+        };
+
+        let prompt_pkt = make_pkt(1, b"user@host:~$ ", true);
+        let ack1 = eng.handle_binary_frame(&prompt_pkt, 120).unwrap();
+        assert_eq!(
+            ack1,
+            Some(OutboundTermCommand::Json(r#"{"id":1,"type":"applied"}"#.into()))
+        );
+        assert!(eng.ownership_snapshot().in_replay);
+
+        eng.handle_text_frame(r#"{"type":"replay-end","gen":1}"#, 130)
+            .unwrap();
+        assert!(!eng.ownership_snapshot().in_replay);
+
+        // 3. prepare_input("ls") -> emits v1 seq=1 input JSON & shows echoOverlay.text == "ls"
+        let OutboundTermCommand::Json(input_json) = eng.prepare_input("ls", 200);
+        let parsed_input: Value = serde_json::from_str(&input_json).unwrap();
+        assert_eq!(parsed_input["type"], "input");
+        assert_eq!(parsed_input["seq"], 1);
+        assert_eq!(parsed_input["data"], "ls");
+
+        let snap_pending = eng.snapshot();
+        let overlay = snap_pending
+            .echo_overlay
+            .expect("optimistic echo overlay must be active");
+        assert_eq!(overlay.text, "ls");
+        assert_eq!(overlay.row, 0);
+        assert_eq!(overlay.col, 13);
+
+        // 4. input-ack samples RTT EMA (80ms)
+        eng.handle_text_frame(r#"{"type":"input-ack","seq":1}"#, 280)
+            .unwrap();
+        assert_eq!(eng.echo_rtt_ms(), Some(80));
+
+        // 5. echoed binary bytes reconcile -> applied ack + echoOverlay == None
+        let echo_pkt = make_pkt(2, b"ls", false);
+        let ack2 = eng.handle_binary_frame(&echo_pkt, 285).unwrap();
+        assert_eq!(
+            ack2,
+            Some(OutboundTermCommand::Json(r#"{"id":2,"type":"applied"}"#.into()))
+        );
+        let snap_done = eng.snapshot();
+        assert!(
+            snap_done.echo_overlay.is_none(),
+            "echoOverlay must clear once server echoes bytes"
+        );
+        assert_eq!(snap_done.cursor.col, 15);
+        assert_eq!(snap_done.lines[0].cells[13].text, "l");
+        assert_eq!(snap_done.lines[0].cells[14].text, "s");
     }
 }

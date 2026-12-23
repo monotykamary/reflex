@@ -370,47 +370,6 @@
     }
     body.reflex-posture-clamshell #rx-hinge-gutter { display: block; }
 
-    #rx-status-hud {
-      position: fixed;
-      top: max(8px, env(safe-area-inset-top, 0px));
-      right: max(10px, env(safe-area-inset-right, 0px));
-      z-index: 26;
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      gap: 2px;
-      padding: 4px 6px;
-      border: 0;
-      border-radius: 14px;
-      background: transparent;
-      color: rgba(244, 245, 248, 0.95);
-      cursor: pointer;
-      user-select: none;
-      -webkit-user-select: none;
-      transition: background-color 160ms var(--rx-out), transform 120ms var(--rx-out);
-    }
-    body.reflex-nimvo-active #rx-status-hud { display: flex; }
-    #rx-status-hud:hover { background: rgba(20, 22, 28, 0.42); }
-    #rx-status-hud:active { transform: scale(0.96); }
-    .rx-hud-route {
-      font-size: 9px;
-      line-height: 1;
-      opacity: 0.85;
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
-    }
-    .rx-hud-clock {
-      font: 600 12px/1.05 var(--rx-rounded);
-      font-variant-numeric: tabular-nums;
-      letter-spacing: 0.01em;
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
-    }
-    .rx-hud-ring {
-      width: 28px;
-      height: 28px;
-      display: block;
-      filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5));
-    }
-
     #rx-drag-pill,
     #rx-mic-banner {
       position: fixed;
@@ -578,24 +537,6 @@
       cursor: pointer;
     }
 
-    #rx-edge-mag {
-      position: fixed;
-      right: max(6px, env(safe-area-inset-right, 0px));
-      top: 50%;
-      transform: translateY(-50%);
-      width: 5px;
-      height: 44px;
-      border-radius: 9999px;
-      background: rgba(255, 255, 255, 0.28);
-      border: 0.5px solid rgba(255, 255, 255, 0.35);
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
-      z-index: 23;
-      cursor: ns-resize;
-      touch-action: none;
-      display: none;
-    }
-    body.reflex-nimvo-active #rx-edge-mag { display: block; }
-
     #rx-hotbar {
       position: fixed;
       left: 50%;
@@ -654,8 +595,12 @@
       min-width: 30px;
       height: 30px;
       padding: 0 6px;
+      margin: 0;
       border: 0;
       border-radius: 9999px;
+      box-sizing: border-box;
+      appearance: none;
+      -webkit-appearance: none;
       background: transparent;
       color: rgba(244, 245, 248, 0.86);
       font: 500 11.5px/1 var(--rx-rounded);
@@ -984,26 +929,60 @@
     #rx-keydeck-host .rkbd-grabber span { width: 36px; height: 3.5px; border-radius: 99px; background: rgba(255,255,255,0.22); }
     #rx-keydeck-host .rkbd-accessory { height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
     #rx-keydeck-host .rkbd-acc-group { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-    #rx-keydeck-host .rkbd-acc-btn { flex: none; width: 36px; height: 36px; border-radius: 9999px; display: inline-grid; place-items: center; color: var(--rx-key-ink); background: rgba(255,255,255,0.08); border: 1px solid var(--rx-key-rim); cursor: pointer; }
-    #rx-keydeck-host .rkbd-acc-btn svg { width: 17px; height: 17px; }
-    #rx-keydeck-host .rkbd-acc-btn.clamshell-mic { width: 34px; height: 34px; background: #fff; color: #121318; border-color: transparent; }
+    #rx-keydeck-host .rkbd-acc-group.left { flex: 1 1 auto; overflow: hidden; }
+    #rx-keydeck-host .rkbd-acc-group.right { flex: none; }
+    #rx-keydeck-host .rkbd-acc-btn { flex: none; width: 36px; height: 36px; padding: 0; margin: 0; line-height: 1; box-sizing: border-box; appearance: none; -webkit-appearance: none; border-radius: 9999px; display: inline-flex; align-items: center; justify-content: center; color: var(--rx-key-ink); background: rgba(255,255,255,0.08); border: 1px solid var(--rx-key-rim); cursor: pointer; }
+    #rx-keydeck-host .rkbd-acc-btn svg { width: 17px; height: 17px; display: block; flex: none; }
+    #rx-keydeck-host .rkbd-acc-btn.active { background: var(--rx-tone-working); color: #fff; border-color: transparent; }
+    #rx-keydeck-host .rkbd-acc-btn.clamshell-mic { width: 36px; height: 36px; background: #fff; color: #121318; border-color: transparent; }
     #rx-keydeck-host .rkbd-acc-btn.mic-live { background: var(--rx-tone-mic); color: #fff; border-color: transparent; box-shadow: 0 0 16px rgba(255,138,43,0.65); }
     #rx-keydeck-host .rkbd-app-capsule { flex: 1; min-width: 0; max-width: 300px; height: 36px; padding: 0 4px 0 6px; border-radius: 9999px; background: var(--rx-glass-capsule); border: 1px solid var(--rx-glass-rim); display: inline-flex; align-items: center; gap: 4px; }
     #rx-keydeck-host .rkbd-app-capsule.compressed { flex: 0 1 auto; max-width: 132px; }
-    #rx-keydeck-host .rkbd-app-ico { flex: none; width: 24px; height: 24px; border-radius: 7px; background: rgba(92,140,255,0.2); color: #8cb2ff; display: inline-grid; place-items: center; }
-    #rx-keydeck-host .rkbd-app-ico svg { width: 14px; height: 14px; }
-    #rx-keydeck-host .rkbd-sc-btn { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 9999px; background: transparent; font: 600 13px/1 var(--rx-rounded); color: var(--rx-key-ink); cursor: pointer; }
-    #rx-keydeck-host .rkbd-sc-chev { flex: none; width: 26px; height: 26px; border: 0; border-radius: 9999px; background: transparent; color: var(--rx-key-sub); display: inline-grid; place-items: center; cursor: pointer; }
-    #rx-keydeck-host .rkbd-sc-chev svg { width: 14px; height: 14px; }
-    #rx-keydeck-host .rkbd-commit-capsule { height: 38px; padding: 2px 3px 2px 6px; border-radius: 9999px; background: var(--rx-glass-capsule); border: 1px solid var(--rx-glass-rim); display: inline-flex; align-items: center; gap: 4px; }
-    #rx-keydeck-host .rkbd-commit-btn { width: 32px; height: 32px; border: 0; border-radius: 9999px; background: transparent; color: var(--rx-key-ink); display: inline-grid; place-items: center; cursor: pointer; }
-    #rx-keydeck-host .rkbd-commit-btn svg { width: 16px; height: 16px; }
-    #rx-keydeck-host .rkbd-commit-btn.ok { width: 34px; height: 34px; background: #fff; color: #121318; }
-    #rx-keydeck-host .rkbd-lang-chip { height: 30px; padding: 0 10px; border-radius: 9999px; background: rgba(255,255,255,0.08); border: 1px solid var(--rx-key-rim); font: 600 12px/1 var(--rx-rounded); color: var(--rx-key-ink); cursor: pointer; }
-    #rx-keydeck-host .rkbd-pinned-apps { display: inline-flex; align-items: center; gap: 5px; padding: 3px 5px; border-radius: 12px; background: var(--rx-deck-well); border: 1px solid var(--rx-deck-well-rim); }
-    #rx-keydeck-host .rkbd-pinned-app { position: relative; width: 28px; height: 28px; border: 0; border-radius: 8px; display: inline-grid; place-items: center; color: var(--rx-key-sub); background: rgba(255,255,255,0.06); cursor: pointer; }
-    #rx-keydeck-host .rkbd-pinned-app .ico svg { width: 15px; height: 15px; display: block; }
-    #rx-keydeck-host .rkbd-pinned-app.active { background: rgba(92,140,255,0.24); color: #8cb2ff; }
+    #rx-keydeck-host .rkbd-app-ico { flex: none; width: 24px; height: 24px; border-radius: 7px; background: rgba(92,140,255,0.2); color: #8cb2ff; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+    #rx-keydeck-host .rkbd-app-ico svg { width: 14px; height: 14px; display: block; flex: none; }
+    #rx-keydeck-host .rkbd-sc-btn { flex: 1; min-width: 0; height: 28px; padding: 0 8px; margin: 0; border: 0; border-radius: 9999px; background: transparent; display: inline-flex; align-items: center; justify-content: center; font: 600 13px/1 var(--rx-rounded); color: var(--rx-key-ink); cursor: pointer; }
+    #rx-keydeck-host .rkbd-sc-chev { flex: none; width: 26px; height: 26px; padding: 0; margin: 0; line-height: 1; border: 0; border-radius: 9999px; background: transparent; color: var(--rx-key-sub); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+    #rx-keydeck-host .rkbd-sc-chev svg { width: 14px; height: 14px; display: block; flex: none; }
+    #rx-keydeck-host .rkbd-commit-capsule { height: 36px; padding: 2px 3px 2px 5px; border-radius: 9999px; background: var(--rx-glass-capsule); border: 1px solid var(--rx-glass-rim); display: inline-flex; align-items: center; gap: 4px; }
+    #rx-keydeck-host .rkbd-commit-btn { width: 30px; height: 30px; padding: 0; margin: 0; line-height: 1; border: 0; border-radius: 9999px; background: transparent; color: var(--rx-key-ink); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+    #rx-keydeck-host .rkbd-commit-btn svg { width: 16px; height: 16px; display: block; flex: none; }
+    #rx-keydeck-host .rkbd-commit-btn.ok { width: 32px; height: 32px; background: #fff; color: #121318; }
+    #rx-keydeck-host .rkbd-lang-chip { flex: none; height: 36px; padding: 0 11px; margin: 0; border-radius: 9999px; background: rgba(255,255,255,0.08); border: 1px solid var(--rx-key-rim); display: inline-flex; align-items: center; justify-content: center; font: 600 12px/1 var(--rx-rounded); color: var(--rx-key-ink); cursor: pointer; white-space: nowrap; }
+    #rx-keydeck-host .rkbd-action-strip { flex: 0 1 auto; min-width: 0; max-width: 100%; height: 36px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px; border-radius: 12px; background: var(--rx-deck-well); border: 1px solid var(--rx-deck-well-rim); box-sizing: border-box; }
+    #rx-keydeck-host .rkbd-action-scroll { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    #rx-keydeck-host .rkbd-action-scroll::-webkit-scrollbar { display: none; }
+    #rx-keydeck-host .rkbd-action-scroll.fade-right:not(.fade-left) { -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%); mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%); }
+    #rx-keydeck-host .rkbd-action-scroll.fade-left:not(.fade-right) { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%); mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%); }
+    #rx-keydeck-host .rkbd-action-scroll.fade-left.fade-right { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%); }
+    #rx-keydeck-host .rkbd-action-chip { flex: none; height: 28px; padding: 0 9px; margin: 0; border-radius: 8px; border: 1px solid var(--rx-key-rim); background: rgba(255,255,255,0.07); color: var(--rx-key-ink); font: 600 12px/1 var(--rx-rounded); letter-spacing: 0.01em; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box; appearance: none; -webkit-appearance: none; cursor: pointer; }
+    #rx-keydeck-host .rkbd-action-chip:hover, #rx-keydeck-host .rkbd-action-chip:active { background: rgba(255,255,255,0.14); }
+    #rx-keydeck-host .rkbd-action-chip svg { width: 13px; height: 13px; display: block; flex: none; }
+    #rx-keydeck-host .rkbd-action-chip.custom { border-color: rgba(92,140,255,0.36); background: rgba(92,140,255,0.14); }
+    #rx-keydeck-host .rkbd-action-chip.add { width: 28px; padding: 0; background: rgba(92,140,255,0.2); border-color: rgba(92,140,255,0.44); color: #8cb2ff; }
+    #rx-keydeck-host .rkbd-action-chip.add svg { width: 14px; height: 14px; }
+    #rx-keydeck-host .rkbd-shortcut-drawer { display: flex; align-items: center; gap: 6px; padding: 4px 2px 2px; overflow-x: auto; scrollbar-width: none; }
+    #rx-keydeck-host .rkbd-shortcut-drawer::-webkit-scrollbar { display: none; }
+    #rx-keydeck-host .rkbd-drawer-chip { flex: none; height: 30px; padding: 0 11px; margin: 0; border-radius: 9999px; background: var(--rx-key-mod); border: 1px solid var(--rx-key-rim); color: var(--rx-key-ink); font: 600 12.5px/1 var(--rx-rounded); display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; cursor: pointer; }
+    #rx-keydeck-host .rkbd-drawer-chip.add { background: rgba(92,140,255,0.18); border-color: rgba(92,140,255,0.45); color: #8cb2ff; }
+    #rx-keydeck-host .rkbd-popover { position: absolute; bottom: calc(100% + 8px); z-index: 30; min-width: 230px; max-width: min(300px, calc(100vw - 24px)); padding: 6px; border-radius: 18px; background: rgba(24, 26, 34, 0.9); backdrop-filter: blur(28px) saturate(180%); -webkit-backdrop-filter: blur(28px) saturate(180%); border: 1px solid var(--rx-glass-rim); box-shadow: inset 0 0.5px 0 var(--rx-glass-rim-top), 0 16px 40px rgba(0, 0, 0, 0.44); display: flex; flex-direction: column; gap: 2px; }
+    #rx-keydeck-host .rkbd-more-menu { left: 10px; }
+    #rx-keydeck-host .rkbd[data-variant="clamshell"] .rkbd-more-menu { left: auto; right: 10px; }
+    #rx-keydeck-host .rkbd-mic-menu { right: 10px; }
+    #rx-keydeck-host .rkbd-pop-item { width: 100%; min-height: 36px; padding: 7px 11px; border: 0; border-radius: 11px; background: transparent; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; color: var(--rx-key-ink); font: 500 13px/1.25 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; cursor: pointer; }
+    #rx-keydeck-host .rkbd-pop-item:hover { background: rgba(255,255,255,0.1); }
+    #rx-keydeck-host .rkbd-pop-item kbd { font: 600 11px/1 ui-monospace, monospace; padding: 3px 7px; border-radius: 6px; background: rgba(255,255,255,0.1); color: rgba(255,255,255,0.72); }
+    #rx-keydeck-host .rkbd-shortcut-builder { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 8px); z-index: 35; padding: 12px; border-radius: 22px; background: rgba(18, 21, 29, 0.94); backdrop-filter: blur(28px) saturate(180%); -webkit-backdrop-filter: blur(28px) saturate(180%); border: 1px solid var(--rx-glass-rim); box-shadow: inset 0 0.5px 0 var(--rx-glass-rim-top), 0 18px 48px rgba(0, 0, 0, 0.52); display: flex; flex-direction: column; gap: 9px; color: var(--rx-key-ink); }
+    #rx-keydeck-host .rkbd-sb-head, #rx-keydeck-host .rkbd-sb-preview, #rx-keydeck-host .rkbd-sb-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    #rx-keydeck-host .rkbd-sb-pill { height: 30px; padding: 0 12px; border-radius: 9999px; background: rgba(255,255,255,0.1); border: 1px solid var(--rx-key-rim); color: var(--rx-key-ink); font: 600 12.5px/1 var(--rx-rounded); cursor: pointer; }
+    #rx-keydeck-host .rkbd-sb-pill.primary { background: var(--rx-tone-working); color: #fff; border-color: transparent; }
+    #rx-keydeck-host .rkbd-sb-mods { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+    #rx-keydeck-host .rkbd-sb-mod { height: 38px; border-radius: 9px; background: var(--rx-key-mod); border: 1px solid var(--rx-key-rim); color: var(--rx-key-ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; font: 600 10.5px/1 var(--rx-rounded); }
+    #rx-keydeck-host .rkbd-sb-mod.on { background: var(--rx-key-glow); color: #fff; border-color: transparent; }
+    #rx-keydeck-host .rkbd-sb-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }
+    #rx-keydeck-host .rkbd-sb-tab, #rx-keydeck-host .rkbd-sb-key { height: 30px; border-radius: 8px; background: rgba(255,255,255,0.06); border: 1px solid var(--rx-key-rim); color: var(--rx-key-ink); font: 600 12px/1 var(--rx-rounded); cursor: pointer; }
+    #rx-keydeck-host .rkbd-sb-tab.on, #rx-keydeck-host .rkbd-sb-key.on { background: var(--rx-tone-working); color: #fff; border-color: transparent; }
+    #rx-keydeck-host .rkbd-sb-keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 4px; max-height: 112px; overflow-y: auto; }
+    #rx-keydeck-host .rkbd-sb-input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 10px; background: rgba(255,255,255,0.07); border: 1px solid var(--rx-key-rim); color: #fff; font: 500 12.5px/1 -apple-system, system-ui, sans-serif; outline: none; }
     #rx-keydeck-host .rkbd-well { position: relative; padding: 3px; border-radius: 13px; background: var(--rx-deck-well); border: 0.75px solid var(--rx-deck-well-rim); box-shadow: none; }
     #rx-keydeck-host .rkbd-grid { display: flex; flex-direction: column; gap: var(--key-gap-y); touch-action: none; }
     #rx-keydeck-host .rkbd-row { display: flex; gap: var(--key-gap-x); align-items: flex-end; }
@@ -1591,34 +1570,39 @@
   function sendKeyTap(key, code, mods: {meta?: boolean; ctrl?: boolean; alt?: boolean; shift?: boolean} = {}) {
     const surface = document.getElementById('surface') || (document.getElementById('kbd') as HTMLInputElement)
     if (!surface) return
-    const down = new KeyboardEvent('keydown', {
-      key,
-      code,
+    const flags = {
       bubbles: true,
       cancelable: true,
       metaKey: Boolean(mods.meta),
       ctrlKey: Boolean(mods.ctrl),
       altKey: Boolean(mods.alt),
       shiftKey: Boolean(mods.shift),
-    })
-    const up = new KeyboardEvent('keyup', {
-      key,
-      code,
-      bubbles: true,
-      cancelable: true,
-      metaKey: Boolean(mods.meta),
-      ctrlKey: Boolean(mods.ctrl),
-      altKey: Boolean(mods.alt),
-      shiftKey: Boolean(mods.shift),
-    })
+    }
+    const modList: {key: string; code: string}[] = []
+    if (mods.ctrl) modList.push({key: 'Control', code: 'ControlLeft'})
+    if (mods.alt) modList.push({key: 'Alt', code: 'AltLeft'})
+    if (mods.shift) modList.push({key: 'Shift', code: 'ShiftLeft'})
+    if (mods.meta) modList.push({key: 'Meta', code: 'MetaLeft'})
+    for (const m of modList) {
+      const md = new KeyboardEvent('keydown', {key: m.key, code: m.code, ...flags})
+      forwardedKeyEvents.add(md)
+      surface.dispatchEvent(md)
+    }
+    const down = new KeyboardEvent('keydown', {key, code, ...flags})
+    const up = new KeyboardEvent('keyup', {key, code, ...flags})
     forwardedKeyEvents.add(down)
     forwardedKeyEvents.add(up)
     surface.dispatchEvent(down)
     surface.dispatchEvent(up)
+    for (const m of [...modList].reverse()) {
+      const mu = new KeyboardEvent('keyup', {key: m.key, code: m.code, ...flags})
+      forwardedKeyEvents.add(mu)
+      surface.dispatchEvent(mu)
+    }
   }
 
   // =========================================================================
-  // Meniscus × Nimvo Remote Desktop Chrome (3-Capsule Hotbar, Top-Right HUD,
+  // Meniscus × Nimvo Remote Desktop Chrome (3-Capsule Hotbar,
   // Floating Zoom Scrubber, Trackpad / Screen-as-Trackpad / Direct Touch +
   // 350ms Long-Press Drag-Lock, Meniscus Agent Bead + Peek/Ask, Unified KeyDeck)
   // =========================================================================
@@ -1630,22 +1614,18 @@
   let resolvedPosture: 'portrait' | 'clamshell' | 'landscape' | 'cover' = 'landscape'
   let hotbarCollapsed = false
   let trackpadDeckOpen = false
-  let activeDisplayPreset = 'balanced'
-  let soloVirtualDisplay = false
-  let matchDeviceShape = true
   let audioMuted = false
-  let macSleeping = false
   let macMicLive = false
-  let frontmostApp = 'desktop'
   let zoomScale = 1.0
   let zoomPanX = 0
   let zoomPanY = 0
   let agentState = {
-    status: 'working' as 'working' | 'blocked' | 'done' | 'idle',
+    status: 'idle' as 'working' | 'blocked' | 'done' | 'idle',
     blockedCount: 0,
-    workingCount: 2,
-    agentTitle: 'Claude Code · reflex-pwa',
-    question: 'Ready to run visual verification across iPhone Portrait, Duo Clamshell, and Unfolded Landscape?',
+    workingCount: 0,
+    agentPane: '',
+    agentTitle: 'Reflex Agents',
+    question: 'No active agent questions right now.',
   }
   let dragLockActive = false
   let dragHoldTimer = 0
@@ -1716,85 +1696,6 @@
   })
   document.body.appendChild(micBanner)
 
-  const statusHud = document.createElement('button')
-  statusHud.id = 'rx-status-hud'
-  statusHud.type = 'button'
-  statusHud.className = 'rx-ov'
-  statusHud.setAttribute('aria-label', 'Connection and battery status')
-  document.body.appendChild(statusHud)
-
-  let batteryLevel = 0.86
-  let batteryCharging = false
-  if (typeof navigator !== 'undefined' && typeof navigator.getBattery === 'function') {
-    navigator
-      .getBattery()
-      .then((bat) => {
-        const updateBat = () => {
-          batteryLevel = typeof bat.level === 'number' ? bat.level : 0.86
-          batteryCharging = Boolean(bat.charging)
-          renderStatusHud()
-        }
-        updateBat()
-        bat.addEventListener('levelchange', updateBat)
-        bat.addEventListener('chargingchange', updateBat)
-      })
-      .catch(() => {})
-  }
-
-  function linkQualityDots() {
-    const m = window.voxlStats
-    if (!m || typeof m.pipeMs !== 'number') return 5
-    if (m.pipeMs <= 16) return 5
-    if (m.pipeMs <= 30) return 4
-    if (m.pipeMs <= 60) return 3
-    if (m.pipeMs <= 110) return 2
-    return 1
-  }
-
-  function renderStatusHud() {
-    const now = new Date()
-    const hh = now.getHours()
-    const h12 = hh % 12 || 12
-    const mm = String(now.getMinutes()).padStart(2, '0')
-    const routeGlyph =
-      location.protocol === 'https:'
-        ? `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`
-        : `<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>`
-    const dots = linkQualityDots()
-    const r = 11.5
-    const circ = 2 * Math.PI * r
-    const arcLen = circ * 0.75
-    const fillLen = Math.max(2, arcLen * Math.max(0.05, Math.min(1, batteryLevel)))
-    const ringColor = batteryCharging ? '#40d187' : batteryLevel < 0.2 ? '#ffb021' : 'rgba(244,245,248,0.92)'
-    const dotMarkup = [55, 72.5, 90, 107.5, 125]
-      .map((deg, idx) => {
-        const rad = (deg * Math.PI) / 180
-        const cx = (15 + r * Math.cos(rad)).toFixed(1)
-        const cy = (15 + r * Math.sin(rad)).toFixed(1)
-        const on = idx < dots
-        const fill = on ? (dots <= 2 ? '#ffb021' : '#f4f5f8') : 'rgba(255,255,255,0.22)'
-        return `<circle cx="${cx}" cy="${cy}" r="1.35" fill="${fill}"/>`
-      })
-      .join('')
-    statusHud.innerHTML = `
-      <span class="rx-hud-route">${routeGlyph}</span>
-      <span class="rx-hud-clock">${h12}:${mm}</span>
-      <svg class="rx-hud-ring" viewBox="0 0 30 30" aria-hidden="true">
-        <circle cx="15" cy="15" r="${r}" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="2.1"
-          stroke-dasharray="${arcLen.toFixed(1)} ${circ.toFixed(1)}" stroke-linecap="round"
-          transform="rotate(135 15 15)"/>
-        <circle cx="15" cy="15" r="${r}" fill="none" stroke="${ringColor}" stroke-width="2.2"
-          stroke-dasharray="${fillLen.toFixed(1)} ${circ.toFixed(1)}" stroke-linecap="round"
-          transform="rotate(135 15 15)"/>
-        ${dotMarkup}
-        <path d="M11.5 14.5a5 5 0 0 1 7 0M13 16.5a2.8 2.8 0 0 1 4 0M15 18.7h.01"
-          fill="none" stroke="rgba(244,245,248,0.9)" stroke-width="1.4" stroke-linecap="round"/>
-      </svg>
-    `
-  }
-  renderStatusHud()
-  setInterval(renderStatusHud, 15000)
-
   const zoomBar = document.createElement('div')
   zoomBar.id = 'rx-zoom-bar'
   zoomBar.className = 'rx-ov'
@@ -1814,12 +1715,6 @@
     <button type="button" class="rx-zoom-exp" id="rx-zoom-exp" aria-label="Toggle zoom bar">⤢</button>
   `
   document.body.appendChild(zoomBar)
-
-  const edgeMag = document.createElement('div')
-  edgeMag.id = 'rx-edge-mag'
-  edgeMag.className = 'rx-ov'
-  edgeMag.title = 'Drag vertically to zoom · Double-tap to reset'
-  document.body.appendChild(edgeMag)
 
   function applyZoomTransform() {
     const screen = document.getElementById('screen') || document.getElementById('surface')
@@ -1901,26 +1796,6 @@
     setZoom(zoomScale > 1.05 ? 1.0 : 2.5)
   })
 
-  let edgeMagStart: {y: number; startZoom: number} | null = null
-  edgeMag.addEventListener('pointerdown', (e) => {
-    e.stopPropagation()
-    e.preventDefault()
-    edgeMagStart = {y: e.clientY, startZoom: zoomScale}
-    try {
-      edgeMag.setPointerCapture(e.pointerId)
-    } catch {}
-  })
-  edgeMag.addEventListener('pointermove', (e) => {
-    if (!edgeMagStart) return
-    e.stopPropagation()
-    const dy = edgeMagStart.y - e.clientY
-    setZoom(edgeMagStart.startZoom + dy / 90, true)
-  })
-  edgeMag.addEventListener('pointerup', () => {
-    edgeMagStart = null
-  })
-  edgeMag.addEventListener('dblclick', () => setZoom(1.0))
-
   const popoverEl = document.createElement('div')
   popoverEl.id = 'rx-popover'
   popoverEl.className = 'rx-ov'
@@ -1987,29 +1862,28 @@
         setHotbarCollapsed(true)
       })
     } else if (kind === 'displays') {
-      addTitle('Reflex Virtual Display & Monitors')
-      const presets: [string, string, string][] = [
-        ['larger', 'Larger text', '960×600 @2×'],
-        ['large', 'Large text', '1120×700 @2×'],
-        ['balanced', 'Balanced', '1280×800 @2×'],
-        ['more', 'More space', '1440×900 @2×'],
-      ]
-      for (const [id, label, res] of presets) {
-        addRow(label, res, activeDisplayPreset === id, () => {
-          activeDisplayPreset = id
-          showCamToast(`Virtual Display: ${label} (${res})`, 2200)
+      addTitle('Display & Viewport')
+      const displayBtn = document.getElementById('display-btn')
+      if (displayBtn) {
+        addRow('Switch Mac Display', 'Monitors', false, () => {
           closeRemotePopovers()
-          syncHotbarVisuals()
+          displayBtn.click()
         })
       }
-      addRow('Match device shape', matchDeviceShape ? 'On' : 'Off', matchDeviceShape, () => {
-        matchDeviceShape = !matchDeviceShape
-        openPopover('displays')
+      addRow('Toggle Fullscreen', isFullscreen ? 'Exit' : 'Enter', isFullscreen, () => {
+        closeRemotePopovers()
+        if (nativeHost) {
+          window.webkit?.messageHandlers?.reflexNative?.postMessage({action: 'toggleFullscreen'})
+        } else {
+          document.getElementById('fs-btn')?.click()
+        }
       })
-      addRow('Use only Reflex Display', soloVirtualDisplay ? 'Solo' : 'Mirror', soloVirtualDisplay, () => {
-        soloVirtualDisplay = !soloVirtualDisplay
-        showCamToast(soloVirtualDisplay ? 'Solo Virtual Display · Mac screens darkened' : 'Mac physical screens restored', 2400)
-        syncHotbarVisuals()
+      addRow('Zoom 100% Fit', `${zoomScale.toFixed(1)}×`, zoomScale <= 1.02, () => {
+        setZoom(1.0)
+        closeRemotePopovers()
+      })
+      addRow('Zoom 2.5×', 'Inspect', zoomScale > 1.05, () => {
+        setZoom(2.5)
         closeRemotePopovers()
       })
     } else if (kind === 'layout') {
@@ -2086,22 +1960,53 @@
     popoverEl.classList.add('open')
   }
 
+  async function refreshAgentState() {
+    if (typeof fetch !== 'function' || !/^https?:$/.test(location.protocol || '')) return
+    try {
+      const res = await fetch('/api/state', {cache: 'no-store'})
+      if (!res.ok) return
+      const data = await res.json()
+      const agents = Array.isArray(data?.agents) ? data.agents : []
+      const inbox = Array.isArray(data?.inbox) ? data.inbox : []
+      const working = agents.filter((a: {status?: string}) => a.status === 'working')
+      const blocked = agents.filter((a: {status?: string}) => a.status === 'blocked')
+      const topInbox = inbox[0]
+      const primary = blocked[0] || working[0] || agents[0]
+      agentState = {
+        status: blocked.length > 0 || inbox.length > 0 ? 'blocked' : working.length > 0 ? 'working' : agents.length > 0 ? 'done' : 'idle',
+        blockedCount: Math.max(blocked.length, inbox.length),
+        workingCount: working.length,
+        agentPane: String(topInbox?.pane || primary?.pane || ''),
+        agentTitle: String(topInbox?.title || primary?.title || primary?.pane || 'Reflex Agents'),
+        question: String(
+          topInbox?.body ||
+            (working.length > 0
+              ? `${working.length} agent${working.length === 1 ? '' : 's'} active`
+              : agents.length > 0
+                ? `${agents.length} agent session${agents.length === 1 ? '' : 's'} connected`
+                : 'No active agent sessions right now.'),
+        ),
+      }
+      syncHotbarVisuals()
+    } catch {}
+  }
+
   function renderPeekSheet(askFocus = false) {
     peekSheet.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span style="display:inline-flex;align-items:center;gap:8px;font:650 13px/1 var(--rx-rounded)">
           <span class="rx-bead ${agentState.status}"></span>
-          <span>Reflex Agents · ${agentState.blockedCount > 0 ? agentState.blockedCount + ' waiting' : agentState.workingCount + ' working'}</span>
+          <span>Reflex Agents · ${agentState.blockedCount > 0 ? agentState.blockedCount + ' waiting' : agentState.workingCount > 0 ? agentState.workingCount + ' working' : 'ready'}</span>
         </span>
         <button type="button" class="rx-zoom-fit" data-rx-close-peek>Close</button>
       </div>
-      <div class="rx-thinking-line" aria-hidden="true"></div>
+      ${agentState.status === 'working' ? '<div class="rx-thinking-line" aria-hidden="true"></div>' : ''}
       <div class="rx-peek-card">
         <b>${agentState.agentTitle}</b>
         <p>${agentState.question}</p>
       </div>
       <form class="rx-peek-ask" id="rx-peek-form">
-        <input type="text" placeholder="Ask your agents (⌥⌥)…" aria-label="Ask your agents" />
+        <input type="text" placeholder="Message active agent…" aria-label="Message active agent" />
         <button type="submit">Send</button>
       </form>
     `
@@ -2111,9 +2016,21 @@
       const input = peekSheet.querySelector('input') as HTMLInputElement
       const text = input?.value.trim()
       if (!text) return
-      showCamToast(`Routed to ${agentState.agentTitle}: “${text}”`, 2600)
       input.value = ''
       closeRemotePopovers()
+      if (agentState.agentPane && typeof fetch === 'function') {
+        void fetch('/api/send', {
+          method: 'POST',
+          headers: {'content-type': 'application/json'},
+          body: JSON.stringify({pane: agentState.agentPane, text}),
+        })
+          .then((res) => {
+            showCamToast(res.ok ? `Sent to ${agentState.agentTitle}` : 'Could not send to agent', 2400)
+          })
+          .catch(() => showCamToast('Could not reach Reflex daemon', 2400))
+      } else {
+        showCamToast('No active agent pane to message', 2200)
+      }
     })
     peekOpen = true
     activePopover = ''
@@ -2123,11 +2040,6 @@
       setTimeout(() => (peekSheet.querySelector('input') as HTMLInputElement)?.focus(), 40)
     }
   }
-
-  statusHud.addEventListener('click', (e) => {
-    e.stopPropagation()
-    openPopover('stats')
-  })
 
   const hotbarEl = document.createElement('div')
   hotbarEl.id = 'rx-hotbar'
@@ -2139,7 +2051,7 @@
       <button type="button" class="rx-hb-btn" data-hb="settings" title="Settings" aria-label="Settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
       </button>
-      <button type="button" class="rx-hb-btn" data-hb="displays" title="Displays & Virtual Display" aria-label="Displays">
+      <button type="button" class="rx-hb-btn" data-hb="displays" title="Display & Fullscreen" aria-label="Displays">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
       </button>
       <button type="button" class="rx-hb-btn" data-hb="layout" title="Controls layout & pointer mode" aria-label="Controls layout">
@@ -2151,15 +2063,12 @@
       </button>
     </div>
     <div class="rx-capsule scroll-cap" id="rx-cap-2">
-      <button type="button" class="rx-hb-btn app-pill" data-hb="app" title="Frontmost Mac app shortcuts">&gt;_</button>
+      <button type="button" class="rx-hb-btn app-pill" data-hb="cmd-tab" title="Switch Mac App (⌘Tab)" aria-label="Switch App">⌘⇥</button>
       <button type="button" class="rx-hb-btn" data-hb="audio" title="Mac audio" aria-label="Toggle audio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 6 6.5 9.5H3v5h3.5L11 18V6Z"/><path d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg>
       </button>
       <button type="button" class="rx-hb-btn" data-hb="send" title="Send photo or file to Mac" aria-label="Send to Mac">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-      </button>
-      <button type="button" class="rx-hb-btn" data-hb="sleep" title="Sleep or Wake Mac" aria-label="Sleep Mac">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
       </button>
       <button type="button" class="rx-hb-btn" data-hb="touch" title="Direct Touch mode" aria-label="Direct Touch mode">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 11V5a1.5 1.5 0 0 1 3 0v6m0-2a1.5 1.5 0 0 1 3 0v3m0-1a1.5 1.5 0 0 1 3 0v4a7 7 0 0 1-7 7h-2a7 7 0 0 1-6.2-3.8L5.3 13a1.5 1.5 0 0 1 2.4-1.7L12 15"/></svg>
@@ -2184,7 +2093,7 @@
       </button>
     </div>
     <div class="rx-capsule" id="rx-cap-3">
-      <button type="button" class="rx-hb-btn" data-hb="ask" title="Ask Reflex Agents (⌥⌥)" aria-label="Ask Agents">
+      <button type="button" class="rx-hb-btn" data-hb="ask" title="Ask Reflex Agents" aria-label="Ask Agents">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m12 3 1.9 4.8L19 9.5l-4.2 3.3 1.3 5.2L12 15.2 7.9 18l1.3-5.2L5 9.5l5.1-1.7L12 3Z"/></svg>
       </button>
       <button type="button" class="rx-hb-btn" data-hb="mic" title="Tap to dictate · Hold for Mac mic" aria-label="Microphone">
@@ -2264,7 +2173,7 @@
     document.body.classList.toggle('reflex-trackpad-deck-open', trackpadDeckOpen)
     document.body.classList.toggle('reflex-posture-clamshell', resolvedPosture === 'clamshell')
 
-    hotbarEl.querySelector('[data-hb="displays"]')?.classList.toggle('on', soloVirtualDisplay)
+    hotbarEl.querySelector('[data-hb="displays"]')?.classList.toggle('on', isFullscreen)
     hotbarEl.querySelector('[data-hb="layout"]')?.classList.toggle('on', pointerMode === 'trackpad')
     hotbarEl.querySelector('[data-hb="touch"]')?.classList.toggle('on', pointerMode === 'direct-touch')
     hotbarEl.querySelector('[data-hb="audio"]')?.classList.toggle('soft-on', !audioMuted)
@@ -2317,7 +2226,7 @@
       keyDeckCtrl?.setVariant('clamshell')
     }
     syncHotbarVisuals()
-    if (prev !== resolvedPosture && matchDeviceShape) {
+    if (prev !== resolvedPosture) {
       clearTimeout(postureResizeDebounce)
       postureResizeDebounce = setTimeout(() => {
         window.dispatchEvent(new CustomEvent('reflex:posture-settled', {detail: {posture: resolvedPosture}}))
@@ -2397,7 +2306,7 @@
   const attachDragAndTrackpad = (el: HTMLElement, isDedicatedPad: boolean) => {
     el.addEventListener('pointerdown', (e) => {
       if (!isDedicatedPad && pointerMode === 'direct-touch') return
-      if (!isDedicatedPad && (e.target as HTMLElement)?.closest?.('#rx-hotbar, #rx-keydeck-host, #rx-zoom-bar, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-status-hud, #rx-drag-pill')) {
+      if (!isDedicatedPad && (e.target as HTMLElement)?.closest?.('#rx-hotbar, #rx-keydeck-host, #rx-zoom-bar, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill')) {
         return
       }
       const now = performance.now()
@@ -2523,18 +2432,20 @@
     else if (action === 'layout') openPopover('layout')
     else if (action === 'agent-bead') {
       if (peekOpen) closeRemotePopovers()
-      else renderPeekSheet(false)
-    } else if (action === 'app') {
-      openKeyDeck(false)
+      else {
+        void refreshAgentState().then(() => {
+          if (peekOpen) renderPeekSheet(false)
+        })
+        renderPeekSheet(false)
+      }
+    } else if (action === 'cmd-tab') {
+      sendKeyTap('Tab', 'Tab', {meta: true})
     } else if (action === 'audio') {
       audioMuted = !audioMuted
       document.getElementById('audio-btn')?.click()
       syncHotbarVisuals()
     } else if (action === 'send') {
       document.getElementById('files-btn')?.click()
-    } else if (action === 'sleep') {
-      macSleeping = !macSleeping
-      showCamToast(macSleeping ? 'Mac sleep requested' : 'Wake signal sent to Mac', 2000)
     } else if (action === 'touch') {
       setPointerMode(pointerMode === 'direct-touch' ? 'screen-trackpad' : 'direct-touch')
     } else if (action === 'return') {
@@ -2568,6 +2479,9 @@
         sendKeyTap('v', 'KeyV', {meta: true})
       }
     } else if (action === 'ask') {
+      void refreshAgentState().then(() => {
+        if (peekOpen) renderPeekSheet(true)
+      })
       renderPeekSheet(true)
     } else if (action === 'mic') {
       if (hbMicLongFired) {
@@ -2625,7 +2539,6 @@
       keyDeckCtrl = window.ReflexKeyboard.create(keydeckInner, {
         outputMode: 'desktop',
         variant: wantVariant,
-        frontmostApp,
         onHardwareKey: (
           type: 'keydown' | 'keyup',
           ev: {key: string; code: string; shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean},
@@ -2654,10 +2567,6 @@
           setPointerMode('trackpad')
         },
         onDismiss: () => setHoldBar(false),
-        onSelectApp: (appId: string) => {
-          frontmostApp = appId
-          showCamToast(`Focused ${appId}`, 1400)
-        },
       })
       keyDeckCtrl.setMacMicActive(macMicLive)
     }
@@ -2730,8 +2639,6 @@
         zoomScale,
         dragLockActive,
         macMicLive,
-        soloVirtualDisplay,
-        activeDisplayPreset,
         agentState,
       }
     },
@@ -3770,7 +3677,7 @@
     if (!target) return false
     if (
       target.closest?.(
-        '#tools, #rx-hotbar, #rx-hotbar-pill, #rx-keydeck-host, #rx-zoom-bar, #rx-status-hud, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill, #rx-mic-banner, #files, #display-menu',
+        '#tools, #rx-hotbar, #rx-hotbar-pill, #rx-keydeck-host, #rx-zoom-bar, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill, #rx-mic-banner, #files, #display-menu',
       )
     )
       return false

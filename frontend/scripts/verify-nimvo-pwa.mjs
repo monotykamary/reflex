@@ -369,7 +369,9 @@ try {
   // -------------------------------------------------------------------------
   await recordScenario('02-duo-clamshell', {width: 740, height: 820}, {isMobile: false}, async (page) => {
     await page.goto('https://reflex.test/desktop/mac-studio/?nimvo=1')
-    await page.waitForSelector('#rx-status-hud')
+    await page.waitForSelector('#rx-hotbar')
+    assert.equal(await page.locator('#rx-status-hud').count(), 0)
+    assert.equal(await page.locator('#rx-edge-mag').count(), 0)
     await page.evaluate(() => {
       window.__reflexOverlayApi.setPosture('clamshell')
     })

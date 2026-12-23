@@ -2486,13 +2486,29 @@ button:disabled {
   min-width: 0;
 }
 
+.rkbd-acc-group.left {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.rkbd-acc-group.right {
+  flex: none;
+}
+
 .rkbd-acc-btn {
   flex: none;
   width: 36px;
   height: 36px;
+  padding: 0;
+  margin: 0;
+  line-height: 1;
   border-radius: var(--r-capsule);
-  display: inline-grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  appearance: none;
+  -webkit-appearance: none;
   color: var(--key-ink);
   background: color-mix(in srgb, var(--key-ink) 8%, transparent);
   border: 1px solid var(--key-rim);
@@ -2502,6 +2518,8 @@ button:disabled {
 .rkbd-acc-btn svg {
   width: 17px;
   height: 17px;
+  display: block;
+  flex: none;
 }
 
 .rkbd-acc-btn.active {
@@ -2511,8 +2529,8 @@ button:disabled {
 }
 
 .rkbd-acc-btn.clamshell-mic {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   background: var(--commit-bg);
   color: var(--commit-ink);
   border-color: transparent;
@@ -2557,13 +2575,17 @@ button:disabled {
   background: color-mix(in srgb, var(--app-accent, var(--tone-working)) 22%, rgba(255, 255, 255, 0.08));
   border: 1px solid color-mix(in srgb, var(--app-accent, var(--tone-working)) 42%, transparent);
   color: var(--app-accent, var(--tone-working));
-  display: inline-grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
 }
 
 .rkbd-app-ico svg {
   width: 14px;
   height: 14px;
+  display: block;
+  flex: none;
 }
 
 .rkbd-sc-btn {
@@ -2571,7 +2593,11 @@ button:disabled {
   min-width: 0;
   height: 28px;
   padding: 0 8px;
+  margin: 0;
   border-radius: var(--r-capsule);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font: 600 13px/1 var(--sans);
   letter-spacing: 0.01em;
   color: var(--key-ink);
@@ -2589,9 +2615,13 @@ button:disabled {
   flex: none;
   width: 26px;
   height: 26px;
+  padding: 0;
+  margin: 0;
+  line-height: 1;
   border-radius: var(--r-capsule);
-  display: inline-grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--key-ink-sub);
   transition: transform var(--motion-swap) var(--out);
 }
@@ -2599,6 +2629,8 @@ button:disabled {
 .rkbd-sc-chev svg {
   width: 14px;
   height: 14px;
+  display: block;
+  flex: none;
 }
 
 .rkbd-sc-chev.open {
@@ -2608,8 +2640,8 @@ button:disabled {
 
 /* Dictation Commit Capsule [ × | ↵ | ✓ ] */
 .rkbd-commit-capsule {
-  height: 38px;
-  padding: 2px 3px 2px 6px;
+  height: 36px;
+  padding: 2px 3px 2px 5px;
   border-radius: var(--r-capsule);
   background: var(--glass-capsule);
   border: 1px solid var(--glass-rim);
@@ -2621,17 +2653,23 @@ button:disabled {
 }
 
 .rkbd-commit-btn {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  margin: 0;
+  line-height: 1;
   border-radius: var(--r-capsule);
-  display: inline-grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--key-ink);
 }
 
 .rkbd-commit-btn svg {
   width: 16px;
   height: 16px;
+  display: block;
+  flex: none;
 }
 
 .rkbd-commit-btn.cancel:hover,
@@ -2640,67 +2678,126 @@ button:disabled {
 }
 
 .rkbd-commit-btn.ok {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   background: var(--commit-bg);
   color: var(--commit-ink);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
 }
 
-/* Clamshell Pinned App Switcher Strip */
+/* Clamshell Quick-Action Strip (Real Terminal / Mac Desktop Shortcuts) */
 .rkbd-lang-chip {
-  height: 30px;
-  padding: 0 10px;
+  flex: none;
+  height: 36px;
+  padding: 0 11px;
+  margin: 0;
   border-radius: var(--r-capsule);
   background: color-mix(in srgb, var(--key-ink) 8%, transparent);
   border: 1px solid var(--key-rim);
-  font: 600 12px/1 var(--rounded);
-  color: var(--key-ink);
-}
-
-.rkbd-pinned-apps {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 5px;
+  justify-content: center;
+  font: 600 12px/1 var(--rounded);
+  color: var(--key-ink);
+  white-space: nowrap;
+}
+
+.rkbd-action-strip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
   border-radius: 12px;
   background: var(--deck-well);
   border: 1px solid var(--deck-well-rim);
+  box-sizing: border-box;
 }
 
-.rkbd-pinned-app {
-  position: relative;
-  width: 28px;
+.rkbd-action-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rkbd-action-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.rkbd-action-scroll.fade-right:not(.fade-left) {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
+}
+
+.rkbd-action-scroll.fade-left:not(.fade-right) {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
+}
+
+.rkbd-action-scroll.fade-left.fade-right {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
+}
+
+.rkbd-action-chip {
+  flex: none;
   height: 28px;
+  padding: 0 9px;
+  margin: 0;
   border-radius: 8px;
-  display: inline-grid;
-  place-items: center;
-  color: var(--key-ink-sub);
-  background: color-mix(in srgb, var(--key-ink) 6%, transparent);
+  border: 1px solid var(--key-rim);
+  background: color-mix(in srgb, var(--key-ink) 7%, transparent);
+  color: var(--key-ink);
+  font: 600 12px/1 var(--rounded);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: transform var(--motion-micro) var(--out), background-color var(--motion-exit) var(--out), border-color var(--motion-exit) var(--out);
 }
 
-.rkbd-pinned-app .ico svg {
-  width: 15px;
-  height: 15px;
+.rkbd-action-chip:hover,
+.rkbd-action-chip:active {
+  background: color-mix(in srgb, var(--key-ink) 14%, transparent);
+}
+
+.rkbd-action-chip svg {
+  width: 13px;
+  height: 13px;
   display: block;
+  flex: none;
 }
 
-.rkbd-pinned-app.active {
-  background: color-mix(in srgb, var(--app-accent, var(--tone-working)) 24%, transparent);
-  color: var(--app-accent, var(--tone-working));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--app-accent, var(--tone-working)) 45%, transparent);
+.rkbd-action-chip.custom {
+  border-color: color-mix(in srgb, var(--tone-working) 32%, transparent);
+  background: color-mix(in srgb, var(--tone-working) 12%, transparent);
 }
 
-.rkbd-pinned-app.active::after {
-  content: "";
-  position: absolute;
-  bottom: -2.5px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 4px;
-  height: 4px;
-  border-radius: 99px;
-  background: var(--app-accent, var(--tone-working));
+.rkbd-action-chip.add {
+  width: 28px;
+  padding: 0;
+  background: color-mix(in srgb, var(--tone-working) 18%, transparent);
+  border-color: color-mix(in srgb, var(--tone-working) 40%, transparent);
+  color: var(--tone-working);
+}
+
+.rkbd-action-chip.add svg {
+  width: 14px;
+  height: 14px;
 }
 
 /* Expandable Shortcut Drawer */
@@ -2721,11 +2818,15 @@ button:disabled {
   flex: none;
   height: 30px;
   padding: 0 11px;
+  margin: 0;
   border-radius: var(--r-capsule);
   background: var(--key-mod-bg);
   border: 1px solid var(--key-rim);
   color: var(--key-ink);
   font: 600 12.5px/1 var(--sans);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   white-space: nowrap;
 }
 
@@ -4252,6 +4353,98 @@ html.feed-mode #feedTop {
     var(--bg);
   text-align: center;
   transition: padding 0.34s cubic-bezier(0.22, 1, 0.36, 1), gap 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reel-media-missing {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 72px 24px 190px 24px;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.045), transparent 58%),
+    #060609;
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: padding 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reel-media-missing-card {
+  width: 100%;
+  max-width: 288px;
+  padding: 24px 22px;
+  border-radius: 20px;
+  background: rgba(24, 26, 34, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.14), 0 14px 36px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.reel-media-missing-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(240, 240, 243, 0.64);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.reel-media-missing-icon svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+  flex: none;
+}
+
+.reel-media-missing-title {
+  font: 600 15px/1.25 var(--sans);
+  letter-spacing: -0.01em;
+  color: rgba(244, 245, 248, 0.92);
+}
+
+.reel-media-missing-name {
+  max-width: 100%;
+  padding: 3px 9px;
+  border-radius: var(--r-capsule);
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font: 500 11.5px/1.3 var(--mono);
+  color: rgba(240, 240, 243, 0.6);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reel-media-missing-hint {
+  font: 400 12.5px/1.4 var(--sans);
+  color: rgba(240, 240, 243, 0.44);
+  max-width: 28ch;
+  text-wrap: balance;
+}
+
+.reel.comments-open .reel-media-missing {
+  padding: 14px;
+}
+
+.reel.comments-open .reel-media-missing-card {
+  padding: 14px 16px;
+  gap: 5px;
+}
+
+.reel.comments-open .reel-media-missing-hint {
+  display: none;
 }
 
 .reel.comments-open .reel-audio-stage {

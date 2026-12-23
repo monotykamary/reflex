@@ -13,7 +13,7 @@ use reflex_wire::{
     HealthResponse, OkResponse, PaneResponse, PendingInfo, RouteResponse, StateInfo, StoppedInfo,
     StoppedResponse,
 };
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, ORIGIN};
+use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -49,14 +49,26 @@ impl DaemonClient {
         })?;
 
         let mut headers = HeaderMap::new();
-        headers.insert(
-            AUTHORIZATION,
-            HeaderValue::from_str(&format!("Bearer {}", config.token)).map_err(|e| {
-                ReflexClientError::InvalidConfig {
-                    detail: format!("invalid token header: {e}"),
-                }
-            })?,
-        );
+        let trimmed_tok = config.token.trim();
+        if trimmed_tok.starts_with("reflex_session=") {
+            headers.insert(
+                COOKIE,
+                HeaderValue::from_str(trimmed_tok).map_err(|e| {
+                    ReflexClientError::InvalidConfig {
+                        detail: format!("invalid cookie header: {e}"),
+                    }
+                })?,
+            );
+        } else {
+            headers.insert(
+                AUTHORIZATION,
+                HeaderValue::from_str(&format!("Bearer {trimmed_tok}")).map_err(|e| {
+                    ReflexClientError::InvalidConfig {
+                        detail: format!("invalid token header: {e}"),
+                    }
+                })?,
+            );
+        }
         if let Some(orig) = &config.origin {
             headers.insert(
                 ORIGIN,
@@ -489,7 +501,12 @@ impl DaemonClient {
                     return;
                 }
             };
-            if let Ok(val) = HeaderValue::from_str(&format!("Bearer {}", self.config.token)) {
+            let trimmed_tok = self.config.token.trim();
+            if trimmed_tok.starts_with("reflex_session=") {
+                if let Ok(val) = HeaderValue::from_str(trimmed_tok) {
+                    req.headers_mut().insert(COOKIE, val);
+                }
+            } else if let Ok(val) = HeaderValue::from_str(&format!("Bearer {trimmed_tok}")) {
                 req.headers_mut().insert(AUTHORIZATION, val);
             }
             if let Some(orig) = &self.config.origin {
@@ -680,6 +697,96 @@ mod tests {
         let h = client.health().await.unwrap();
         assert!(h.ok);
         assert_eq!(h.service.as_deref(), Some("reflexd"));
+
+        let lc = Arc::new(Mutex::new(ConnectionLifecycle::default_client()));
+        let (tx_done, rx_done) = oneshot::channel();
+        let (tx_seen, rx_seen) = oneshot::channel();
+        let seen_slot = Arc::new(Mutex::new(Some(tx_seen)));
+        let seen_cb = seen_slot.clone();
+
+        let client_clone = client.clone();
+        let lc_clone = lc.clone();
+        let stream_task = tokio::spawn(async move {
+            client_clone
+                .run_state_stream(
+                    lc_clone,
+                    rx_done,
+                    Arc::new(move |st| {
+                        if let Some(tx) = seen_cb.lock().unwrap().take() {
+                            let _ = tx.send(st);
+                        }
+                    }),
+                    Arc::new(|_| {}),
+                    Arc::new(|_| {}),
+                )
+                .await;
+        });
+
+        let received = tokio::time::timeout(Duration::from_secs(3), rx_seen)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(received.undo, 2000);
+        let _ = tx_done.send(());
+        let _ = tokio::time::timeout(Duration::from_secs(2), stream_task).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+    }
+
+    #[tokio::test]
+    async fn cookie_session_token_sends_cookie_header_for_rest_and_ws() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            // 1. REST /api/health must carry Cookie: reflex_session=... (not Bearer)
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 2048];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let lower = req.to_ascii_lowercase();
+            assert!(lower.contains("cookie: reflex_session=cookie-tok-123"), "req={req}");
+            assert!(!lower.contains("authorization: bearer"), "req={req}");
+            let body = r#"{"ok":true,"service":"reflexd","desktopRelay":false}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+            drop(sock);
+
+            // 2. WebSocket /ws/state must carry Cookie: reflex_session=...
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_hdr_async(
+                stream,
+                |req: &tokio_tungstenite::tungstenite::handshake::server::Request, resp| {
+                    let cookie = req
+                        .headers()
+                        .get("cookie")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    assert_eq!(cookie, "reflex_session=cookie-tok-123");
+                    assert!(req.headers().get("authorization").is_none());
+                    Ok(resp)
+                },
+            )
+            .await
+            .unwrap();
+            let state_json = serde_json::to_string(&StateInfo::empty()).unwrap();
+            ws.send(Message::Text(state_json.into())).await.unwrap();
+            let _ = ws.next().await;
+        });
+
+        let client = DaemonClient::new(ClientConfig {
+            base_url: format!("http://{addr}"),
+            token: "reflex_session=cookie-tok-123".into(),
+            origin: Some(format!("http://{addr}")),
+            request_timeout_ms: 5000,
+        })
+        .unwrap();
+
+        let h = client.health().await.unwrap();
+        assert!(h.ok);
 
         let lc = Arc::new(Mutex::new(ConnectionLifecycle::default_client()));
         let (tx_done, rx_done) = oneshot::channel();

@@ -499,17 +499,22 @@ fun ReflexKeyDeck(
     customShortcuts: List<ShortcutSpec>,
     dictation: DictationState,
     micPassthroughLive: Boolean,
+    keyboardScale: String = "normal",
+    keyCalloutPopup: Boolean = true,
+    hapticsEnabled: Boolean = true,
+    keyRepeatEnabled: Boolean = true,
     showCornerFlicks: Boolean = false,
     hardwareUppercaseClamshell: Boolean = true,
     onEmitOutput: (label: String, encoded: String, isDesktopAction: Boolean) -> Unit,
     onShortcutTap: (ShortcutSpec) -> Unit,
+    onPasteClipboard: () -> Unit = {},
     onAddShortcut: (ShortcutSpec) -> Unit,
     onStartDictation: () -> Unit,
     onCancelDictation: () -> Unit,
     onCommitDictation: (sendReturn: Boolean) -> Unit,
     onCycleDictationLanguage: () -> Unit,
     onToggleMacMic: () -> Unit,
-    onSelectApp: (String) -> Unit,
+    onSelectApp: (String) -> Unit = {},
     onToggleTrackpadOrDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     initialModifiers: KeyDeckModifiers = KeyDeckModifiers(),
@@ -521,23 +526,39 @@ fun ReflexKeyDeck(
 
     var mods by remember { mutableStateOf(initialModifiers) }
     var symbolLayer by remember { mutableStateOf(false) }
-    var showShortcutDrawer by remember { mutableStateOf(false) }
     var showShortcutBuilder by remember { mutableStateOf(false) }
     var showMicMenu by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
 
+    val portraitRowHeight = when (keyboardScale) {
+        "compact" -> 37.dp
+        "tall" -> 50.dp
+        else -> 43.dp
+    }
+    val clamshellRowHeight = when (keyboardScale) {
+        "compact" -> 33.dp
+        "tall" -> 44.dp
+        else -> 38.dp
+    }
+
+    fun haptic(constant: Int) {
+        if (hapticsEnabled) {
+            view.performHapticFeedback(constant)
+        }
+    }
+
     fun triggerKey(spec: KeySpec, useCorner: Boolean = false) {
         if (spec.action == "toggle_layer") {
             symbolLayer = !symbolLayer
-            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            haptic(HapticFeedbackConstants.VIRTUAL_KEY)
             return
         }
         if (spec.modKey != null) {
             mods = KeyDeckTransitions.tap(mods, spec.modKey)
-            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            haptic(HapticFeedbackConstants.VIRTUAL_KEY)
             return
         }
-        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        haptic(HapticFeedbackConstants.KEYBOARD_TAP)
         if (spec.kind == KeyKind.MEDIA && !mods.isFnActive) {
             if (spec.action == "dictation") {
                 onStartDictation()
@@ -571,7 +592,7 @@ fun ReflexKeyDeck(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Floating Live Dictation Glass Pill — 8dp directly above deck top edge (§3.5 State 2)
+        // Floating Live Dictation Glass Pill — 8dp directly above deck top edge
         AnimatedVisibility(
             visible = dictation.active,
             enter = fadeIn(MeniscusMotion.swap(reduce)) + slideInVertically(MeniscusMotion.swap(reduce)) { 18 },
@@ -607,19 +628,34 @@ fun ReflexKeyDeck(
                     .clickable { onToggleTrackpadOrDismiss() },
             )
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(5.dp))
 
-            // Top Accessory Strip (44dp height)
+            // Top Accessory Strip — 100% real functional controls + dynamic horizontalFadeEdges
             if (fullClamshell) {
                 ClamshellAccessoryStrip(
-                    focusedApp = focusedApp,
+                    shortcuts = focusedApp.shortcuts + customShortcuts,
+                    symbolLayer = symbolLayer,
                     micPassthroughLive = micPassthroughLive,
                     dictationActive = dictation.active,
-                    onSelectApp = onSelectApp,
+                    onShortcutTap = { sc ->
+                        haptic(HapticFeedbackConstants.KEYBOARD_TAP)
+                        onShortcutTap(sc)
+                    },
+                    onPasteTap = {
+                        haptic(HapticFeedbackConstants.KEYBOARD_TAP)
+                        onPasteClipboard()
+                    },
+                    onToggleSymbols = {
+                        haptic(HapticFeedbackConstants.VIRTUAL_KEY)
+                        symbolLayer = !symbolLayer
+                    },
+                    onOpenShortcutBuilder = { showShortcutBuilder = true },
                     onMicTap = { if (dictation.active) onCommitDictation(false) else onStartDictation() },
                     onMicLongPress = { showMicMenu = true },
-                    onReturnTap = { onEmitOutput("return", "\r", false) },
-                    onToggleGrid = { showShortcutDrawer = !showShortcutDrawer },
+                    onReturnTap = {
+                        haptic(HapticFeedbackConstants.KEYBOARD_TAP)
+                        onEmitOutput("return", "\r", false)
+                    },
                     onToggleTrackpad = onToggleTrackpadOrDismiss,
                     onOverflow = { showOverflowMenu = true },
                 )
@@ -630,9 +666,19 @@ fun ReflexKeyDeck(
                     dictationActive = dictation.active,
                     micPassthroughLive = micPassthroughLive,
                     symbolLayer = symbolLayer,
-                    onToggleSymbols = { symbolLayer = !symbolLayer },
+                    onToggleSymbols = {
+                        haptic(HapticFeedbackConstants.VIRTUAL_KEY)
+                        symbolLayer = !symbolLayer
+                    },
                     onOpenShortcutBuilder = { showShortcutBuilder = true },
-                    onShortcutTap = onShortcutTap,
+                    onShortcutTap = { sc ->
+                        haptic(HapticFeedbackConstants.KEYBOARD_TAP)
+                        onShortcutTap(sc)
+                    },
+                    onPasteTap = {
+                        haptic(HapticFeedbackConstants.KEYBOARD_TAP)
+                        onPasteClipboard()
+                    },
                     onMicTap = {
                         if (micPassthroughLive) onToggleMacMic() else onStartDictation()
                     },
@@ -647,17 +693,8 @@ fun ReflexKeyDeck(
             Box {
                 DropdownMenu(expanded = showMicMenu, onDismissRequest = { showMicMenu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Start on-device dictation") },
+                        text = { Text("Start voice dictation") },
                         onClick = { showMicMenu = false; onStartDictation() },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(if (micPassthroughLive) "Stop Mac mic" else "Use as Mac mic", color = p.toneMicLive, fontWeight = FontWeight.SemiBold)
-                                Text("Shows up as Reflex Microphone on your Mac", fontSize = 11.sp, color = p.inkMuted)
-                            }
-                        },
-                        onClick = { showMicMenu = false; onToggleMacMic() },
                     )
                     if (dictation.history.isNotEmpty()) {
                         DropdownMenuItem(
@@ -679,39 +716,13 @@ fun ReflexKeyDeck(
                         onClick = { showOverflowMenu = false; showShortcutBuilder = true },
                     )
                     DropdownMenuItem(
-                        text = { Text("Paste from phone clipboard") },
-                        onClick = { showOverflowMenu = false; onEmitOutput("Paste ⌘V", "⌘V", true) },
+                        text = { Text("Paste from clipboard") },
+                        onClick = { showOverflowMenu = false; onPasteClipboard() },
                     )
                 }
             }
 
-            // Expandable App Shortcuts Drawer
-            AnimatedVisibility(visible = showShortcutDrawer) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    (focusedApp.shortcuts + customShortcuts).forEach { sc ->
-                        ShortcutChip(sc) { onShortcutTap(sc) }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(p.toneWorking.copy(alpha = 0.2f))
-                            .border(1.dp, p.toneWorking.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                            .clickable { showShortcutBuilder = true }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        Text("+ Shortcut", color = p.toneWorking, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(5.dp))
 
             // Layer 2: Continuous Etched-Glass Inner Keywell (tight 1.5dp flush hairline grid)
             Column(
@@ -724,34 +735,45 @@ fun ReflexKeyDeck(
                 if (fullClamshell) {
                     ClamshellKeyRows(
                         mods = mods,
+                        rowHeight = clamshellRowHeight,
                         hardwareUppercase = hardwareUppercaseClamshell,
+                        keyRepeatEnabled = keyRepeatEnabled,
                         demoHighlightKeyId = demoHighlightKeyId,
                         onPressKey = { spec -> triggerKey(spec, false) },
-                        onHoldShift = { mods = KeyDeckTransitions.holdShift(mods) },
+                        onHoldShift = {
+                            mods = KeyDeckTransitions.holdShift(mods)
+                            haptic(HapticFeedbackConstants.LONG_PRESS)
+                        },
                     )
                 } else {
                     val rows = if (symbolLayer) KeyDeckLayouts.portraitLayer2 else KeyDeckLayouts.portraitLayer1
                     rows.forEachIndexed { rowIdx, row ->
-                        val rowHeight = if (rowIdx == rows.lastIndex) 44.dp else 43.dp
+                        val rowHeight = if (rowIdx == rows.lastIndex) portraitRowHeight + 1.dp else portraitRowHeight
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(1.5.dp),
                         ) {
                             row.forEach { spec ->
+                                val isRepeatable = keyRepeatEnabled &&
+                                    (spec.action == "backspace" || spec.id in setOf("sn-lt", "sn-rt", "sn-up", "sn-dn", "sn-fd"))
                                 KeyDeckKeycap(
                                     spec = spec,
                                     mods = mods,
                                     clamshellStyle = false,
                                     hardwareUppercase = false,
                                     showCornerFlicks = showCornerFlicks && !symbolLayer,
+                                    keyCalloutPopup = keyCalloutPopup,
+                                    repeatable = isRepeatable,
                                     height = rowHeight,
                                     forceLedGlow = demoHighlightKeyId == spec.id,
                                     modifier = Modifier.weight(spec.weight),
                                     onTap = { triggerKey(spec, false) },
                                     onCornerFlick = {
                                         if (spec.id == "p-esc" || spec.id == "p-opt") {
+                                            haptic(HapticFeedbackConstants.VIRTUAL_KEY)
                                             symbolLayer = !symbolLayer
                                         } else if (spec.id == "p-ctrl") {
+                                            haptic(HapticFeedbackConstants.VIRTUAL_KEY)
                                             mods = KeyDeckTransitions.tap(mods, ModKey.FN)
                                         } else {
                                             triggerKey(spec, true)
@@ -761,7 +783,7 @@ fun ReflexKeyDeck(
                                         when (spec.modKey) {
                                             ModKey.SHIFT -> {
                                                 mods = KeyDeckTransitions.holdShift(mods)
-                                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                                haptic(HapticFeedbackConstants.LONG_PRESS)
                                             }
                                             else -> if (spec.id == "p-esc") {
                                                 showShortcutBuilder = true
@@ -801,7 +823,9 @@ fun ReflexKeyDeck(
 @Composable
 private fun ClamshellKeyRows(
     mods: KeyDeckModifiers,
+    rowHeight: Dp,
     hardwareUppercase: Boolean,
+    keyRepeatEnabled: Boolean,
     demoHighlightKeyId: String?,
     onPressKey: (KeySpec) -> Unit,
     onHoldShift: () -> Unit,
@@ -818,6 +842,8 @@ private fun ClamshellKeyRows(
                 clamshellStyle = true,
                 hardwareUppercase = hardwareUppercase,
                 showCornerFlicks = false,
+                keyCalloutPopup = false,
+                repeatable = false,
                 height = 26.dp,
                 forceLedGlow = demoHighlightKeyId == spec.id,
                 modifier = Modifier.weight(spec.weight),
@@ -845,7 +871,9 @@ private fun ClamshellKeyRows(
                     clamshellStyle = true,
                     hardwareUppercase = hardwareUppercase,
                     showCornerFlicks = false,
-                    height = 38.dp,
+                    keyCalloutPopup = false,
+                    repeatable = keyRepeatEnabled && spec.action == "backspace",
+                    height = rowHeight,
                     forceLedGlow = demoHighlightKeyId == spec.id,
                     modifier = Modifier.weight(spec.weight),
                     onTap = { onPressKey(spec) },
@@ -856,6 +884,7 @@ private fun ClamshellKeyRows(
     }
 
     // Row 5 — Modifiers, 5u Space, + True Half-Height Inverted-T Arrow Cluster
+    val halfArrowH = ((rowHeight - 1.5.dp) / 2f).coerceAtLeast(16.dp)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(1.5.dp),
@@ -868,7 +897,9 @@ private fun ClamshellKeyRows(
                 clamshellStyle = true,
                 hardwareUppercase = hardwareUppercase,
                 showCornerFlicks = false,
-                height = 38.dp,
+                keyCalloutPopup = false,
+                repeatable = false,
+                height = rowHeight,
                 forceLedGlow = demoHighlightKeyId == spec.id,
                 modifier = Modifier.weight(spec.weight),
                 onTap = { onPressKey(spec) },
@@ -876,54 +907,66 @@ private fun ClamshellKeyRows(
         }
 
         // Inverted-T Arrow Cluster: ← (half-height bottom), stacked ↑/↓ (1.5dp gap), → (half-height bottom)
+        val leftSpec = KeySpec("c-left", "←", kind = KeyKind.UTILITY, output = "\u001b[D")
+        val upSpec = KeySpec("c-up", "↑", kind = KeyKind.UTILITY, output = "\u001b[A")
+        val downSpec = KeySpec("c-down", "↓", kind = KeyKind.UTILITY, output = "\u001b[B")
+        val rightSpec = KeySpec("c-right", "→", kind = KeyKind.UTILITY, output = "\u001b[C")
         KeyDeckKeycap(
-            spec = KeySpec("c-left", "←", kind = KeyKind.UTILITY, output = "\u001b[D"),
+            spec = leftSpec,
             mods = mods,
             clamshellStyle = true,
             hardwareUppercase = true,
             showCornerFlicks = false,
-            height = 18.dp,
+            keyCalloutPopup = false,
+            repeatable = keyRepeatEnabled,
+            height = halfArrowH,
             forceLedGlow = demoHighlightKeyId == "c-left",
             modifier = Modifier.weight(1.0f),
-            onTap = { onPressKey(KeySpec("c-left", "←", kind = KeyKind.UTILITY, output = "\u001b[D")) },
+            onTap = { onPressKey(leftSpec) },
         )
         Column(
-            modifier = Modifier.weight(1.0f).height(38.dp),
+            modifier = Modifier.weight(1.0f).height(rowHeight),
             verticalArrangement = Arrangement.spacedBy(1.5.dp),
         ) {
             KeyDeckKeycap(
-                spec = KeySpec("c-up", "↑", kind = KeyKind.UTILITY, output = "\u001b[A"),
+                spec = upSpec,
                 mods = mods,
                 clamshellStyle = true,
                 hardwareUppercase = true,
                 showCornerFlicks = false,
-                height = 18.dp,
+                keyCalloutPopup = false,
+                repeatable = keyRepeatEnabled,
+                height = halfArrowH,
                 forceLedGlow = demoHighlightKeyId == "c-up",
                 modifier = Modifier.fillMaxWidth(),
-                onTap = { onPressKey(KeySpec("c-up", "↑", kind = KeyKind.UTILITY, output = "\u001b[A")) },
+                onTap = { onPressKey(upSpec) },
             )
             KeyDeckKeycap(
-                spec = KeySpec("c-down", "↓", kind = KeyKind.UTILITY, output = "\u001b[B"),
+                spec = downSpec,
                 mods = mods,
                 clamshellStyle = true,
                 hardwareUppercase = true,
                 showCornerFlicks = false,
-                height = 18.dp,
+                keyCalloutPopup = false,
+                repeatable = keyRepeatEnabled,
+                height = halfArrowH,
                 forceLedGlow = demoHighlightKeyId == "c-down",
                 modifier = Modifier.fillMaxWidth(),
-                onTap = { onPressKey(KeySpec("c-down", "↓", kind = KeyKind.UTILITY, output = "\u001b[B")) },
+                onTap = { onPressKey(downSpec) },
             )
         }
         KeyDeckKeycap(
-            spec = KeySpec("c-right", "→", kind = KeyKind.UTILITY, output = "\u001b[C"),
+            spec = rightSpec,
             mods = mods,
             clamshellStyle = true,
             hardwareUppercase = true,
             showCornerFlicks = false,
-            height = 18.dp,
+            keyCalloutPopup = false,
+            repeatable = keyRepeatEnabled,
+            height = halfArrowH,
             forceLedGlow = demoHighlightKeyId == "c-right",
             modifier = Modifier.weight(1.0f),
-            onTap = { onPressKey(KeySpec("c-right", "→", kind = KeyKind.UTILITY, output = "\u001b[C")) },
+            onTap = { onPressKey(rightSpec) },
         )
     }
 }
@@ -935,6 +978,8 @@ private fun KeyDeckKeycap(
     clamshellStyle: Boolean,
     hardwareUppercase: Boolean,
     showCornerFlicks: Boolean,
+    keyCalloutPopup: Boolean,
+    repeatable: Boolean,
     height: Dp,
     forceLedGlow: Boolean,
     modifier: Modifier = Modifier,
@@ -963,7 +1008,6 @@ private fun KeyDeckKeycap(
         else -> p.keyFill
     }
 
-    // Instant 0ms press down, 110ms ease-out release fade (§2.5)
     val fill by animateColorAsState(
         targetValue = targetFill,
         animationSpec = if (isLit) tween(0) else tween(110, easing = MeniscusMotion.EaseOutQuint),
@@ -991,7 +1035,6 @@ private fun KeyDeckKeycap(
                 scaleY = pressScale
             }
             .drawBehind {
-                // Electric-blue backlit LED outer bloom on press in clamshell / backlit mode
                 if (isLit) {
                     val radius = size.maxDimension * if (clamshellStyle) 0.95f else 0.7f
                     drawCircle(
@@ -1013,25 +1056,36 @@ private fun KeyDeckKeycap(
                 color = if (isLit) Color.White.copy(alpha = 0.42f) else p.keyRim,
                 shape = shape,
             )
-            .pointerInput(spec.id, mods) {
+            .pointerInput(spec.id, mods, keyCalloutPopup, repeatable) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     pressed = true
                     activeFlickPreview = null
                     val startPos = down.position
                     var triggeredLongPress = false
+                    var repeated = false
                     var flicked = false
 
                     val holdJob = scope.launch {
                         delay(90)
-                        if (pressed && !clamshellStyle && spec.kind in setOf(KeyKind.ALPHA, KeyKind.DUAL)) {
+                        if (pressed && keyCalloutPopup && !clamshellStyle && spec.kind in setOf(KeyKind.ALPHA, KeyKind.DUAL)) {
                             showHoldCallout = true
                         }
-                        delay(310)
-                        if (pressed && !flicked && onLongPress != null) {
-                            triggeredLongPress = true
-                            showHoldCallout = false
-                            onLongPress()
+                        if (repeatable) {
+                            delay(270)
+                            while (pressed) {
+                                repeated = true
+                                showHoldCallout = false
+                                onTap()
+                                delay(55)
+                            }
+                        } else {
+                            delay(310)
+                            if (pressed && !flicked && onLongPress != null) {
+                                triggeredLongPress = true
+                                showHoldCallout = false
+                                onLongPress()
+                            }
                         }
                     }
 
@@ -1050,10 +1104,10 @@ private fun KeyDeckKeycap(
                                 } else {
                                     if (dy > 0) "↓" else "↑"
                                 }
-                                showHoldCallout = true
+                                if (keyCalloutPopup) showHoldCallout = true
                             } else if (spec.cornerHint != null && onCornerFlick != null) {
                                 activeFlickPreview = spec.cornerOutput ?: spec.cornerHint
-                                showHoldCallout = true
+                                if (keyCalloutPopup) showHoldCallout = true
                             }
                         }
                     }
@@ -1062,7 +1116,7 @@ private fun KeyDeckKeycap(
                     val dx = lastPos.x - startPos.x
                     val dy = lastPos.y - startPos.y
                     val dist = hypot(dx.toDouble(), dy.toDouble())
-                    if (!triggeredLongPress) {
+                    if (!triggeredLongPress && !repeated) {
                         if (spec.kind == KeyKind.SPACE && dist > 30.0 && onSpaceSwipe != null) {
                             flicked = true
                             val dir = if (abs(dx) > abs(dy)) {
@@ -1266,6 +1320,7 @@ private fun PortraitAccessoryStrip(
     onToggleSymbols: () -> Unit,
     onOpenShortcutBuilder: () -> Unit,
     onShortcutTap: (ShortcutSpec) -> Unit,
+    onPasteTap: () -> Unit,
     onMicTap: () -> Unit,
     onMicLongPress: () -> Unit,
     onCancelDictation: () -> Unit,
@@ -1274,6 +1329,7 @@ private fun PortraitAccessoryStrip(
 ) {
     val p = LocalMeniscus.current
     val reduce = LocalReduceMotion.current
+    val scrollState = rememberScrollState()
     val allShortcuts = remember(focusedApp.shortcuts, customShortcuts) {
         focusedApp.shortcuts + customShortcuts
     }
@@ -1286,13 +1342,15 @@ private fun PortraitAccessoryStrip(
             .height(44.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Left: clean scrollable rounded shortcut chips (matching Nimvo KeyDeck spec)
+        // Left: clean scrollable shortcut chips with dynamic edge fade before Mic button
         Row(
             modifier = Modifier
                 .weight(1f)
-                .horizontalScroll(rememberScrollState()),
+                .horizontalFadeEdges(scrollState, edgeWidth = 26.dp)
+                .horizontalScroll(scrollState)
+                .padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
@@ -1317,7 +1375,26 @@ private fun PortraitAccessoryStrip(
                     )
                 }
             }
-            // Quick 123/ABC symbol layer toggle chip
+            // Real Paste chip wired to Android clipboard
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(chipBg)
+                    .border(0.75.dp, chipRim, RoundedCornerShape(10.dp))
+                    .clickable { onPasteTap() }
+                    .padding(horizontal = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Paste",
+                    color = p.ink.copy(alpha = 0.92f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+            // Quick F1–12 / ABC symbol layer toggle chip
             Box(
                 modifier = Modifier
                     .height(34.dp)
@@ -1348,175 +1425,221 @@ private fun PortraitAccessoryStrip(
                     .background(chipBg)
                     .border(0.75.dp, chipRim, RoundedCornerShape(10.dp))
                     .clickable { onOpenShortcutBuilder() }
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 11.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "+",
                     color = p.inkMuted,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
         }
 
-        // Right cluster: crisp circular white Mic orb (or active Dictation controls) + subtle collapse
-        AnimatedContent(
-            targetState = dictationActive,
-            transitionSpec = {
-                fadeIn(MeniscusMotion.swap(reduce)) togetherWith fadeOut(MeniscusMotion.exit(reduce))
-            },
-            label = "dictationActions",
-        ) { active ->
-            if (active) {
-                Row(
-                    modifier = Modifier
-                        .height(36.dp)
-                        .nimvoFlatCapsule(RoundedCornerShape(999.dp))
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
+        // Right cluster: crisp circular Mic orb (or active Dictation controls) + subtle collapse
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            AnimatedContent(
+                targetState = dictationActive,
+                transitionSpec = {
+                    fadeIn(MeniscusMotion.swap(reduce)) togetherWith fadeOut(MeniscusMotion.exit(reduce))
+                },
+                label = "dictationActions",
+            ) { active ->
+                if (active) {
+                    Row(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .nimvoFlatCapsule(RoundedCornerShape(999.dp))
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable { onCancelDictation() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Cancel dictation", tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable { onCommitDictation(true) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "Send and return", tint = p.ink, modifier = Modifier.size(16.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(p.commitPrimaryBg)
+                                .clickable { onCommitDictation(false) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = "Insert text", tint = p.commitPrimaryInk, modifier = Modifier.size(16.5.dp))
+                        }
+                    }
+                } else {
+                    val micFill = if (micPassthroughLive) p.toneMicLive else p.commitPrimaryBg
+                    val micTint = if (micPassthroughLive) Color.White else p.commitPrimaryInk
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(36.dp)
+                            .shadow(4.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f))
                             .clip(CircleShape)
-                            .clickable { onCancelDictation() },
+                            .background(micFill)
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown()
+                                    val up = withTimeoutOrNull(360) { waitForUpOrCancellation() }
+                                    if (up != null) onMicTap() else onMicLongPress()
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel dictation", tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = "Voice dictation",
+                            tint = micTint,
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .clickable { onCommitDictation(true) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "Send and return", tint = p.ink, modifier = Modifier.size(16.dp))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(p.commitPrimaryBg)
-                            .clickable { onCommitDictation(false) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Check, contentDescription = "Insert text", tint = p.commitPrimaryInk, modifier = Modifier.size(16.5.dp))
-                    }
-                }
-            } else {
-                // Single crisp circular white Mic button (dark icon in dark mode; orange live badge when Mac mic on)
-                val micFill = if (micPassthroughLive) p.toneMicLive else p.commitPrimaryBg
-                val micTint = if (micPassthroughLive) Color.White else p.commitPrimaryInk
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .shadow(4.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.35f))
-                        .clip(CircleShape)
-                        .background(micFill)
-                        .pointerInput(Unit) {
-                            awaitEachGesture {
-                                awaitFirstDown()
-                                val up = withTimeoutOrNull(360) { waitForUpOrCancellation() }
-                                if (up != null) onMicTap() else onMicLongPress()
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mic,
-                        contentDescription = "Dictate or Mac Mic",
-                        tint = micTint,
-                        modifier = Modifier.size(19.dp),
-                    )
                 }
             }
-        }
 
-        // Subtle keyboard dismiss button
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .clickable { onToggleTrackpad() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = "Hide keyboard",
-                tint = p.inkMuted,
-                modifier = Modifier.size(19.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .clickable { onToggleTrackpad() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Hide keyboard",
+                    tint = p.inkMuted,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun ClamshellAccessoryStrip(
-    focusedApp: MacAppContext,
+    shortcuts: List<ShortcutSpec>,
+    symbolLayer: Boolean,
     micPassthroughLive: Boolean,
     dictationActive: Boolean,
-    onSelectApp: (String) -> Unit,
+    onShortcutTap: (ShortcutSpec) -> Unit,
+    onPasteTap: () -> Unit,
+    onToggleSymbols: () -> Unit,
+    onOpenShortcutBuilder: () -> Unit,
     onMicTap: () -> Unit,
     onMicLongPress: () -> Unit,
     onReturnTap: () -> Unit,
-    onToggleGrid: () -> Unit,
     onToggleTrackpad: () -> Unit,
     onOverflow: () -> Unit,
 ) {
     val p = LocalMeniscus.current
+    val scrollState = rememberScrollState()
+    val chipBg = if (p.isDark) Color(0xFF1F222C) else Color(0xFFE7E9F0)
+    val chipRim = if (p.isDark) Color.White.copy(alpha = 0.14f) else Color(0x22101016)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(38.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Left: US ⌄ + Pinned Mac App Switcher
+        // Left: 100% real terminal shortcuts with fade edges (ZERO fake pinned app icons!)
         Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalFadeEdges(scrollState, edgeWidth = 24.dp)
+                .horizontalScroll(scrollState)
+                .padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("US ⌄", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-            DefaultMacApps.all.forEach { app ->
-                val active = app.bundleId == focusedApp.bundleId
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable { onSelectApp(app.bundleId) },
+            shortcuts.forEach { sc ->
+                Box(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(chipBg)
+                        .border(0.75.dp, chipRim, RoundedCornerShape(8.dp))
+                        .clickable { onShortcutTap(sc) }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(25.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(app.badgeColor)
-                            .border(
-                                width = if (active) 1.25.dp else 0.5.dp,
-                                color = if (active) Color.White.copy(alpha = 0.85f) else p.glassRim,
-                                shape = RoundedCornerShape(7.dp),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(app.badgeGlyph, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(3.5.dp)
-                            .clip(CircleShape)
-                            .background(if (active) p.toneWorking else Color.Transparent),
+                    Text(
+                        text = sc.label,
+                        color = p.ink.copy(alpha = 0.92f),
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                     )
                 }
             }
+            Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(chipBg)
+                    .border(0.75.dp, chipRim, RoundedCornerShape(8.dp))
+                    .clickable { onPasteTap() }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Paste", color = p.ink.copy(alpha = 0.92f), fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            }
+            Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (symbolLayer) p.toneWorking.copy(alpha = 0.22f) else chipBg)
+                    .border(0.75.dp, if (symbolLayer) p.toneWorking.copy(alpha = 0.55f) else chipRim, RoundedCornerShape(8.dp))
+                    .clickable { onToggleSymbols() }
+                    .padding(horizontal = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (symbolLayer) "ABC" else "F1–12",
+                    color = if (symbolLayer) p.toneWorking else p.inkMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(chipBg)
+                    .border(0.75.dp, chipRim, RoundedCornerShape(8.dp))
+                    .clickable { onOpenShortcutBuilder() }
+                    .padding(horizontal = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("+", color = p.inkMuted, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
 
-        Spacer(Modifier.weight(1f))
-
-        // Right: Solid-white (or orange Mac Mic) circular Mic + ⊞ + ↩ + ◫ + •••
+        // Right: Mic + Return + Hide + More
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             val micBg = when {
                 micPassthroughLive -> p.toneMicLive
@@ -1538,12 +1661,11 @@ private fun ClamshellAccessoryStrip(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Mic, contentDescription = "Mic", tint = micTint, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Mic, contentDescription = "Voice dictation", tint = micTint, modifier = Modifier.size(16.dp))
             }
 
-            ClamshellStripButton(Icons.Rounded.Apps, "Shortcuts", onToggleGrid)
             ClamshellStripButton(Icons.AutoMirrored.Rounded.KeyboardReturn, "Return", onReturnTap)
-            ClamshellStripButton(Icons.Rounded.ViewAgenda, "Trackpad", onToggleTrackpad)
+            ClamshellStripButton(Icons.Rounded.KeyboardArrowDown, "Hide keyboard", onToggleTrackpad)
             ClamshellStripButton(Icons.Rounded.MoreHoriz, "More", onOverflow)
         }
     }

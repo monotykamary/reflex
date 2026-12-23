@@ -39,6 +39,12 @@
 	<string>Reflex uses the microphone for on-device dictation and optional live Reflex Microphone passthrough to your Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Reflex transcribes speech on-device to type into your Mac or terminal agents.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>geist_mono.ttf</string>
+		<string>juliamono_symbols.ttf</string>
+		<string>nerd_symbols.ttf</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

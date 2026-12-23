@@ -72,9 +72,9 @@ public struct RemoteDesktopStageView: View {
                     regularPortraitLayout(size: size)
                 }
 
-                // Top-Right Borderless Status HUD (auto-yields on iPhone Duo where iOS 27.3 renders its native verticalBarEdge status pill!)
-                // No persistent top-left exit pill over macOS — Disconnect lives cleanly inside the hideable HUD!
-                if geo.verticalBarEdge == nil {
+                // Top-Right Borderless Status HUD ONLY in fullscreen landscape/unfolded/clamshell postures
+                // where the native iPhone status bar is hidden (prevents duplicate clock/battery overlap in portrait!).
+                if geo.verticalBarEdge == nil && posture != .regularPortrait && posture != .foldedCover {
                     VStack {
                         HStack {
                             Spacer()
@@ -103,6 +103,14 @@ public struct RemoteDesktopStageView: View {
                         .padding(.bottom, posture.showsThreeCapsuleHotbar ? 84 : 28)
                     }
                     .transition(.surface(reduce: reduce))
+                }
+            }
+            .onChange(of: store.activeDesktopURL, initial: true) { _, nextURL in
+                remote.streamURL = nextURL
+            }
+            .onChange(of: store.activeDesktop, initial: true) { _, nextDesktop in
+                if let nextDesktop {
+                    remote.desktop = nextDesktop
                 }
             }
             .onChange(of: posture, initial: true) { _, next in
@@ -242,13 +250,6 @@ public struct RemoteDesktopStageView: View {
                 }
             }
 
-            // Right-edge quiet 4x44pt vertical magnifier pill
-            HStack {
-                Spacer()
-                EdgeMagnifierPill(zoomScale: $remote.zoomScale, onReset: remote.resetZoom)
-            }
-            .frame(maxHeight: .infinity, alignment: .center)
-
             // Bottom floating stack: Zoom Scrubber (when zoomed > 1.02x) + KeyDeck Overlay OR 3-Capsule Hotbar
             VStack(spacing: 10) {
                 if remote.zoomScale > 1.02 {
@@ -303,8 +304,14 @@ public struct RemoteDesktopStageView: View {
                         .padding(.bottom, 12)
                         .transition(.surface(reduce: reduce))
                 } else if !remote.showKeyboard {
-                    // Compact middle pill above trackpad
+                    // Compact middle pill above trackpad (includes Back/Disconnect so user can always exit cleanly!)
                     HStack(spacing: 10) {
+                        Button(action: onExit) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .accessibilityLabel("Disconnect Remote Mac")
+                        Divider().frame(height: 14)
                         Button {
                             showPeekSheet = true
                         } label: {
@@ -374,15 +381,24 @@ public struct RemoteDesktopStageView: View {
         }
     }
 
-    // MARK: - Interactive Remote Desktop Canvas (Live WKWebView OR Demo Mac Canvas + Zoom/Screen-as-Trackpad)
+    // MARK: - Interactive Remote Desktop Canvas (Live WKWebView OR Demo Mac Canvas strictly when store.isDemoMode)
 
     private func desktopCanvasSurface(canvasSize: CGSize, screenAsTrackpad: Bool) -> some View {
-        ZStack {
+        let liveURL = store.activeDesktopURL ?? remote.streamURL
+        let pairedHost = URL(string: store.serverURLString)?.host ?? liveURL?.host
+        return ZStack {
             Group {
-                if !store.isDemoMode, let url = remote.streamURL {
-                    VoxlDesktopWebView(url: url, bearerToken: store.serverToken, remote: remote)
-                } else {
+                if store.isDemoMode {
                     DemoMacDesktopCanvas(remote: remote, keyDeck: keyDeck)
+                } else if let url = liveURL {
+                    VoxlDesktopWebView(
+                        url: url,
+                        bearerToken: store.serverToken,
+                        pairedOriginHost: pairedHost,
+                        remote: remote
+                    )
+                } else {
+                    liveConnectingPlaceholder
                 }
             }
             .scaleEffect(remote.zoomScale)
@@ -449,6 +465,47 @@ public struct RemoteDesktopStageView: View {
             }
         }
         .clipped()
+    }
+
+    private var liveConnectingPlaceholder: some View {
+        ZStack {
+            Color(hex: 0x0B0B0D)
+            VStack(spacing: 12) {
+                if let err = store.desktopLaunchError {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 26))
+                        .foregroundStyle(Tone.blocked)
+                    Text(err)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+                    HStack(spacing: 10) {
+                        Button("Retry") {
+                            store.launchDesktop(remote.desktop, readOnly: store.activeDesktopReadOnly)
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .frame(height: 36)
+                        .background(Tone.keyPressedGlow, in: Capsule())
+
+                        Button("Back", action: onExit)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 16)
+                            .frame(height: 36)
+                            .background(Color.white.opacity(0.12), in: Capsule())
+                    }
+                } else {
+                    ProgressView()
+                        .tint(.white)
+                    Text("Starting live stream on \(remote.desktop.name)…")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.82))
+                }
+            }
+        }
     }
 }
 

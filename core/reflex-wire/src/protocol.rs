@@ -243,6 +243,13 @@ pub struct TerminalGridSnapshot {
     pub ownership: TerminalOwnershipSnapshot,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct TerminalStepResult {
+    pub outbound_json: Vec<String>,
+    pub snapshot: TerminalGridSnapshot,
+}
+
 // ---------------------------------------------------------------------------
 // Reflex KeyDeck DTOs (Nimvo × Meniscus Spec Section 3)
 // ---------------------------------------------------------------------------

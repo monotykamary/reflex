@@ -2,42 +2,127 @@ import ReflexShared
 import SwiftTerm
 import SwiftUI
 import UIKit
+import zlib
 
-// Native SwiftTerm Terminal Screen wired to /ws/term + Reflex KeyDeck (Terminal Mode)
-// + lightweight optimistic echo + automatic 90° Clamshell split across the 14pt hinge dead zone!
-// Cohesive web/macOS parity: Back arrow, clickable title-switcher, real `HarnessLogoBadge`,
-// KeyDeck toggle button, and `•••` options (Theme, Font Size, Copy screen, Paste, Show on Mac, Close).
+// Native SwiftTerm Terminal Screen wired directly to the formally verified Rust
+// `TerminalSessionHandle` (`OptimisticEchoEngine` + `TerminalOwnership` + `vt100` mirror
+// + URL detection), bundled `GeistMono` → `JuliaMono` → `Nerd` font cascade,
+// cell-grid `echoOverlay` rendering, Mac-observer scaling (`scaleObserver`) +
+// `[Fit to phone]` takeover pill, all 8 web terminal themes + Auto, and KeyDeck.
+
+// MARK: - V1 Binary Frame Decoder (matches core/reflex-wire/src/protocol.rs TermPacketHeader)
+
+private enum TermV1FrameDecoder {
+    static let headerSize = 9
+
+    static func extractPayload(from frame: Data, streamV1: Bool) -> Data {
+        guard streamV1, frame.count >= headerSize else { return frame }
+        let flags = frame[frame.startIndex]
+        let compressed = (flags & 0x80) != 0
+        let payload = frame.subdata(in: (frame.startIndex + headerSize)..<frame.endIndex)
+        guard compressed else { return payload }
+        return gunzip(payload) ?? payload
+    }
+
+    static func gunzip(_ data: Data) -> Data? {
+        guard !data.isEmpty else { return Data() }
+        var stream = z_stream()
+        var status = inflateInit2_(&stream, 16 + MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+        guard status == Z_OK else { return nil }
+        defer { inflateEnd(&stream) }
+
+        var output = Data()
+        let chunkSize = 16_384
+        var buffer = [UInt8](repeating: 0, count: chunkSize)
+
+        let ok: Bool = data.withUnsafeBytes { rawPtr in
+            guard let base = rawPtr.bindMemory(to: Bytef.self).baseAddress else { return false }
+            stream.next_in = UnsafeMutablePointer(mutating: base)
+            stream.avail_in = uInt(data.count)
+
+            while true {
+                let written: Int = buffer.withUnsafeMutableBytes { outRaw in
+                    guard let outBase = outRaw.bindMemory(to: Bytef.self).baseAddress else { return 0 }
+                    stream.next_out = outBase
+                    stream.avail_out = uInt(chunkSize)
+                    status = inflate(&stream, Z_NO_FLUSH)
+                    return chunkSize - Int(stream.avail_out)
+                }
+                if written > 0 {
+                    output.append(contentsOf: buffer[0..<written])
+                }
+                if status == Z_STREAM_END {
+                    return true
+                }
+                if status != Z_OK {
+                    return false
+                }
+                if output.count > 16 * 1024 * 1024 {
+                    return false
+                }
+            }
+        }
+        return ok ? output : nil
+    }
+}
+
+// MARK: - MobileTerminalController (Backed by Rust TerminalSessionHandle)
 
 @MainActor
 public final class MobileTerminalController: ObservableObject {
     @Published public var connected = false
-    @Published public var ownerLabel: String = "owning"
-    @Published public var optimisticLine: String = ""
-    @Published public var cols: Int = 80
-    @Published public var rows: Int = 24
+    @Published public var echoOverlay: TerminalEchoOverlay? = nil
+    @Published public var ownership: TerminalOwnershipState = .initial
+    @Published public var urls: [TerminalUrlLink] = []
+    @Published public var scrollbackLen: Int = 0
+    @Published public var scrollOffset: Int = 0
+    @Published public var viewportCols: Int = 80
+    @Published public var viewportRows: Int = 24
+    @Published public var cellSize: CGSize = CGSize(width: 7.4, height: 15.5)
 
     public weak var terminalView: ReflexTerminalUIView?
+
+    private var rustSession: RustLiveTerminalSession?
     private var socket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
-    private var inputSeq: Int = 0
-    private var isDemoMode: Bool = true
-    private var demoInputBuffer: String = ""
+    private var echoTickTask: Task<Void, Never>?
+    private var streamV1Active = false
+    private var isDemoMode = true
+    private var demoInputBuffer = ""
+    private var activePane = ""
 
     public init() {}
 
     public func attach(pane: String, store: ReflexMobileStore) {
         detach()
+        activePane = pane
         isDemoMode = store.isDemoMode
+        streamV1Active = false
+
+        let session = RustLiveTerminalSession(
+            pane: pane,
+            cols: UInt16(max(20, viewportCols)),
+            rows: UInt16(max(5, viewportRows)),
+            isRemote: true
+        )
+        session.setOptimisticEchoEnabled(store.optimisticEchoEnabled)
+        rustSession = session
+        startEchoWatchdogLoop()
+
         if store.isDemoMode {
             connected = true
-            ownerLabel = "demo"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            let demoBytes = Data(DemoFixtures.demoTerminalTranscript.utf8)
+            if let step = try? session.handleBinaryFrame(demoBytes, nowMs: RustLiveTerminalSession.nowMs()) {
+                applyStep(step)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
                 self?.terminalView?.feed(text: DemoFixtures.demoTerminalTranscript)
+                self?.refreshMeasuredCellSize()
             }
             return
         }
 
-        guard let ws = store.makeTerminalSocket(pane: pane, cols: cols, rows: rows) else { return }
+        guard let ws = store.makeTerminalSocket(pane: pane, cols: viewportCols, rows: viewportRows) else { return }
         socket = ws
         ws.resume()
         connected = true
@@ -47,13 +132,12 @@ public final class MobileTerminalController: ObservableObject {
                 guard let self, let ws = self.socket else { return }
                 do {
                     let message = try await ws.receive()
+                    let now = RustLiveTerminalSession.nowMs()
                     switch message {
                     case .data(let bytes):
-                        self.optimisticLine = ""
-                        let arr = Array(bytes)
-                        self.terminalView?.feed(byteArray: arr[...])
+                        self.handleIncomingBinary(bytes, nowMs: now)
                     case .string(let text):
-                        self.handleJSONMessage(text)
+                        self.handleIncomingText(text, nowMs: now)
                     @unknown default:
                         break
                     }
@@ -68,82 +152,235 @@ public final class MobileTerminalController: ObservableObject {
     public func detach() {
         receiveTask?.cancel()
         receiveTask = nil
+        echoTickTask?.cancel()
+        echoTickTask = nil
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
+        rustSession = nil
+        streamV1Active = false
         connected = false
+        echoOverlay = nil
+        urls = []
+        scrollbackLen = 0
+        scrollOffset = 0
+        ownership = .initial
     }
 
-    public func sendBytes(_ text: String, optimisticEcho: Bool) {
+    public func setOptimisticEchoEnabled(_ enabled: Bool) {
+        guard let rustSession else { return }
+        rustSession.setOptimisticEchoEnabled(enabled)
+        applyStep(rustSession.snapshot())
+    }
+
+    public func setScrollOffset(_ offset: UInt32) {
+        guard let rustSession else { return }
+        rustSession.setScrollOffset(offset)
+        let snap = rustSession.snapshot()
+        scrollOffset = snap.scrollOffset
+        echoOverlay = snap.echoOverlay
+    }
+
+    public func sendBytes(_ text: String) {
+        guard !text.isEmpty else { return }
+        let now = RustLiveTerminalSession.nowMs()
+
         if isDemoMode {
-            handleDemoTerminalInput(text)
+            handleDemoTerminalInput(text, nowMs: now)
             return
         }
 
-        if optimisticEcho && !text.hasPrefix("\u{1B}") {
-            if text == "\r" || text == "\n" {
-                optimisticLine = ""
-            } else if text == "\u{7F}" {
-                if !optimisticLine.isEmpty { optimisticLine.removeLast() }
-            } else {
-                optimisticLine.append(text)
-            }
-        }
-
-        inputSeq += 1
-        let payload: [String: Any] = ["type": "input", "seq": inputSeq, "data": text]
-        if let data = try? JSONSerialization.data(withJSONObject: payload),
-           let str = String(data: data, encoding: .utf8) {
-            socket?.send(.string(str)) { _ in }
-        }
+        guard let rustSession else { return }
+        let step = rustSession.prepareInput(text, nowMs: now)
+        applyStep(step)
+        sendOutbound(step.outboundJson)
     }
 
     public func sendResize(cols: Int, rows: Int) {
-        self.cols = max(20, cols)
-        self.rows = max(8, rows)
-        guard !isDemoMode else { return }
-        let payload: [String: Any] = ["type": "resize", "cols": self.cols, "rows": self.rows]
-        if let data = try? JSONSerialization.data(withJSONObject: payload),
-           let str = String(data: data, encoding: .utf8) {
-            socket?.send(.string(str)) { _ in }
+        let clampedCols = max(20, min(400, cols))
+        let clampedRows = max(5, min(200, rows))
+        viewportCols = clampedCols
+        viewportRows = clampedRows
+        refreshMeasuredCellSize()
+
+        guard !isDemoMode, let rustSession else { return }
+        if let json = rustSession.requestResizeJson(cols: UInt16(clampedCols), rows: UInt16(clampedRows)) {
+            sendOutbound([json])
+            applyStep(rustSession.snapshot())
         }
     }
 
-    private func handleJSONMessage(_ raw: String) {
-        guard let data = raw.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let type = json["type"] as? String else { return }
-        if type == "state", let mode = json["mode"] as? String {
-            ownerLabel = mode
+    public func requestTakeover() {
+        guard !isDemoMode, let rustSession else { return }
+        if let json = rustSession.requestTakeoverJson(cols: UInt16(max(20, viewportCols)), rows: UInt16(max(5, viewportRows))) {
+            sendOutbound([json])
+            applyStep(rustSession.snapshot())
         }
     }
 
-    private func handleDemoTerminalInput(_ text: String) {
-        guard let tv = terminalView else { return }
+    public func requestRelease() {
+        guard !isDemoMode, let rustSession else { return }
+        if let json = rustSession.requestReleaseJson() {
+            sendOutbound([json])
+            applyStep(rustSession.snapshot())
+        }
+    }
+
+    public func refreshMeasuredCellSize() {
+        if let tv = terminalView {
+            let measured = tv.measuredCellSize()
+            if measured.width > 1 && measured.height > 1 {
+                cellSize = measured
+            }
+        }
+    }
+
+    public func urlAt(point: CGPoint) -> URL? {
+        guard cellSize.width > 0, cellSize.height > 0, !urls.isEmpty else { return nil }
+        let row = Int(floor(point.y / cellSize.height))
+        let col = Int(floor(point.x / cellSize.width))
+        if let match = urls.first(where: { $0.row == row && col >= $0.startCol && col < $0.endCol }),
+           let parsed = URL(string: match.url) {
+            return parsed
+        }
+        return nil
+    }
+
+    // MARK: - Incoming Frame Routing via Rust TerminalSessionHandle
+
+    private func handleIncomingText(_ raw: String, nowMs: UInt64) {
+        guard let rustSession else { return }
+
+        if let data = raw.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let type = json["type"] as? String {
+            switch type {
+            case "stream":
+                if (json["version"] as? Int) == 1 {
+                    streamV1Active = true
+                }
+            case "replay-start":
+                terminalView?.feed(text: "\u{1B}c")
+            case "data":
+                if let text = json["data"] as? String, !text.isEmpty {
+                    terminalView?.feed(text: text)
+                }
+            case "closed":
+                connected = false
+            default:
+                break
+            }
+        }
+
+        if let step = try? rustSession.handleTextFrame(raw, nowMs: nowMs) {
+            sendOutbound(step.outboundJson)
+            applyStep(step)
+            // Keep Rust vt100 & server PTY dimensions aligned with SwiftTerm's measured viewport
+            if step.ownership.owns && !step.ownership.inReplay,
+               viewportCols >= 20, viewportRows >= 5,
+               (step.ownership.ptyCols != viewportCols || step.ownership.ptyRows != viewportRows) {
+                if let resizeJson = rustSession.requestResizeJson(cols: UInt16(viewportCols), rows: UInt16(viewportRows)) {
+                    sendOutbound([resizeJson])
+                    applyStep(rustSession.snapshot())
+                }
+            }
+        }
+    }
+
+    private func handleIncomingBinary(_ bytes: Data, nowMs: UInt64) {
+        guard let rustSession else { return }
+
+        let decodedPayload = TermV1FrameDecoder.extractPayload(from: bytes, streamV1: streamV1Active)
+        if !decodedPayload.isEmpty {
+            let arr = Array(decodedPayload)
+            terminalView?.feed(byteArray: arr[...])
+            refreshMeasuredCellSize()
+        }
+
+        if let step = try? rustSession.handleBinaryFrame(bytes, nowMs: nowMs) {
+            sendOutbound(step.outboundJson)
+            applyStep(step)
+        }
+    }
+
+    private func sendOutbound(_ messages: [String]) {
+        guard let socket else { return }
+        for msg in messages where !msg.isEmpty {
+            socket.send(.string(msg)) { _ in }
+        }
+    }
+
+    private func applyStep(_ step: TerminalEngineStep) {
+        echoOverlay = step.echoOverlay
+        ownership = step.ownership
+        urls = step.urls
+        scrollbackLen = step.scrollbackLen
+        scrollOffset = step.scrollOffset
+    }
+
+    private func startEchoWatchdogLoop() {
+        echoTickTask?.cancel()
+        echoTickTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let self, let rustSession = self.rustSession else { return }
+                let step = rustSession.tickEcho(nowMs: RustLiveTerminalSession.nowMs())
+                if self.echoOverlay != step.echoOverlay {
+                    self.echoOverlay = step.echoOverlay
+                }
+            }
+        }
+    }
+
+    // MARK: - Demo Mode Input (still exercises live Rust OptimisticEchoEngine!)
+
+    private func handleDemoTerminalInput(_ text: String, nowMs: UInt64) {
+        guard let rustSession else { return }
+        let prepared = rustSession.prepareInput(text, nowMs: nowMs)
+        applyStep(prepared)
+
+        let echoBytes: Data
         if text == "\r" || text == "\n" {
-            tv.feed(text: "\r\n")
             let cmd = demoInputBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
             demoInputBuffer = ""
             if cmd == "/clear" {
-                tv.feed(text: "\u{1B}[2J\u{1B}[H\u{1B}[38;2;122;162;247m❯\u{1B}[0m ")
+                echoBytes = Data("\u{1B}[2J\u{1B}[H\u{1B}[38;2;122;162;247m❯\u{1B}[0m ".utf8)
             } else if !cmd.isEmpty {
-                tv.feed(text: "\u{1B}[38;2;158;206;106m✓\u{1B}[0m Running \u{1B}[1m\(cmd)\u{1B}[0m on Mac Studio…\r\n\u{1B}[38;2;122;162;247m❯\u{1B}[0m ")
+                echoBytes = Data("\r\n\u{1B}[38;2;158;206;106m✓\u{1B}[0m Running \u{1B}[1m\(cmd)\u{1B}[0m on mini…\r\n\u{1B}[38;2;122;162;247m❯\u{1B}[0m ".utf8)
             } else {
-                tv.feed(text: "\u{1B}[38;2;122;162;247m❯\u{1B}[0m ")
+                echoBytes = Data("\r\n\u{1B}[38;2;122;162;247m❯\u{1B}[0m ".utf8)
             }
         } else if text == "\u{7F}" {
             if !demoInputBuffer.isEmpty {
                 demoInputBuffer.removeLast()
-                tv.feed(text: "\u{08} \u{08}")
+                echoBytes = Data("\u{08} \u{08}".utf8)
+            } else {
+                echoBytes = Data()
             }
         } else if text == "\u{03}" {
             demoInputBuffer = ""
-            tv.feed(text: "^C\r\n\u{1B}[38;2;122;162;247m❯\u{1B}[0m ")
+            echoBytes = Data("^C\r\n\u{1B}[38;2;122;162;247m❯\u{1B}[0m ".utf8)
         } else if !text.hasPrefix("\u{1B}") {
             demoInputBuffer.append(text)
-            tv.feed(text: text)
+            echoBytes = Data(text.utf8)
+        } else {
+            echoBytes = Data()
+        }
+
+        // Brief realistic delay so the Rust cell-grid echo overlay is visible and reconciles cleanly
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.085) { [weak self] in
+            guard let self, let rustSession = self.rustSession else { return }
+            if !echoBytes.isEmpty {
+                let arr = Array(echoBytes)
+                self.terminalView?.feed(byteArray: arr[...])
+                if let step = try? rustSession.handleBinaryFrame(echoBytes, nowMs: RustLiveTerminalSession.nowMs()) {
+                    self.applyStep(step)
+                }
+            }
         }
     }
 }
+
+// MARK: - NativeTerminalScreen
 
 public struct NativeTerminalScreen: View {
     public let agent: AgentInfo
@@ -189,15 +426,17 @@ public struct NativeTerminalScreen: View {
         store.state.railAgents.first(where: { $0.pane == agent.pane }) ?? agent
     }
 
+    private var isObservingMac: Bool {
+        controller.ownership.macOpen && !controller.ownership.owns
+    }
+
     public var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
             VStack(spacing: 0) {
-                // Cohesive Terminal Top Header (Back, HarnessLogoBadge, Clickable Switcher, KeyDeck toggle, ••• Menu)
                 terminalHeader
 
                 if isClamshell {
-                    // 90° Clamshell Terminal Laptop: Top SwiftTerm + 14pt Hinge Dead Zone + Bottom 6-Row KeyDeck
                     let dead = max(MeniscusMetrics.hingeCreaseDeadZone, geo.hingeCreaseHeight)
                     let topH = max(120, geo.clamshellTopHeight - 48)
                     let bottomH = max(180, size.height - topH - 48 - dead)
@@ -259,17 +498,28 @@ public struct NativeTerminalScreen: View {
             sessionSwitcherSheet
         }
         .onAppear {
+            ReflexTerminalFonts.registerBundledFontsIfNeeded()
             keyDeck.frontmostApp = .claudeTerminal
             controller.attach(pane: agent.pane, store: store)
         }
         .onChange(of: agent.pane) { _, newPane in
             controller.attach(pane: newPane, store: store)
         }
+        .onChange(of: store.optimisticEchoEnabled) { _, enabled in
+            controller.setOptimisticEchoEnabled(enabled)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("reflex.e2e.termType"))) { note in
+            if let text = note.userInfo?["text"] as? String {
+                controller.sendBytes(text)
+            }
+        }
         .onDisappear {
             toastTask?.cancel()
             controller.detach()
         }
     }
+
+    // MARK: - Header
 
     private var terminalHeader: some View {
         let fg: SwiftUI.Color = isLightTheme ? SwiftUI.Color(hex: 0x1E2333) : .white
@@ -292,7 +542,6 @@ public struct NativeTerminalScreen: View {
                 .accessibilityLabel("Back to Agents")
             }
 
-            // Clickable title-switcher button (mirrors web sTitleBtn + sSwitcher)
             Button {
                 MeniscusHaptics.shared.keyTap()
                 showSwitcher = true
@@ -331,7 +580,6 @@ public struct NativeTerminalScreen: View {
             }
             .buttonStyle(.plain)
 
-            // KeyDeck toggle button right in header (mirrors web sKbdBtn)
             if !isClamshell {
                 Button {
                     MeniscusHaptics.shared.keyTap()
@@ -352,35 +600,61 @@ public struct NativeTerminalScreen: View {
                 .accessibilityLabel(showKeyDeck ? "Hide KeyDeck" : "Show KeyDeck")
             }
 
-            // ••• Terminal Options Menu (mirrors web sMenu: Theme, Font size, Copy screen, Paste, Show on Mac, Close)
             Menu {
                 Menu("Theme") {
                     Button {
-                        store.followSystemTerminalTheme = true
+                        store.selectTerminalTheme(named: ReflexTerminalThemes.autoName)
                     } label: {
-                        Label("Follow System", systemImage: store.followSystemTerminalTheme ? "checkmark" : "circle.lefthalf.filled")
+                        Label("Auto", systemImage: store.terminalThemeName == ReflexTerminalThemes.autoName ? "checkmark" : "circle.lefthalf.filled")
                     }
                     Divider()
-                    ForEach(TermTheme.builtIn) { theme in
+                    ForEach(ReflexTerminalThemes.allThemes) { theme in
                         Button {
-                            store.followSystemTerminalTheme = false
-                            store.selectedTheme = theme
+                            store.selectTerminalTheme(named: theme.name)
                         } label: {
-                            Label(theme.name, systemImage: (!store.followSystemTerminalTheme && store.selectedTheme.name == theme.name) ? "checkmark" : "paintpalette")
+                            Label(
+                                theme.name,
+                                systemImage: store.terminalThemeName == theme.name ? "checkmark" : "paintpalette"
+                            )
                         }
                     }
                 }
 
                 Menu("Font Size (\(Int(store.terminalFontSize.rounded()))pt)") {
                     Button {
-                        store.terminalFontSize = max(9.5, store.terminalFontSize - 1.0)
+                        store.terminalFontSize = max(9.0, store.terminalFontSize - 1.0)
                     } label: {
-                        Label("Smaller", systemImage: "textformat.size.smaller")
+                        Label("Smaller (−)", systemImage: "textformat.size.smaller")
                     }
                     Button {
-                        store.terminalFontSize = min(20.0, store.terminalFontSize + 1.0)
+                        store.terminalFontSize = min(22.0, store.terminalFontSize + 1.0)
                     } label: {
-                        Label("Larger", systemImage: "textformat.size.larger")
+                        Label("Larger (+)", systemImage: "textformat.size.larger")
+                    }
+                }
+
+                Toggle(isOn: $store.scaleObserver) {
+                    Label("Scale Mac-sized Terminal", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+
+                if controller.ownership.macOpen && controller.ownership.owns {
+                    Button {
+                        controller.requestRelease()
+                        showToast("Released size to Mac")
+                    } label: {
+                        Label("Release Size to Mac", systemImage: "macwindow.on.rectangle")
+                    }
+                }
+
+                if !controller.urls.isEmpty {
+                    Menu("Open Link (\(controller.urls.count))") {
+                        ForEach(controller.urls) { link in
+                            Button(link.url) {
+                                if let parsed = URL(string: link.url) {
+                                    UIApplication.shared.open(parsed)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -426,6 +700,128 @@ public struct NativeTerminalScreen: View {
         .frame(height: 48)
         .background(headerBg)
     }
+
+    // MARK: - Terminal Canvas + Exact Cell-Grid Echo Overlay + Mac Observer Scaling
+
+    private var terminalCanvas: some View {
+        GeometryReader { geo in
+            let ptyCols = max(20, controller.ownership.ptyCols)
+            let ptyRows = max(5, controller.ownership.ptyRows)
+            let baseCellW = max(5.0, controller.cellSize.width)
+            let baseCellH = max(10.0, controller.cellSize.height)
+            let macContentWidth = CGFloat(ptyCols) * baseCellW
+            let macContentHeight = CGFloat(ptyRows) * baseCellH
+            let needsMacFit = isObservingMac && macContentWidth > geo.size.width + 4
+
+            ZStack(alignment: .topLeading) {
+                if needsMacFit && store.scaleObserver {
+                    // Scale wider Mac-sized PTY cleanly into phone viewport without taking its size
+                    let scale = min(1.0, geo.size.width / max(1, macContentWidth))
+                    let scaledH = max(geo.size.height, macContentHeight * scale)
+                    terminalGridWithOverlay(width: macContentWidth, height: max(geo.size.height / scale, macContentHeight))
+                        .scaleEffect(scale, anchor: .topLeading)
+                        .frame(width: geo.size.width, height: min(geo.size.height, scaledH), alignment: .topLeading)
+                        .clipped()
+                } else if needsMacFit && !store.scaleObserver {
+                    // Pan 1:1 horizontally across the Mac-sized terminal
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        terminalGridWithOverlay(width: macContentWidth, height: geo.size.height)
+                    }
+                    .horizontalEdgeFade(width: 20)
+                } else {
+                    terminalGridWithOverlay(width: geo.size.width, height: geo.size.height)
+                }
+
+                // Floating "Mac · C×R [Fit to phone]" observer pill when viewing a Mac-owned PTY
+                if isObservingMac {
+                    VStack {
+                        HStack(spacing: 8) {
+                            Image(systemName: "desktopcomputer")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Tone.remote)
+                            Text("Mac · \(ptyCols)×\(ptyRows)")
+                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white)
+                            Button {
+                                MeniscusHaptics.shared.modifierToggle()
+                                controller.requestTakeover()
+                                showToast("Fitted terminal to phone")
+                            } label: {
+                                Text("Fit to phone")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 9)
+                                    .frame(height: 24)
+                                    .background(Tone.keyPressedGlow, in: Capsule())
+                            }
+                            .buttonStyle(Pressable())
+                        }
+                        .padding(.leading, 11)
+                        .padding(.trailing, 5)
+                        .frame(height: 32)
+                        .meniscusGlassCapsule(tint: Color.black.opacity(0.55))
+                        .padding(.top, 8)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                // Subtle top toast feedback (Copy screen, Paste, Show on Mac, Fit to phone)
+                if let toastText {
+                    VStack {
+                        Text(toastText)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .meniscusGlassCapsule(tint: Color.black.opacity(0.55))
+                            .padding(.top, isObservingMac ? 46 : 8)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .allowsHitTesting(false)
+                }
+            }
+            .animation(Motion.micro, value: toastText)
+            .animation(Motion.micro, value: isObservingMac)
+        }
+    }
+
+    private func terminalGridWithOverlay(width: CGFloat, height: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            SwiftTermUIViewRepresentable(
+                theme: activeTheme,
+                fontSize: store.terminalFontSize,
+                controller: controller
+            )
+            .frame(width: width, height: height)
+
+            // Exact cell-grid Rust OptimisticEchoEngine overlay (ZERO floating bottom pill!)
+            if store.optimisticEchoEnabled,
+               let overlay = controller.echoOverlay,
+               !overlay.suppressed {
+                EchoOverlayCellView(
+                    overlay: overlay,
+                    cellSize: controller.cellSize,
+                    fontSize: store.terminalFontSize,
+                    theme: activeTheme
+                )
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .onTapGesture { location in
+            if let url = controller.urlAt(point: location) {
+                MeniscusHaptics.shared.keyTap()
+                UIApplication.shared.open(url)
+            }
+        }
+    }
+
+    // MARK: - Session Switcher
 
     private var sessionSwitcherSheet: some View {
         let nodes = AgentTreeBuilder.build(from: store.state.railAgents)
@@ -502,51 +898,7 @@ public struct NativeTerminalScreen: View {
         .presentationDetents([.medium, .large])
     }
 
-    private var terminalCanvas: some View {
-        ZStack {
-            SwiftTermUIViewRepresentable(
-                theme: activeTheme,
-                fontSize: store.terminalFontSize,
-                controller: controller,
-                optimisticEcho: store.optimisticEchoEnabled
-            )
-
-            // Subtle top toast feedback (Copy screen, Paste, Show on Mac)
-            if let toastText {
-                VStack {
-                    Text(toastText)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .meniscusGlassCapsule(tint: Color.black.opacity(0.45))
-                        .padding(.top, 8)
-                    Spacer()
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-                .allowsHitTesting(false)
-            }
-
-            // Subtle optimistic echo pill when typing on high-latency remote links
-            if store.optimisticEchoEnabled && !controller.optimisticLine.isEmpty {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Text(controller.optimisticLine)
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .meniscusGlassCapsule(tint: Tone.working.opacity(0.28))
-                            .padding(10)
-                        Spacer()
-                    }
-                }
-                .allowsHitTesting(false)
-            }
-        }
-        .animation(Motion.micro, value: toastText)
-    }
+    // MARK: - Actions
 
     private func copyScreen() {
         MeniscusHaptics.shared.keyTap()
@@ -567,7 +919,7 @@ public struct NativeTerminalScreen: View {
             return
         }
         MeniscusHaptics.shared.keyTap()
-        controller.sendBytes(text, optimisticEcho: false)
+        controller.sendBytes(text)
         showToast("Pasted from clipboard")
     }
 
@@ -585,14 +937,69 @@ public struct NativeTerminalScreen: View {
     private func handleTerminalKeyDeck(_ event: KeyDeckOutputEvent) {
         switch event {
         case .terminalBytes(let bytes):
-            controller.sendBytes(bytes, optimisticEcho: store.optimisticEchoEnabled)
+            controller.sendBytes(bytes)
         case .commitDictationText(let text, let pressReturn):
-            controller.sendBytes(text + (pressReturn ? "\r" : ""), optimisticEcho: store.optimisticEchoEnabled)
+            controller.sendBytes(text + (pressReturn ? "\r" : ""))
         case .dismissKeyboard, .switchToTrackpad:
             withAnimation(Motion.pick(Motion.exit, reduce: reduce)) { showKeyDeck = false }
         case .desktopKey, .desktopMedia:
             break
         }
+    }
+}
+
+// MARK: - Exact Cell-Grid Optimistic Echo Overlay View
+
+private struct EchoOverlayCellView: View {
+    let overlay: TerminalEchoOverlay
+    let cellSize: CGSize
+    let fontSize: Double
+    let theme: TermTheme
+
+    var body: some View {
+        let cellW = max(5.0, cellSize.width)
+        let cellH = max(10.0, cellSize.height)
+        let originX = CGFloat(overlay.col) * cellW
+        let originY = CGFloat(overlay.row) * cellH
+        let spanCols = max(overlay.clearCols, overlay.text.count + (overlay.showCaret ? 1 : 0))
+        let clearWidth = CGFloat(max(1, spanCols)) * cellW
+        let bg = Color(hex: overlay.bgHex ?? theme.background)
+        let fg = Color(hex: theme.foreground)
+        let caretColor = Color(hex: theme.cursor)
+
+        ZStack(alignment: .topLeading) {
+            // Erase background for predicted & backspaced columns
+            Rectangle()
+                .fill(bg)
+                .frame(width: clearWidth, height: cellH)
+
+            // Predicted characters aligned directly to terminal cell columns
+            if !overlay.text.isEmpty {
+                HStack(spacing: 0) {
+                    ForEach(Array(overlay.text.enumerated()), id: \.offset) { _, ch in
+                        Text(String(ch))
+                            .font(Font(ReflexTerminalFonts.monoFont(size: CGFloat(fontSize), weight: .regular)))
+                            .foregroundStyle(fg.opacity(0.92))
+                            .frame(width: cellW, height: cellH, alignment: .leading)
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    Rectangle()
+                        .fill(Tone.working.opacity(0.45))
+                        .frame(width: CGFloat(overlay.text.count) * cellW, height: 1)
+                }
+            }
+
+            // Caret at end of predicted span
+            if overlay.showCaret {
+                Rectangle()
+                    .fill(caretColor.opacity(0.88))
+                    .frame(width: max(2.0, min(cellW, 7.0)), height: cellH)
+                    .offset(x: CGFloat(overlay.text.count) * cellW)
+            }
+        }
+        .offset(x: originX, y: originY)
+        .accessibilityIdentifier("terminal-echo-overlay")
     }
 }
 
@@ -602,16 +1009,27 @@ public final class ReflexTerminalUIView: SwiftTerm.TerminalView {
     /// Suppress system software keyboard so Reflex KeyDeck owns the bottom glass tray.
     public var allowSystemSoftKeyboard = false
     public override var canBecomeFirstResponder: Bool { allowSystemSoftKeyboard }
+
+    public func measuredCellSize() -> CGSize {
+        // Exact match with SwiftTerm's AppleTerminalView.computeFontDimensions():
+        // ceil(CTFontGetAscent + CTFontGetDescent + CTFontGetLeading) and single-cell "W" width.
+        let f = font
+        let ct = f as CTFont
+        let h = ceil(CTFontGetAscent(ct) + CTFontGetDescent(ct) + CTFontGetLeading(ct))
+        let attr = NSAttributedString(string: "W", attributes: [.font: f])
+        let line = CTLineCreateWithAttributedString(attr)
+        let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        return CGSize(width: max(5, w), height: max(10, h))
+    }
 }
 
 private struct SwiftTermUIViewRepresentable: UIViewRepresentable {
     let theme: TermTheme
     let fontSize: Double
     let controller: MobileTerminalController
-    let optimisticEcho: Bool
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(controller: controller, optimisticEcho: optimisticEcho)
+        Coordinator(controller: controller)
     }
 
     func makeUIView(context: Context) -> ReflexTerminalUIView {
@@ -620,16 +1038,22 @@ private struct SwiftTermUIViewRepresentable: UIViewRepresentable {
         tv.inputAccessoryView = nil
         applyTheme(theme, fontSize: fontSize, to: tv)
         controller.terminalView = tv
+        controller.refreshMeasuredCellSize()
         return tv
     }
 
     func updateUIView(_ uiView: ReflexTerminalUIView, context: Context) {
-        context.coordinator.optimisticEcho = optimisticEcho
         applyTheme(theme, fontSize: fontSize, to: uiView)
+        Task { @MainActor in
+            controller.refreshMeasuredCellSize()
+        }
     }
 
     private func applyTheme(_ t: TermTheme, fontSize: Double, to tv: ReflexTerminalUIView) {
-        tv.font = UIFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
+        let cascaded = ReflexTerminalFonts.monoFont(size: CGFloat(fontSize), weight: .regular)
+        if tv.font != cascaded {
+            tv.font = cascaded
+        }
         tv.nativeBackgroundColor = uiColor(hex: t.background)
         tv.nativeForegroundColor = uiColor(hex: t.foreground)
         tv.caretColor = uiColor(hex: t.cursor)
@@ -650,11 +1074,9 @@ private struct SwiftTermUIViewRepresentable: UIViewRepresentable {
 
     final class Coordinator: NSObject, TerminalViewDelegate {
         let controller: MobileTerminalController
-        var optimisticEcho: Bool
 
-        init(controller: MobileTerminalController, optimisticEcho: Bool) {
+        init(controller: MobileTerminalController) {
             self.controller = controller
-            self.optimisticEcho = optimisticEcho
         }
 
         func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
@@ -669,22 +1091,30 @@ private struct SwiftTermUIViewRepresentable: UIViewRepresentable {
         func send(source: TerminalView, data: ArraySlice<UInt8>) {
             if let s = String(bytes: data, encoding: .utf8) {
                 Task { @MainActor in
-                    controller.sendBytes(s, optimisticEcho: optimisticEcho)
+                    controller.sendBytes(s)
                 }
             }
         }
 
-        func scrolled(source: TerminalView, position: Double) {}
+        func scrolled(source: TerminalView, position: Double) {
+            Task { @MainActor in
+                let offset = UInt32(max(0, Int(((1.0 - position) * 200.0).rounded())))
+                controller.setScrollOffset(position >= 0.999 ? 0 : offset)
+            }
+        }
+
         func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
             if let url = URL(string: link) {
                 Task { @MainActor in UIApplication.shared.open(url) }
             }
         }
+
         func clipboardCopy(source: TerminalView, content: Data) {
             if let s = String(data: content, encoding: .utf8) {
                 UIPasteboard.general.string = s
             }
         }
+
         func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     }
 }

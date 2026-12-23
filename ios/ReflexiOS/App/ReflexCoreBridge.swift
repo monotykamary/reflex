@@ -108,6 +108,334 @@ public struct RustRemoteControlState: Equatable, Sendable {
     public let dictationDraft: String
 }
 
+public struct TerminalEchoOverlay: Equatable, Sendable {
+    public let row: Int
+    public let col: Int
+    public let text: String
+    public let clearCols: Int
+    public let showCaret: Bool
+    public let bgHex: String?
+    public let suppressed: Bool
+
+    public init(row: Int, col: Int, text: String, clearCols: Int, showCaret: Bool, bgHex: String?, suppressed: Bool) {
+        self.row = row
+        self.col = col
+        self.text = text
+        self.clearCols = clearCols
+        self.showCaret = showCaret
+        self.bgHex = bgHex
+        self.suppressed = suppressed
+    }
+}
+
+public struct TerminalOwnershipState: Equatable, Sendable {
+    public let connected: Bool
+    public let owns: Bool
+    public let observingOther: Bool
+    public let inReplay: Bool
+    public let macOpen: Bool
+    public let gen: UInt64
+    public let ptyCols: Int
+    public let ptyRows: Int
+    public let resizesSent: UInt64
+
+    public static let initial = TerminalOwnershipState(
+        connected: false,
+        owns: true,
+        observingOther: false,
+        inReplay: false,
+        macOpen: false,
+        gen: 0,
+        ptyCols: 80,
+        ptyRows: 24,
+        resizesSent: 0
+    )
+
+    public init(
+        connected: Bool,
+        owns: Bool,
+        observingOther: Bool,
+        inReplay: Bool,
+        macOpen: Bool,
+        gen: UInt64,
+        ptyCols: Int,
+        ptyRows: Int,
+        resizesSent: UInt64
+    ) {
+        self.connected = connected
+        self.owns = owns
+        self.observingOther = observingOther
+        self.inReplay = inReplay
+        self.macOpen = macOpen
+        self.gen = gen
+        self.ptyCols = ptyCols
+        self.ptyRows = ptyRows
+        self.resizesSent = resizesSent
+    }
+}
+
+public struct TerminalUrlLink: Equatable, Hashable, Identifiable, Sendable {
+    public let row: Int
+    public let startCol: Int
+    public let endCol: Int
+    public let url: String
+
+    public var id: String { "\(row):\(startCol)-\(endCol):\(url)" }
+
+    public init(row: Int, startCol: Int, endCol: Int, url: String) {
+        self.row = row
+        self.startCol = startCol
+        self.endCol = endCol
+        self.url = url
+    }
+}
+
+public struct TerminalEngineStep: Equatable, Sendable {
+    public let outboundJson: [String]
+    public let pane: String
+    public let cols: Int
+    public let rows: Int
+    public let cursorRow: Int
+    public let cursorCol: Int
+    public let cursorVisible: Bool
+    public let alternateScreen: Bool
+    public let title: String
+    public let scrollbackLen: Int
+    public let scrollOffset: Int
+    public let echoOverlay: TerminalEchoOverlay?
+    public let ownership: TerminalOwnershipState
+    public let urls: [TerminalUrlLink]
+    public let textLines: [String]
+}
+
+/// Live session wrapper around the formally verified Rust `TerminalSessionHandle`
+/// (`OptimisticEchoEngine` + `TerminalOwnership` + `vt100` grid + URL matcher).
+public final class RustLiveTerminalSession: @unchecked Sendable {
+    private let lock = NSLock()
+    public let pane: String
+    public let isRustBacked: Bool
+
+    #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+    private let handle: ReflexRustCore.TerminalSessionHandle
+    #else
+    private var fallbackCols: Int
+    private var fallbackRows: Int
+    private var fallbackSeq: Int = 0
+    private var fallbackEchoEnabled: Bool = true
+    private var fallbackScrollOffset: Int = 0
+    private var fallbackOwnership: TerminalOwnershipState = .initial
+    #endif
+
+    public init(pane: String, cols: UInt16 = 80, rows: UInt16 = 24, isRemote: Bool = true) {
+        self.pane = pane
+        #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+        self.isRustBacked = true
+        self.handle = ReflexRustCore.TerminalSessionHandle.newOffline(
+            pane: pane,
+            cols: max(20, cols),
+            rows: max(5, rows),
+            isRemote: isRemote
+        )
+        #else
+        self.isRustBacked = false
+        self.fallbackCols = max(20, Int(cols))
+        self.fallbackRows = max(5, Int(rows))
+        #endif
+    }
+
+    public func handleTextFrame(_ raw: String, nowMs: UInt64 = RustLiveTerminalSession.nowMs()) throws -> TerminalEngineStep {
+        lock.lock()
+        defer { lock.unlock() }
+        #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+        let res = try handle.handleTextFrame(raw: raw, nowMs: nowMs)
+        return Self.convertStep(res)
+        #else
+        return fallbackStep(outbound: [])
+        #endif
+    }
+
+    public func handleBinaryFrame(_ frame: Data, nowMs: UInt64 = RustLiveTerminalSession.nowMs()) throws -> TerminalEngineStep {
+        lock.lock()
+        defer { lock.unlock() }
+        #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+        let res = try handle.handleBinaryFrame(frame: frame, nowMs: nowMs)
+        return Self.convertStep(res)
+        #else
+        return fallbackStep(outbound: [])
+        #endif
+    }
+
+    public func prepareInput(_ text: String, nowMs: UInt64 = RustLiveTerminalSession.nowMs()) -> TerminalEngineStep {
+        lock.lock()
+        defer { lock.unlock() }
+        #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+        let res = handle.prepareInput(text: text, nowMs: nowMs)
+        return Self.convertStep(res)
+        #else
+        fallbackSeq += 1
+        let payload: [String: Any] = ["type": "input", "data": text, "seq": fallbackSeq]
+        let json = (try? JSONSerialization.data(withJSONObject: payload)).flatMap { String(data: $0, encoding: .utf8) }
+        return fallbackStep(outbound: json.map { [$0] } ?? [])
+        #endif
+    }
+
+    public func requestTakeoverJson(cols: UInt16, rows: UInt16) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+        return handle.requestTakeoverJson(cols: max(20, cols), rows: max(5, rows))
+        #else
+        return "{\"type\":\"take\",\"cols\":\(max(20, cols)),\"rows\":\(max(5, rows))}"
+        #endif
+    }
+
+    public func requestReleaseJson() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+        return handle.requestReleaseJson()
+        #else
+        return "{\"type\":\"release\"}"
+        #endif
+    }
+
+    public func requestResizeJson(cols: UInt16, rows: UInt16) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+        return handle.requestResizeJson(cols: max(20, cols), rows: max(5, rows))
+        #else
+        fallbackCols = max(20, Int(cols))
+        fallbackRows = max(5, Int(rows))
+        return "{\"type\":\"resize\",\"cols\":\(fallbackCols),\"rows\":\(fallbackRows)}"
+        #endif
+    }
+
+    public func tickEcho(nowMs: UInt64 = RustLiveTerminalSession.nowMs()) -> TerminalEngineStep {
+        lock.lock()
+        defer { lock.unlock() }
+        #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+        let snap = handle.tickEcho(nowMs: nowMs)
+        return Self.convertSnapshot(snap, outbound: [])
+        #else
+        return fallbackStep(outbound: [])
+        #endif
+    }
+
+    public func setOptimisticEchoEnabled(_ enabled: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+        handle.setOptimisticEchoEnabled(enabled: enabled)
+        #else
+        fallbackEchoEnabled = enabled
+        #endif
+    }
+
+    public func setScrollOffset(_ offset: UInt32) {
+        lock.lock()
+        defer { lock.unlock() }
+        #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+        handle.setScrollOffset(offset: offset)
+        #else
+        fallbackScrollOffset = Int(offset)
+        #endif
+    }
+
+    public func snapshot() -> TerminalEngineStep {
+        lock.lock()
+        defer { lock.unlock() }
+        #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+        return Self.convertSnapshot(handle.snapshot(), outbound: [])
+        #else
+        return fallbackStep(outbound: [])
+        #endif
+    }
+
+    public static func nowMs() -> UInt64 {
+        UInt64(max(0, Date().timeIntervalSince1970 * 1000))
+    }
+
+    #if canImport(reflex_clientFFI) && canImport(ReflexRustCore)
+    private static func convertStep(_ step: ReflexRustCore.TerminalStepResult) -> TerminalEngineStep {
+        convertSnapshot(step.snapshot, outbound: step.outboundJson)
+    }
+
+    private static func convertSnapshot(_ snap: ReflexRustCore.TerminalGridSnapshot, outbound: [String]) -> TerminalEngineStep {
+        let echo = snap.echoOverlay.map { ov in
+            TerminalEchoOverlay(
+                row: Int(ov.row),
+                col: Int(ov.col),
+                text: ov.text,
+                clearCols: Int(ov.clearCols),
+                showCaret: ov.showCaret,
+                bgHex: ov.bgHex,
+                suppressed: ov.suppressed
+            )
+        }
+        let own = snap.ownership
+        let ownership = TerminalOwnershipState(
+            connected: own.connected,
+            owns: own.owns,
+            observingOther: own.observingOther,
+            inReplay: own.inReplay,
+            macOpen: own.macOpen,
+            gen: own.gen,
+            ptyCols: Int(own.ptyCols),
+            ptyRows: Int(own.ptyRows),
+            resizesSent: own.resizesSent
+        )
+        let urls = snap.urls.map {
+            TerminalUrlLink(row: Int($0.row), startCol: Int($0.startCol), endCol: Int($0.endCol), url: $0.url)
+        }
+        let lines = snap.lines.map { row in
+            row.cells
+                .filter { !$0.wideContinuation }
+                .map(\.text)
+                .joined()
+                .replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        }
+        return TerminalEngineStep(
+            outboundJson: outbound,
+            pane: snap.pane,
+            cols: Int(snap.cols),
+            rows: Int(snap.rows),
+            cursorRow: Int(snap.cursor.row),
+            cursorCol: Int(snap.cursor.col),
+            cursorVisible: snap.cursor.visible,
+            alternateScreen: snap.alternateScreen,
+            title: snap.title,
+            scrollbackLen: Int(snap.scrollbackLen),
+            scrollOffset: Int(snap.scrollOffset),
+            echoOverlay: echo,
+            ownership: ownership,
+            urls: urls,
+            textLines: lines
+        )
+    }
+    #else
+    private func fallbackStep(outbound: [String]) -> TerminalEngineStep {
+        TerminalEngineStep(
+            outboundJson: outbound,
+            pane: pane,
+            cols: fallbackCols,
+            rows: fallbackRows,
+            cursorRow: 0,
+            cursorCol: 0,
+            cursorVisible: true,
+            alternateScreen: false,
+            title: "",
+            scrollbackLen: 0,
+            scrollOffset: fallbackScrollOffset,
+            echoOverlay: nil,
+            ownership: fallbackOwnership,
+            urls: [],
+            textLines: []
+        )
+    }
+    #endif
+}
+
 public struct RustTerminalSnapshot: Equatable, Sendable {
     public let pane: String
     public let cols: Int
@@ -788,7 +1116,7 @@ public protocol ReflexCoreTransport: Sendable {
     func typeText(pane: String, text: String) async -> Bool
     func closePane(_ pane: String) async -> Bool
     func openStateSocket() -> URLSessionWebSocketTask
-    func openTerminalSocket(pane: String, cols: Int, rows: Int) -> URLSessionWebSocketTask
+    func openTerminalSocket(pane: String, cols: Int, rows: Int, stream: String, gzip: Bool) -> URLSessionWebSocketTask
 }
 
 /// Default SwiftPM transport backed by `ReflexShared.ReflexAPIClient`.
@@ -826,8 +1154,8 @@ public struct SwiftAPICoreTransport: ReflexCoreTransport {
     public func typeText(pane: String, text: String) async -> Bool { await client.type(pane, text) }
     public func closePane(_ pane: String) async -> Bool { await client.close(pane) }
     public func openStateSocket() -> URLSessionWebSocketTask { client.stateSocket() }
-    public func openTerminalSocket(pane: String, cols: Int, rows: Int) -> URLSessionWebSocketTask {
-        client.termSocket(pane: pane, cols: cols, rows: rows)
+    public func openTerminalSocket(pane: String, cols: Int, rows: Int, stream: String, gzip: Bool) -> URLSessionWebSocketTask {
+        client.termSocket(pane: pane, cols: cols, rows: rows, stream: stream, gzip: gzip)
     }
 }
 
@@ -917,8 +1245,8 @@ public final class UniFFIReflexCoreTransport: ReflexCoreTransport, @unchecked Se
     }
 
     public func openStateSocket() -> URLSessionWebSocketTask { fallbackAPI.openStateSocket() }
-    public func openTerminalSocket(pane: String, cols: Int, rows: Int) -> URLSessionWebSocketTask {
-        fallbackAPI.openTerminalSocket(pane: pane, cols: cols, rows: rows)
+    public func openTerminalSocket(pane: String, cols: Int, rows: Int, stream: String, gzip: Bool) -> URLSessionWebSocketTask {
+        fallbackAPI.openTerminalSocket(pane: pane, cols: cols, rows: rows, stream: stream, gzip: gzip)
     }
 }
 #endif

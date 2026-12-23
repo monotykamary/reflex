@@ -118,6 +118,7 @@ struct Pane {
     steer: Option<(String, u64)>,
     sent: Option<(String, u64)>,
     evaluating: Option<String>,
+    first_seen: Option<(String, u64)>,
     retries: VecDeque<Retry>,
 }
 struct State {

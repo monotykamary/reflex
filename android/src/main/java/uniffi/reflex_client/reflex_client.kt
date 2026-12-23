@@ -91,6 +91,7 @@ import uniffi.reflex_wire.FfiConverterTypeSpecialKeyAction
 import uniffi.reflex_wire.FfiConverterTypeStateInfo
 import uniffi.reflex_wire.FfiConverterTypeStoppedInfo
 import uniffi.reflex_wire.FfiConverterTypeTerminalGridSnapshot
+import uniffi.reflex_wire.FfiConverterTypeTerminalStepResult
 import uniffi.reflex_wire.FolderInfo
 import uniffi.reflex_wire.FrontmostAppShortcuts
 import uniffi.reflex_wire.GateStatusInfo
@@ -110,6 +111,7 @@ import uniffi.reflex_wire.SpecialKeyAction
 import uniffi.reflex_wire.StateInfo
 import uniffi.reflex_wire.StoppedInfo
 import uniffi.reflex_wire.TerminalGridSnapshot
+import uniffi.reflex_wire.TerminalStepResult
 import uniffi.reflex_wire.RustBuffer as RustBufferActiveGestureOwner
 import uniffi.reflex_wire.RustBuffer as RustBufferAuthGrantResponse
 import uniffi.reflex_wire.RustBuffer as RustBufferCandidatesResponse
@@ -145,6 +147,7 @@ import uniffi.reflex_wire.RustBuffer as RustBufferSpecialKeyAction
 import uniffi.reflex_wire.RustBuffer as RustBufferStateInfo
 import uniffi.reflex_wire.RustBuffer as RustBufferStoppedInfo
 import uniffi.reflex_wire.RustBuffer as RustBufferTerminalGridSnapshot
+import uniffi.reflex_wire.RustBuffer as RustBufferTerminalStepResult
 
 // This is a helper for safely working with byte buffers returned from the Rust code.
 // A rust-owned buffer is represented by its capacity, its current length, and a
@@ -1090,6 +1093,20 @@ internal open class UniffiVTableCallbackInterfaceTerminalListener(
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1263,8 +1280,20 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_reflex_client_fn_method_terminalsessionhandle_feed_bytes_offline(`ptr`: Pointer,`bytes`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBufferTerminalGridSnapshot.ByValue
+    fun uniffi_reflex_client_fn_method_terminalsessionhandle_handle_binary_frame(`ptr`: Pointer,`frame`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBufferTerminalStepResult.ByValue
+    fun uniffi_reflex_client_fn_method_terminalsessionhandle_handle_text_frame(`ptr`: Pointer,`raw`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBufferTerminalStepResult.ByValue
+    fun uniffi_reflex_client_fn_method_terminalsessionhandle_prepare_input(`ptr`: Pointer,`text`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBufferTerminalStepResult.ByValue
     fun uniffi_reflex_client_fn_method_terminalsessionhandle_release(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    fun uniffi_reflex_client_fn_method_terminalsessionhandle_request_release_json(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_reflex_client_fn_method_terminalsessionhandle_request_resize_json(`ptr`: Pointer,`cols`: Short,`rows`: Short,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_reflex_client_fn_method_terminalsessionhandle_request_takeover_json(`ptr`: Pointer,`cols`: Short,`rows`: Short,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_reflex_client_fn_method_terminalsessionhandle_resize(`ptr`: Pointer,`cols`: Short,`rows`: Short,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     fun uniffi_reflex_client_fn_method_terminalsessionhandle_send_input(`ptr`: Pointer,`text`: RustBuffer.ByValue,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1279,6 +1308,8 @@ internal interface UniffiLib : Library {
     ): RustBufferTerminalGridSnapshot.ByValue
     fun uniffi_reflex_client_fn_method_terminalsessionhandle_takeover(`ptr`: Pointer,`cols`: Short,`rows`: Short,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    fun uniffi_reflex_client_fn_method_terminalsessionhandle_tick_echo(`ptr`: Pointer,`nowMs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBufferTerminalGridSnapshot.ByValue
     fun uniffi_reflex_client_fn_clone_virtualkeyboardhandle(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Pointer
     fun uniffi_reflex_client_fn_free_virtualkeyboardhandle(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -1563,7 +1594,19 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_reflex_client_checksum_method_terminalsessionhandle_feed_bytes_offline(
     ): Short
+    fun uniffi_reflex_client_checksum_method_terminalsessionhandle_handle_binary_frame(
+    ): Short
+    fun uniffi_reflex_client_checksum_method_terminalsessionhandle_handle_text_frame(
+    ): Short
+    fun uniffi_reflex_client_checksum_method_terminalsessionhandle_prepare_input(
+    ): Short
     fun uniffi_reflex_client_checksum_method_terminalsessionhandle_release(
+    ): Short
+    fun uniffi_reflex_client_checksum_method_terminalsessionhandle_request_release_json(
+    ): Short
+    fun uniffi_reflex_client_checksum_method_terminalsessionhandle_request_resize_json(
+    ): Short
+    fun uniffi_reflex_client_checksum_method_terminalsessionhandle_request_takeover_json(
     ): Short
     fun uniffi_reflex_client_checksum_method_terminalsessionhandle_resize(
     ): Short
@@ -1578,6 +1621,8 @@ internal interface UniffiLib : Library {
     fun uniffi_reflex_client_checksum_method_terminalsessionhandle_snapshot(
     ): Short
     fun uniffi_reflex_client_checksum_method_terminalsessionhandle_takeover(
+    ): Short
+    fun uniffi_reflex_client_checksum_method_terminalsessionhandle_tick_echo(
     ): Short
     fun uniffi_reflex_client_checksum_method_virtualkeyboardhandle_encode_char(
     ): Short
@@ -1842,7 +1887,25 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_reflex_client_checksum_method_terminalsessionhandle_feed_bytes_offline() != 24078.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_reflex_client_checksum_method_terminalsessionhandle_handle_binary_frame() != 10045.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_reflex_client_checksum_method_terminalsessionhandle_handle_text_frame() != 9252.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_reflex_client_checksum_method_terminalsessionhandle_prepare_input() != 1544.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_reflex_client_checksum_method_terminalsessionhandle_release() != 63712.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_reflex_client_checksum_method_terminalsessionhandle_request_release_json() != 40149.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_reflex_client_checksum_method_terminalsessionhandle_request_resize_json() != 12258.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_reflex_client_checksum_method_terminalsessionhandle_request_takeover_json() != 27610.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_reflex_client_checksum_method_terminalsessionhandle_resize() != 61741.toShort()) {
@@ -1864,6 +1927,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_reflex_client_checksum_method_terminalsessionhandle_takeover() != 24003.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_reflex_client_checksum_method_terminalsessionhandle_tick_echo() != 19230.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_reflex_client_checksum_method_virtualkeyboardhandle_encode_char() != 24283.toShort()) {
@@ -4195,7 +4261,19 @@ public interface TerminalSessionHandleInterface {
     
     fun `feedBytesOffline`(`bytes`: kotlin.ByteArray, `nowMs`: kotlin.ULong): TerminalGridSnapshot
     
+    fun `handleBinaryFrame`(`frame`: kotlin.ByteArray, `nowMs`: kotlin.ULong): TerminalStepResult
+    
+    fun `handleTextFrame`(`raw`: kotlin.String, `nowMs`: kotlin.ULong): TerminalStepResult
+    
+    fun `prepareInput`(`text`: kotlin.String, `nowMs`: kotlin.ULong): TerminalStepResult
+    
     fun `release`(): kotlin.Boolean
+    
+    fun `requestReleaseJson`(): kotlin.String?
+    
+    fun `requestResizeJson`(`cols`: kotlin.UShort, `rows`: kotlin.UShort): kotlin.String?
+    
+    fun `requestTakeoverJson`(`cols`: kotlin.UShort, `rows`: kotlin.UShort): kotlin.String?
     
     fun `resize`(`cols`: kotlin.UShort, `rows`: kotlin.UShort): kotlin.Boolean
     
@@ -4210,6 +4288,8 @@ public interface TerminalSessionHandleInterface {
     fun `snapshot`(): TerminalGridSnapshot
     
     fun `takeover`(`cols`: kotlin.UShort, `rows`: kotlin.UShort): kotlin.Boolean
+    
+    fun `tickEcho`(`nowMs`: kotlin.ULong): TerminalGridSnapshot
     
     companion object
 }
@@ -4352,12 +4432,86 @@ open class TerminalSessionHandle: Disposable, AutoCloseable, TerminalSessionHand
     }
     
 
+    
+    @Throws(ReflexClientException::class)override fun `handleBinaryFrame`(`frame`: kotlin.ByteArray, `nowMs`: kotlin.ULong): TerminalStepResult {
+            return FfiConverterTypeTerminalStepResult.lift(
+    callWithPointer {
+    uniffiRustCallWithError(ReflexClientException) { _status ->
+    UniffiLib.INSTANCE.uniffi_reflex_client_fn_method_terminalsessionhandle_handle_binary_frame(
+        it, FfiConverterByteArray.lower(`frame`),FfiConverterULong.lower(`nowMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(ReflexClientException::class)override fun `handleTextFrame`(`raw`: kotlin.String, `nowMs`: kotlin.ULong): TerminalStepResult {
+            return FfiConverterTypeTerminalStepResult.lift(
+    callWithPointer {
+    uniffiRustCallWithError(ReflexClientException) { _status ->
+    UniffiLib.INSTANCE.uniffi_reflex_client_fn_method_terminalsessionhandle_handle_text_frame(
+        it, FfiConverterString.lower(`raw`),FfiConverterULong.lower(`nowMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `prepareInput`(`text`: kotlin.String, `nowMs`: kotlin.ULong): TerminalStepResult {
+            return FfiConverterTypeTerminalStepResult.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_reflex_client_fn_method_terminalsessionhandle_prepare_input(
+        it, FfiConverterString.lower(`text`),FfiConverterULong.lower(`nowMs`),_status)
+}
+    }
+    )
+    }
+    
+
     override fun `release`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithPointer {
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_reflex_client_fn_method_terminalsessionhandle_release(
         it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `requestReleaseJson`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_reflex_client_fn_method_terminalsessionhandle_request_release_json(
+        it, _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `requestResizeJson`(`cols`: kotlin.UShort, `rows`: kotlin.UShort): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_reflex_client_fn_method_terminalsessionhandle_request_resize_json(
+        it, FfiConverterUShort.lower(`cols`),FfiConverterUShort.lower(`rows`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `requestTakeoverJson`(`cols`: kotlin.UShort, `rows`: kotlin.UShort): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_reflex_client_fn_method_terminalsessionhandle_request_takeover_json(
+        it, FfiConverterUShort.lower(`cols`),FfiConverterUShort.lower(`rows`),_status)
 }
     }
     )
@@ -4439,6 +4593,18 @@ open class TerminalSessionHandle: Disposable, AutoCloseable, TerminalSessionHand
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_reflex_client_fn_method_terminalsessionhandle_takeover(
         it, FfiConverterUShort.lower(`cols`),FfiConverterUShort.lower(`rows`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `tickEcho`(`nowMs`: kotlin.ULong): TerminalGridSnapshot {
+            return FfiConverterTypeTerminalGridSnapshot.lift(
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_reflex_client_fn_method_terminalsessionhandle_tick_echo(
+        it, FfiConverterULong.lower(`nowMs`),_status)
 }
     }
     )
@@ -5476,6 +5642,10 @@ public object FfiConverterSequenceTypeStoppedInfo: FfiConverterRustBuffer<List<S
         }
     }
 }
+
+
+
+
 
 
 

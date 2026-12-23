@@ -4,13 +4,17 @@ import android.Manifest.permission.*
 import android.app.*
 import android.content.*
 import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.Typeface
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.*
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.util.Base64
+import android.util.Log
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
 import android.webkit.*
@@ -20,15 +24,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ComposeView
 import com.google.zxing.RGBLuminanceSource
 import dev.reflex.phone.ui.DefaultReflexCoreBridge
 import dev.reflex.phone.ui.FeedItemModel
 import dev.reflex.phone.ui.NativeHostActions
+import dev.reflex.phone.ui.ReflexAppPreferences
 import dev.reflex.phone.ui.ReflexWorkspaceApp
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -60,8 +68,9 @@ class MainActivity : ComponentActivity() {
     private var sharingHost: String? = null
     private var audio = false
     private var pendingVoiceCallback: ((String) -> Unit)? = null
+    private var pendingImageCallback: ((name: String, dataUrl: String, preview: ImageBitmap?) -> Unit)? = null
 
-    // Reactive Compose state mirrored from native Android services
+    // Reactive Compose state mirrored from native Android services & persisted preferences
     private var useLegacyWebView by mutableStateOf(false)
     private var openFeedSignal by mutableIntStateOf(0)
     private var isSharingState by mutableStateOf(false)
@@ -70,6 +79,7 @@ class MainActivity : ComponentActivity() {
     private var alertsEnabledState by mutableStateOf(false)
     private var pairedOriginState by mutableStateOf<String?>(null)
     private var accessibilityReadyState by mutableStateOf(false)
+    private var appPrefsState by mutableStateOf(ReflexAppPreferences())
 
     private val handler = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
@@ -109,6 +119,8 @@ class MainActivity : ComponentActivity() {
         useLegacyWebView = prefs.getBoolean("legacy_webview", false)
         pairedOriginState = origin
         alertsEnabledState = prefs.getBoolean("alerts", false)
+        appPrefsState = loadAppPreferences()
+        coreBridge.setOptimisticEchoEnabled(appPrefsState.optimisticEcho)
         if (intent?.action == AlertService.OPEN_FEED) openFeedSignal++
 
         root = FrameLayout(this)
@@ -135,6 +147,12 @@ class MainActivity : ComponentActivity() {
                         alertsEnabled = alertsEnabledState,
                         accessibilityReady = accessibilityReadyState,
                         openFeedSignal = openFeedSignal,
+                        appPrefs = appPrefsState,
+                        onUpdatePrefs = { next ->
+                            appPrefsState = next
+                            saveAppPreferences(next)
+                            coreBridge.setOptimisticEchoEnabled(next.optimisticEcho)
+                        },
                         onScanPairQr = { startActivityForResult(Intent(this@MainActivity, ScanActivity::class.java), 5) },
                         onOpenQrImage = {
                             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -143,6 +161,7 @@ class MainActivity : ComponentActivity() {
                             }, 6)
                         },
                         onPastePairLink = { paste() },
+                        onSignOut = { signOutMac() },
                         onScanShareQr = {
                             if (origin == null) toast("Pair your Mac first to scan a viewer QR.")
                             else startActivityForResult(Intent(this@MainActivity, ScanActivity::class.java).putExtra("mirror", true), 7)
@@ -155,9 +174,10 @@ class MainActivity : ComponentActivity() {
                         onToggleAlerts = { toggleAlerts() },
                         onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                         onPlayNativeFeedVideo = { item -> playFeedReel(item) },
+                        onPickImageForUpload = { callback -> launchImageUploadPicker(callback) },
                         onSwitchToLegacyWebView = { setLegacyWebView(true) },
                         onStartVoiceDictation = { callback -> launchVoiceDictation(callback) },
-                        desktopWebChromeClient = { DesktopChrome(fullscreen) },
+                        desktopWebChromeClient = { createDesktopWebChromeClient() },
                     ),
                 )
             }
@@ -165,6 +185,152 @@ class MainActivity : ComponentActivity() {
         root.addView(composeView, MATCH_PARENT, MATCH_PARENT)
 
         applyShellMode()
+    }
+
+    private fun loadAppPreferences(): ReflexAppPreferences = ReflexAppPreferences(
+        appearance = prefs.getString("pref_appearance", "system") ?: "system",
+        terminalTheme = prefs.getString("pref_term_theme", "Auto") ?: "Auto",
+        terminalFontSize = prefs.getFloat("pref_term_fs", 12f).coerceIn(8.5f, 22f),
+        scaleObserver = prefs.getBoolean("pref_scale_observer", true),
+        keyboardScale = prefs.getString("pref_kbd_scale", "normal") ?: "normal",
+        keyCalloutPopup = prefs.getBoolean("pref_kbd_preview", true),
+        haptics = prefs.getBoolean("pref_kbd_haptics", true),
+        keyRepeat = prefs.getBoolean("pref_kbd_repeat", true),
+        cornerFlicks = prefs.getBoolean("pref_corner_flicks", false),
+        hardwareUppercase = prefs.getBoolean("pref_hw_upper", true),
+        optimisticEcho = prefs.getBoolean("pref_opt_echo", true),
+        useImagesForRouting = prefs.getBoolean("pref_ask_images", true),
+    )
+
+    private fun saveAppPreferences(p: ReflexAppPreferences) {
+        prefs.edit()
+            .putString("pref_appearance", p.appearance)
+            .putString("pref_term_theme", p.terminalTheme)
+            .putFloat("pref_term_fs", p.terminalFontSize)
+            .putBoolean("pref_scale_observer", p.scaleObserver)
+            .putString("pref_kbd_scale", p.keyboardScale)
+            .putBoolean("pref_kbd_preview", p.keyCalloutPopup)
+            .putBoolean("pref_kbd_haptics", p.haptics)
+            .putBoolean("pref_kbd_repeat", p.keyRepeat)
+            .putBoolean("pref_corner_flicks", p.cornerFlicks)
+            .putBoolean("pref_hw_upper", p.hardwareUppercase)
+            .putBoolean("pref_opt_echo", p.optimisticEcho)
+            .putBoolean("pref_ask_images", p.useImagesForRouting)
+            .apply()
+    }
+
+    private fun signOutMac() {
+        stopAlerts()
+        if (MirrorService.code != null) {
+            stopService(Intent(this, MirrorService::class.java))
+        }
+        prefs.edit().remove("origin").apply()
+        val cm = CookieManager.getInstance()
+        cm.removeAllCookies {
+            cm.flush()
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing) {
+                    pairedOriginState = null
+                    coreBridge.configure(null, null)
+                    web.clearHistory()
+                    toast("Signed out")
+                }
+            }
+        }
+    }
+
+    private fun createDesktopWebChromeClient(): WebChromeClient = object : DesktopChrome(fullscreen) {
+        override fun onConsoleMessage(cm: ConsoleMessage): Boolean {
+            Log.d("ReflexDesktopWeb", "${cm.messageLevel()}: ${cm.message()} (${cm.sourceId()}:${cm.lineNumber()})")
+            return true
+        }
+
+        override fun onPermissionRequest(req: PermissionRequest) {
+            val reqOrigin = req.origin
+            val isTrusted = trusted(reqOrigin) || (reqOrigin?.scheme == "https" && reqOrigin.host?.endsWith(".ts.net") == true)
+            if (!isTrusted || permission != null) {
+                req.deny()
+                return
+            }
+            val perms = req.resources.mapNotNull {
+                when (it) {
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> CAMERA
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> RECORD_AUDIO
+                    else -> null
+                }
+            }
+            if (perms.isEmpty()) {
+                req.deny()
+                return
+            }
+            val alreadyGranted = perms.all { checkSelfPermission(it) == PERMISSION_GRANTED }
+            if (alreadyGranted) {
+                req.grant(req.resources)
+                return
+            }
+            permission = req
+            AlertDialog.Builder(this@MainActivity)
+                .setMessage("Allow ${reqOrigin.host ?: reqOrigin} to use ${perms.joinToString { it.substringAfterLast('.') }}?")
+                .setPositiveButton("Allow") { _, _ ->
+                    if (permission === req) requestPermissions(perms.toTypedArray(), 2)
+                }
+                .setNegativeButton("Deny") { _, _ -> deny(req) }
+                .setOnCancelListener { deny(req) }
+                .show()
+        }
+
+        override fun onPermissionRequestCanceled(req: PermissionRequest) {
+            if (permission === req) permission = null
+        }
+    }
+
+    private fun launchImageUploadPicker(onPicked: (name: String, dataUrl: String, preview: ImageBitmap?) -> Unit) {
+        pendingImageCallback = onPicked
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        runCatching {
+            startActivityForResult(intent, 10)
+        }.onFailure {
+            pendingImageCallback = null
+            toast("Unable to open photo picker.")
+        }
+    }
+
+    private fun decodePickedImageForUpload(uri: Uri) {
+        val cb = pendingImageCallback
+        pendingImageCallback = null
+        if (cb == null) return
+        tasks.execute {
+            val result = runCatching {
+                val fileName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "image.jpg"
+                val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val maxDim = maxOf(info.size.width, info.size.height)
+                    if (maxDim > 1600) {
+                        decoder.setTargetSampleSize((maxDim + 1599) / 1600)
+                    }
+                }
+                val out = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                val dataUrl = "data:image/jpeg;base64,$b64"
+                Triple(fileName, dataUrl, bmp.asImageBitmap())
+            }.getOrNull()
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing) {
+                    if (result != null) {
+                        cb(result.first, result.second, result.third)
+                    } else {
+                        toast("Could not read selected image.")
+                    }
+                }
+            }
+        }
     }
 
     private fun launchVoiceDictation(onResult: (String) -> Unit) {
@@ -668,7 +834,8 @@ class MainActivity : ComponentActivity() {
             capture()
         } else if (id == 2) permission?.let {
             permission = null
-            if (trusted(it.origin) && results.isNotEmpty() && results.all { r -> r == PERMISSION_GRANTED }) it.grant(it.resources)
+            val okOrigin = trusted(it.origin) || (it.origin?.scheme == "https" && it.origin?.host?.endsWith(".ts.net") == true)
+            if (okOrigin && results.isNotEmpty() && results.all { r -> r == PERMISSION_GRANTED }) it.grant(it.resources)
             else it.deny()
         }
     }
@@ -689,6 +856,14 @@ class MainActivity : ComponentActivity() {
             if (result == RESULT_OK) {
                 val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
                 if (spoken.isNotBlank()) cb?.invoke(spoken)
+            }
+            return
+        }
+        if (id == 10) {
+            if (result == RESULT_OK) {
+                data?.data?.let(::decodePickedImageForUpload) ?: run { pendingImageCallback = null }
+            } else {
+                pendingImageCallback = null
             }
             return
         }

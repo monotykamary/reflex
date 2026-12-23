@@ -226,6 +226,10 @@ export const ICONS = {
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 14 5-5 5 5"/></svg>',
   arrowDown:
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>',
+  paste:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>',
+  plus:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
 }
 
 export const APP_ICONS = {
@@ -768,7 +772,78 @@ export const APP_SHORTCUT_PRESETS: Record<string, AppPreset> = {
   },
 }
 
-export const CLAMSHELL_PINNED_APPS = ['claude', 'terminal', 'xcode', 'safari', 'finder'] as const
+export const CLAMSHELL_TERMINAL_ACTIONS: ShortcutPreset[] = [
+  {id: 'term-esc', label: 'Esc', title: 'Escape', steps: [{key: 'Escape', code: 'Escape', output: ESC, mods: []}]},
+  {
+    id: 'term-shift-tab',
+    label: '⇧Tab',
+    title: 'Shift+Tab',
+    steps: [{key: 'Tab', code: 'Tab', output: ESC + '[Z', mods: ['shift']}],
+  },
+  {
+    id: 'term-ctrl-c',
+    label: '⌃C',
+    title: 'Interrupt (Ctrl+C)',
+    steps: [{key: 'c', code: 'KeyC', output: '\x03', mods: ['control']}],
+  },
+  {
+    id: 'term-ctrl-d',
+    label: '⌃D',
+    title: 'End of input (Ctrl+D)',
+    steps: [{key: 'd', code: 'KeyD', output: '\x04', mods: ['control']}],
+  },
+  {
+    id: 'term-clear-cmd',
+    label: '/clear',
+    title: 'Send /clear',
+    steps: [{key: 'Enter', code: 'Enter', output: '/clear\r', mods: []}],
+  },
+  {
+    id: 'term-git-status',
+    label: 'git status',
+    title: 'Run git status',
+    steps: [{key: 'Enter', code: 'Enter', output: 'git status\r', mods: []}],
+  },
+]
+
+export const CLAMSHELL_DESKTOP_ACTIONS: ShortcutPreset[] = [
+  {
+    id: 'desk-spotlight',
+    label: '⌘Space',
+    title: 'Spotlight',
+    steps: [{key: ' ', code: 'Space', output: ' ', mods: ['command']}],
+  },
+  {
+    id: 'desk-switch-app',
+    label: '⌘Tab',
+    title: 'Switch App',
+    steps: [{key: 'Tab', code: 'Tab', output: TAB, mods: ['command']}],
+  },
+  {
+    id: 'desk-copy',
+    label: '⌘C',
+    title: 'Copy',
+    steps: [{key: 'c', code: 'KeyC', output: '\x1bc', mods: ['command']}],
+  },
+  {
+    id: 'desk-paste',
+    label: '⌘V',
+    title: 'Paste',
+    steps: [{key: 'v', code: 'KeyV', output: '\x1bv', mods: ['command']}],
+  },
+  {
+    id: 'desk-undo',
+    label: '⌘Z',
+    title: 'Undo',
+    steps: [{key: 'z', code: 'KeyZ', output: '\x1bz', mods: ['command']}],
+  },
+  {
+    id: 'desk-mission',
+    label: '⌃↑',
+    title: 'Mission Control',
+    steps: [{key: 'ArrowUp', code: 'ArrowUp', output: ESC + '[A', mods: ['control']}],
+  },
+]
 
 export const DICTATION_LANGUAGES = [
   {code: 'en-US', label: 'English'},

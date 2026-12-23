@@ -1,7 +1,9 @@
 use super::delivery::{Claim, RemoteAnswer, RemoteAnswerInput, RemoteAnswerParams};
 use super::*;
 use crate::terminal::rpc;
-use reflex_policies::{Review, ReviewInput, Visibility, VisibilityInput};
+use reflex_policies::{
+    Escalation, EscalationInput, Review, ReviewInput, Visibility, VisibilityInput,
+};
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Debug)]
@@ -65,6 +67,89 @@ fn edit_heading(line: &str) -> Option<(&'static str, &str)> {
         }
     }
     None
+}
+
+fn is_rule_line(row: &str) -> bool {
+    row.chars().count() >= 12
+        && row.chars().all(|c| {
+            matches!(
+                c,
+                '─' | '━' | '═' | '╌' | '╍' | '┄' | '┅' | '┈' | '┉' | '⎯' | '-'
+            )
+        })
+}
+
+fn claude_modal_key(screen: &str) -> Option<String> {
+    let raw: Vec<&str> = screen.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
+    if raw.is_empty() {
+        return None;
+    }
+    let q = raw.iter().rposition(|l| {
+        *l == "Do you want to proceed?"
+            || edit_heading(l).is_some()
+            || l.ends_with('?')
+    })?;
+    // Anchor at the nearest modal header (`Bash command`, edit heading, or the
+    // top horizontal rule immediately above the prompt), ignoring live activity
+    // like `Reading 3 files...` or spinners above the modal.
+    let mut start = raw[..=q]
+        .iter()
+        .rposition(|l| {
+            *l == "Bash command"
+                || l.starts_with("Tool use")
+                || edit_heading(l).is_some()
+        })
+        .unwrap_or(q);
+    if start == q {
+        if let Some(rule) = raw[..q].iter().rposition(|l| is_rule_line(l)) {
+            start = (rule + 1).min(q);
+        } else {
+            start = q.saturating_sub(6);
+        }
+    }
+    let mut normalized = Vec::new();
+    for (idx, line) in raw[start..].iter().enumerate() {
+        let abs = start + idx;
+        if abs > q {
+            let low = line.to_ascii_lowercase();
+            if low.starts_with("tab to amend")
+                || low.starts_with("enter to select")
+                || low.starts_with("esc to cancel")
+            {
+                break;
+            }
+            // Strip cursor marker so moving focus or typing in "Other" / "Type something"
+            // never mints a new prompt ID or flashes the card.
+            let stripped = line.trim_start_matches(['❯', '›', '>', ' ']);
+            if let Some((num, rest)) = stripped.split_once(". ") {
+                if num.len() == 1 && num.bytes().all(|b| b.is_ascii_digit()) {
+                    let rlow = rest.to_ascii_lowercase();
+                    if rlow.starts_with("type something")
+                        || rlow.starts_with("other")
+                        || rlow.starts_with("no, and tell")
+                    {
+                        normalized.push(format!("{num}. <freeform>"));
+                        continue;
+                    }
+                    normalized.push(format!("{num}. {rest}"));
+                    continue;
+                }
+            }
+            // Skip free-text draft lines typed underneath an "Other" option.
+            if normalized.last().is_some_and(|l| l.ends_with("<freeform>")) {
+                continue;
+            }
+        }
+        normalized.push((*line).to_owned());
+    }
+    (!normalized.is_empty()).then(|| normalized.join("\n"))
+}
+
+fn claude_same_modal(expected: &str, live: &str) -> bool {
+    match (claude_modal_key(expected), claude_modal_key(live)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
 }
 
 impl Prompt {
@@ -144,6 +229,8 @@ impl Prompt {
         let mut partial = false;
         // Only an intact, shell or edit menu with an unambiguous one-shot key can
         // ever receive input. Truncated, free-form, and other harnesses go to review.
+        let mut reason = String::new();
+        let mut reject = String::new();
         if let Some(q) = question {
             let menu = &lines[q + 1..];
             let focused = menu.first().is_some_and(|l| {
@@ -153,20 +240,26 @@ impl Prompt {
                 )
             });
             let decline = menu.iter().any(|l| {
+                let s = l.trim_start_matches(['❯', '›', '>', ' ']);
                 matches!(
-                    *l,
+                    s,
                     "2. No"
                         | "3. No"
+                        | "4. No"
+                        | "5. No"
                         | "2. No, and tell Claude what to do differently"
                         | "3. No, and tell Claude what to do differently"
+                        | "4. No, and tell Claude what to do differently"
+                        | "5. No, and tell Claude what to do differently"
                 )
             });
-            if s(agent, "kind") == "claude"
+            let claude_menu_ok = s(agent, "kind") == "claude"
                 && focused
                 && decline
-                && menu.len() <= 5
-                && !menu_options(screen, s(agent, "pane")).is_empty()
-            {
+                && menu.len() <= 8
+                && !menu_options(screen, s(agent, "pane")).is_empty();
+            let is_rule = is_rule_line;
+            if claude_menu_ok {
                 if let Some((verb, path)) = edit_heading(lines[q]) {
                     let mut bars = lines[..q]
                         .iter()
@@ -201,22 +294,93 @@ impl Prompt {
                     let between = &lines[start + 1..q];
                     if let [cmd] = between {
                         command = cmd.to_string();
-                        once = focused
-                            && decline
-                            && menu.len() <= 4
-                            && !menu_options(screen, s(agent, "pane")).is_empty()
+                        once = claude_menu_ok;
+                    } else {
+                        // Complete multi-line Bash command framed by dashed/solid dividers.
+                        let rules: Vec<usize> = between
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, row)| is_rule(row))
+                            .map(|(i, _)| i)
+                            .collect();
+                        if rules.len() >= 2 {
+                            let body = &between[rules[0] + 1..rules[1]];
+                            if !body.is_empty() {
+                                partial = body.iter().any(|l| {
+                                    l.contains("more line") || l.contains("ctrl+o to expand")
+                                });
+                                command = body
+                                    .iter()
+                                    .map(|l| l.trim_start_matches(['│', '|']).trim_start())
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                if let Some(note) = between.get(rules[1] + 1) {
+                                    reason = note
+                                        .trim_start_matches(['│', '|'])
+                                        .trim()
+                                        .to_owned();
+                                }
+                                once = claude_menu_ok;
+                            }
+                        }
+                    }
+                } else if let Some(start) =
+                    lines[..q].iter().rposition(|line| line.starts_with("Tool use"))
+                {
+                    // Claude subagent / generic Tool use modal (e.g. Web Search, Web Fetch, Read, MCP).
+                    let between = &lines[start + 1..q];
+                    let rules: Vec<usize> = between
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, row)| is_rule(row))
+                        .map(|(i, _)| i)
+                        .collect();
+                    let body = if rules.len() >= 2 {
+                        if let Some(note) = between[..rules[0]].first() {
+                            reason = note.trim_start_matches(['│', '|']).trim().to_owned();
+                        }
+                        &between[rules[0] + 1..rules[1]]
+                    } else {
+                        between
+                    };
+                    if !body.is_empty() {
+                        partial = body.iter().any(|l| {
+                            l.contains("more line") || l.contains("ctrl+o to expand")
+                        });
+                        command = body
+                            .iter()
+                            .map(|l| l.trim_start_matches(['│', '|']).trim())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let low = command.to_ascii_lowercase();
+                        tool = if low.starts_with("web search") {
+                            "WebSearch"
+                        } else if low.starts_with("web fetch") {
+                            "WebFetch"
+                        } else if low.starts_with("read(") {
+                            "Read"
+                        } else if low.starts_with("grep(") {
+                            "Grep"
+                        } else if low.starts_with("glob(") {
+                            "Glob"
+                        } else {
+                            "ToolUse"
+                        };
+                        once = claude_menu_ok;
                     }
                 }
             }
         }
-        let mut reason = String::new();
-        let mut reject = String::new();
         let mut clipped = partial
             || command.is_empty()
             || command.contains('…')
             || command.contains("...")
             || command.chars().any(|c| c != '\n' && c.is_control());
-        let mut active_prompt = None;
+        let mut active_prompt = if s(agent, "kind") == "claude" {
+            claude_modal_key(screen)
+        } else {
+            None
+        };
         if s(agent, "kind") == "agy" {
             if let Some(a) = agy::parse(screen, s(agent, "pane")) {
                 tool = a.tool;
@@ -281,21 +445,37 @@ impl Prompt {
     }
 }
 impl Pane {
-    // A clipped Claude frame cannot prove identity. Only reuse a manual
-    // review here, never an approval or a terminal action.
+    // A clipped Claude frame cannot prove identity. Only reuse a recent manual
+    // review when no hook is actively pending, never an approval or terminal action.
     fn needs_review(&self, session: &str, prompt: &Prompt, at: u64, claude: bool) -> bool {
-        self.decisions
-            .iter()
-            .find(|(id, cmd, when, _)| {
-                id == session
-                    && at.saturating_sub(*when) < 90000
-                    && (if prompt.command.is_empty() {
-                        claude && prompt.clipped && !session.is_empty()
-                    } else {
-                        *cmd == prompt.command
-                    })
-            })
-            .is_some_and(|x| x.3 == "ask")
+        let Some(latest) = self.decisions.iter().find(|(id, cmd, when, _)| {
+            id == session
+                && at.saturating_sub(*when) < 90000
+                && (if prompt.command.is_empty() {
+                    claude && prompt.clipped && !session.is_empty()
+                } else {
+                    *cmd == prompt.command
+                })
+        }) else {
+            return false;
+        };
+        latest.3 == "ask"
+    }
+    // Suppresses transient flashes right after a hook approves a prompt while
+    // the harness TUI finishes dismissing its modal.
+    fn recently_approved(&self, session: &str, prompt: &Prompt, at: u64, claude: bool) -> bool {
+        let Some(latest) = self.decisions.iter().find(|(id, cmd, when, _)| {
+            id == session
+                && at.saturating_sub(*when) < 6000
+                && (if prompt.command.is_empty() {
+                    claude && prompt.clipped && !session.is_empty()
+                } else {
+                    *cmd == prompt.command
+                })
+        }) else {
+            return false;
+        };
+        latest.3 == "approve"
     }
     fn pending_prompt(&self, session: &str, prompt: &Prompt, at: u64) -> bool {
         (self.running > 0 && at.saturating_sub(self.last_hook) < 20000)
@@ -307,7 +487,7 @@ impl Pane {
             })
             || (self.last_hook != 0
                 && at.saturating_sub(self.last_hook)
-                    < if prompt.command.is_empty() { 4000 } else { 800 })
+                    < if prompt.command.is_empty() { 4000 } else { 2000 })
     }
 }
 impl Gate {
@@ -417,10 +597,33 @@ impl Gate {
                 None
             }) else {
                 let p = state.pane(&pane);
+                let hook_busy = p.running > 0
+                    || (p.last_hook != 0 && at.saturating_sub(p.last_hook) < 2500);
                 p.review = None;
                 p.sent = None;
                 p.audited = None;
                 p.evaluating = None;
+                p.first_seen = None;
+                if s(agent, "status") == "blocked" {
+                    let block_kind = s(agent, "blockKind");
+                    let is_perm = block_kind == "permission" || (block_kind.is_empty() && hook_busy);
+                    let is_question = block_kind == "question" || !is_perm;
+                    if !Visibility::run(&VisibilityInput {
+                        permission: is_perm,
+                        parsed: false,
+                        recognized: false,
+                        evaluating: hook_busy,
+                        recently_approved: false,
+                        question: is_question,
+                        escalated: false,
+                        queued: false,
+                    })
+                    .visible
+                    {
+                        agent["status"] = json!("working");
+                        agent["screen"] = json!("");
+                    }
+                }
                 continue;
             };
             let screen = s(agent, "screen");
@@ -453,8 +656,10 @@ impl Gate {
                 p.review = None;
                 if !Visibility::run(&VisibilityInput {
                     permission: true,
+                    parsed: true,
                     recognized,
                     evaluating: false,
+                    recently_approved: false,
                     question: false,
                     escalated: handed,
                     queued,
@@ -470,19 +675,41 @@ impl Gate {
             if p.review.as_ref().is_some_and(|id| id != &prompt.id) {
                 p.review = None
             }
+            let seen_at = match &p.first_seen {
+                Some((id, when)) if id == &prompt.id => *when,
+                _ => {
+                    p.first_seen = Some((prompt.id.clone(), at));
+                    at
+                }
+            };
+            let is_claude = s(agent, "kind") == "claude";
             let passive = s(&config, "mode") == "off" || yes(&config["shadow"]) || p.guard.vetoed();
-            let matched_ask = p.needs_review(&session, &prompt, at, s(agent, "kind") == "claude");
-            let sent = p.sent.as_ref().is_some_and(|(id, _)| *id == prompt.id);
             let waiting = p.pending_prompt(&session, &prompt, at);
-            if passive
-                || matched_ask
-                || sent
-                    && p.sent
-                        .as_ref()
-                        .is_some_and(|(_, when)| at.saturating_sub(*when) > 4000)
-            {
+            let approved_recently = p.recently_approved(&session, &prompt, at, is_claude);
+            let matched_ask = !waiting
+                && !approved_recently
+                && p.needs_review(&session, &prompt, at, is_claude);
+            let sent_when = p
+                .sent
+                .as_ref()
+                .and_then(|(id, when)| (*id == prompt.id).then_some(*when));
+            let sent = sent_when.is_some();
+            let sent_stuck = sent_when.is_some_and(|when| at.saturating_sub(when) > 4000);
+            // Hook-backed harnesses (with an observed hook on this pane) get a brief
+            // grace window so the PermissionRequest hook arrives and approves before
+            // a clipped TUI frame can prematurely escalate and flash.
+            let hook_grace = !passive
+                && !matched_ask
+                && !approved_recently
+                && p.last_hook != 0
+                && matches!(s(agent, "kind"), "claude" | "agy" | "codex")
+                && prompt.clipped
+                && at.saturating_sub(seen_at) < 1500;
+            if passive || matched_ask || sent_stuck {
                 p.review = Some(prompt.id.clone());
             } else if !waiting
+                && !hook_grace
+                && !approved_recently
                 && !sent
                 && p.review.as_ref() != Some(&prompt.id)
                 && p.evaluating.as_ref() != Some(&prompt.id)
@@ -494,10 +721,18 @@ impl Gate {
                 let epoch = p.epoch;
                 tokio::spawn(async move { gate.dispatch(frame, job, epoch).await });
             }
+            let in_flight = !passive
+                && !matched_ask
+                && (waiting
+                    || hook_grace
+                    || (sent && !sent_stuck)
+                    || p.evaluating.as_ref() == Some(&prompt.id));
             let visible = Visibility::run(&VisibilityInput {
                 permission: true,
+                parsed: true,
                 recognized: true,
-                evaluating: !passive && !matched_ask && p.evaluating.as_ref() == Some(&prompt.id),
+                evaluating: in_flight,
+                recently_approved: !passive && approved_recently,
                 question: false,
                 escalated: p.review.as_ref() == Some(&prompt.id),
                 queued: false,
@@ -612,6 +847,18 @@ impl Gate {
                                     && !live_menu.clipped
                             })
                         }))
+                    || (matches!(s(&frame, "kind"), "claude" | "codex")
+                        && !prompt.command.is_empty()
+                        && {
+                            let mut live_frame = frame.clone();
+                            live_frame["screen"] = json!(text);
+                            Prompt::parse(&live_frame).is_some_and(|live_p| {
+                                live_p.tool == prompt.tool
+                                    && live_p.command == prompt.command
+                                    && live_p.once == prompt.once
+                                    && !live_p.clipped
+                            })
+                        })
             });
             live_ok
                 && screen_ok
@@ -670,11 +917,25 @@ impl Gate {
         } else {
             eligible
         };
-        if !press || (reject && !p.guard.reject(&prompt.command, true)) {
-            if enabled && result["verdict"] == "ask" && result["jevMs"].is_number() {
-                p.audited = Some(prompt.id.clone());
+        let approved = s(&result, "decision") == "allow";
+        let actionable = prompt.once && !prompt.clipped;
+        let should_press = press && (!reject || p.guard.reject(&prompt.command, true));
+        if !should_press {
+            let esc = Escalation::run(&EscalationInput {
+                enabled: enabled && !p.guard.vetoed(),
+                approved,
+                rejected: reject,
+                actionable,
+                pressed: false,
+                screen_drifted: !action,
+                send_failed: false,
+            });
+            if esc.escalate {
+                if enabled && result["verdict"] == "ask" && result["jevMs"].is_number() {
+                    p.audited = Some(prompt.id.clone());
+                }
+                p.review = Some(prompt.id);
             }
-            p.review = Some(prompt.id);
             return;
         }
         p.sent = Some((prompt.id.clone(), now()));
@@ -823,6 +1084,116 @@ mod tests {
     fn menu() -> Value {
         json!({"pane":"t1","kind":"claude","session":"session","status":"blocked","blockKind":"permission","seq":1,"screen":"… 30 more lines\n Do you want to proceed?\n ❯ 1. Yes\n   2. No"})
     }
+    #[tokio::test]
+    async fn unparsed_permission_and_recently_approved_never_flash() {
+        let d = tempfile::tempdir().unwrap();
+        let g = Gate::new(d.path(), "").await.unwrap();
+        g.api("/api/gate/config", &json!({"mode":"intent","shadow":false}))
+            .await
+            .unwrap();
+
+        // 1. Unparsed partial permission frame (blockKind=permission, screen missing prompt)
+        let mut partial = menu();
+        partial["screen"] = json!("Running Bash tool…");
+        let mut agents = vec![partial];
+        g.poll(&mut agents).await;
+        assert_eq!(agents[0]["status"], "working", "unparsed permission must not flash");
+
+        // 2. Hook-approved prompt still visible on screen while TUI dismisses modal
+        {
+            let mut st = g.state.lock().await;
+            let p = st.pane("t1");
+            p.last_hook = now();
+            p.decisions.push_front((
+                "session".into(),
+                "git status".into(),
+                now(),
+                "approve".into(),
+            ));
+        }
+        let mut agents = vec![menu()];
+        g.poll(&mut agents).await;
+        assert_eq!(agents[0]["status"], "working", "recently approved permission must not flash");
+        assert!(g.state.lock().await.events.is_empty());
+
+        // 3. Hook-backed clipped Claude frame gets hook_grace instead of instant flash
+        {
+            let mut st = g.state.lock().await;
+            let p = st.pane("t1");
+            p.decisions.clear();
+            p.last_hook = now().saturating_sub(10_000); // > 4s old, but pane uses hooks
+            p.first_seen = None;
+        }
+        let mut agents = vec![menu()];
+        g.poll(&mut agents).await;
+        assert_eq!(agents[0]["status"], "working", "clipped Claude frame must wait for hook_grace");
+        assert!(g.state.lock().await.events.is_empty());
+
+        // 4. Genuine escalation (hook returned ask) surfaces immediately
+        {
+            let mut st = g.state.lock().await;
+            let p = st.pane("t1");
+            p.decisions.push_front((
+                "session".into(),
+                "git reset --hard".into(),
+                now(),
+                "ask".into(),
+            ));
+        }
+        let mut agents = vec![menu()];
+        g.poll(&mut agents).await;
+        assert_eq!(agents[0]["status"], "blocked", "genuine ask escalation must surface");
+
+        // 5. Parallel background activity above the Claude modal & typing in "Other"
+        //    must keep the exact same prompt.id and never flash/reset p.review.
+        let modal_base = "Bash command\nRun tests\n────────────────────────\ncd ~/repo\n────────────────────────\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again for: cd *\n  3. Yes, and switch to auto mode\n  4. No\n  5. Other\ntab to amend · esc to cancel";
+        let mut a1 = menu();
+        a1["screen"] = json!(format!("• Reading 3 files…\n  └ a.png\n────────────────────────\n{modal_base}"));
+        let mut a2 = menu();
+        a2["screen"] = json!(format!("✓ Read 3 files\n• Running watcher (12s)\n────────────────────────\n{}", modal_base.replace("❯ 1. Yes", "  1. Yes").replace("  5. Other", "❯ 5. Other: use staging instead")));
+        let p1 = Prompt::parse(&a1).unwrap();
+        let p2 = Prompt::parse(&a2).unwrap();
+        assert_eq!(p1.id, p2.id, "background activity and typing in Other must keep stable prompt.id");
+        assert!(same_prompt(s(&a1, "screen"), s(&a2, "screen"), "t1"));
+
+        // 6. Claude subagent Tool use (Web Search) & complete multi-line Bash parse cleanly
+        let mut ws = menu();
+        ws["screen"] = json!(
+            "Tool use · from the general-purpose agent · 1 of 3\n\
+             │ Claude wants to search the web for: Midtown Lawn Care LLC\n\
+             ────────────────────────\n\
+             Web Search(\"Midtown Lawn Care LLC\")\n\
+             ────────────────────────\n\
+             Do you want to proceed?\n\
+             ❯ 1. Yes\n\
+               2. Yes, and don't ask again for Web Search commands in ~/VCS/linkme\n\
+               3. No\n"
+        );
+        let p_ws = Prompt::parse(&ws).unwrap();
+        assert_eq!(p_ws.tool, "WebSearch");
+        assert_eq!(p_ws.command, "Web Search(\"Midtown Lawn Care LLC\")");
+        assert!(p_ws.once && !p_ws.clipped, "Web Search Tool use must be actionable and unclipped");
+
+        let mut ml = menu();
+        ml["screen"] = json!(
+            "Bash command\n\
+             Run the agent tests\n\
+             ────────────────────────\n\
+             │ cd ~/checkouts/si-jobs-web-look5 || exit 1\n\
+             │ cat runs/ol3/result.txt\n\
+             ────────────────────────\n\
+             │ This command changes folder\n\
+             Do you want to proceed?\n\
+             ❯ 1. Yes\n\
+               2. Yes, and don't ask again for: cd *\n\
+               3. Yes, and switch to auto mode\n\
+               4. No\n"
+        );
+        let p_ml = Prompt::parse(&ml).unwrap();
+        assert!(p_ml.once && !p_ml.clipped, "complete multi-line Bash with 4. No must be actionable");
+        assert!(p_ml.command.contains("cd ~/checkouts/si-jobs-web-look5"));
+    }
+
     #[tokio::test]
     async fn redraw_and_remote_owner_are_not_permissions() {
         let d = tempfile::tempdir().unwrap();
@@ -1018,7 +1389,7 @@ pub fn focused_question(screen: &str, pane: &str) -> bool {
 }
 
 pub fn same_prompt(expected: &str, live: &str, pane: &str) -> bool {
-    agy::same_active_prompt(expected, live, pane)
+    agy::same_active_prompt(expected, live, pane) || claude_same_modal(expected, live)
 }
 
 // Use only the focused group at the bottom of the active screen. A menu that
@@ -1111,7 +1482,7 @@ pub fn menu_options(screen: &str, pane: &str) -> Vec<Value> {
     {
         if !rows[..q]
             .iter()
-            .any(|l| *l == "Bash command" || *l == "Run command")
+            .any(|l| *l == "Bash command" || *l == "Run command" || l.starts_with("Tool use"))
         {
             return vec![];
         }

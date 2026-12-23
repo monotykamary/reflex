@@ -3,6 +3,14 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright-core'
 
+const PNG_1X1 = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+)
+const WEBM_STUB = Buffer.from(
+  'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////EU2bdKtNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHNTbuMU6uEElTDZ1OsggEa7AEAAAAAAABoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmpyrXsYMPQkBNgI1MYXZmNjMuMTYuMTAwV0GNTGF2ZjYzLjE2LjEwMBZUrmvIrgEAAAAAAAA/14EBc8WI6kYie4Akvu+cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QCYloA4JCwgRC6gRCagQJVsIRVuYEBElTDZ9hzc6BjwIBnyJpFo4dFTkNPREVSRIeNTGF2ZjYzLjE2LjEwMHNzsmPAi2PFiOpGInuAJL7vZ8ihRaOHRU5DT0RFUkSHlExhdmM2My4yNC4xMDAgbGlidnB4H0O2ddbngQCjo4EAAIAQAgCdASoQABAAAEcIhYWIhYSIAgIADA1gAP7/q1CAo5WBACgAsQEAARAQABgAGFgv9AAIAACjlYEAUACxAQABEBAAGAAYWC/0AAgAAA==',
+  'base64',
+)
 const errors = []
 const browser = await chromium.launch(
   process.env.CHROME_PATH
@@ -146,7 +154,12 @@ try {
         })
       }
       if (path === '/api/media' && route.request().url().includes('slow.png')) await preview.promise
-      if (path === '/api/media') return route.fulfill({status: 204})
+      if (path === '/api/media') {
+        const mediaPath = new URL(route.request().url()).searchParams.get('path') || ''
+        if (mediaPath.endsWith('.png')) return route.fulfill({body: PNG_1X1, contentType: 'image/png'})
+        if (mediaPath.endsWith('.mp4')) return route.fulfill({body: WEBM_STUB, contentType: 'video/webm'})
+        return route.fulfill({status: 204})
+      }
       return route.fulfill({json: path === '/api/state' ? state : {ok: true, posts: [], machines: [], desktops: []}})
     }
     const asset = path === '/' ? 'index.html' : path.slice(1)

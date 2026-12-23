@@ -24,32 +24,68 @@ public struct ReflexiOSApp: App {
     private let showDebugPill: Bool
     private let initialOpenTerminal: Bool
     private let demoTour: String?
+    private let e2eTypeText: String?
+    private let e2eFeedSlide: Int?
+    private let e2eLiveTourURL: URL?
+    private let e2eLiveTourToken: String
     private let preferLandscape: Bool
 
     public init() {
         _ = ReflexCoreBridge.bootstrap()
+        ReflexTerminalFonts.registerBundledFontsIfNeeded()
         let args = ProcessInfo.processInfo.arguments
         let demo = args.contains("--demo") || args.contains { $0.hasPrefix("--demo-") }
 
-        // Parse --demo-posture=...
-        let initialPosture: DevicePosture? = args
-            .first(where: { $0.hasPrefix("--demo-posture=") })
-            .flatMap { DevicePosture(rawValue: String($0.dropFirst("--demo-posture=".count))) }
+        // Parse --demo-posture=... or --posture=...
+        let initialPosture: DevicePosture? = (args.first(where: { $0.hasPrefix("--demo-posture=") })
+            .map { String($0.dropFirst("--demo-posture=".count)) }
+            ?? args.first(where: { $0.hasPrefix("--posture=") })
+            .map { String($0.dropFirst("--posture=".count)) })
+            .flatMap { DevicePosture(rawValue: $0) }
+
+        if args.contains("--unpair") {
+            UserDefaults.standard.removeObject(forKey: "reflex.serverURL")
+            UserDefaults.standard.removeObject(forKey: "reflex.serverName")
+            DeviceKeychain.delete(account: "daemon-token")
+        }
 
         let store = ReflexMobileStore(demoMode: demo)
+
+        // Optional live E2E server configuration via launch arguments
+        if let urlArg = args.first(where: { $0.hasPrefix("--server-url=") }) {
+            let raw = String(urlArg.dropFirst("--server-url=".count))
+            let token = args.first(where: { $0.hasPrefix("--server-token=") })
+                .map { String($0.dropFirst("--server-token=".count)) } ?? ""
+            let name = args.first(where: { $0.hasPrefix("--server-name=") })
+                .map { String($0.dropFirst("--server-name=".count)) }
+            if let url = URL(string: raw) {
+                store.configureServer(url: url, token: token, name: name)
+            }
+        }
+
         let postureEngine = DuoPostureEngine(initialOverride: initialPosture)
         let desktop = store.desktops.first ?? DemoFixtures.desktops[0]
         let remote = RemoteDesktopState(desktop: desktop)
         let keyDeck = KeyDeckState()
         let speech = KeyDeckSpeechEngine(demoMode: demo)
 
-        var openTerminal = false
-        // Parse --demo-screen=...
-        if let screenArg = args.first(where: { $0.hasPrefix("--demo-screen=") }) {
-            let screen = String(screenArg.dropFirst("--demo-screen=".count))
+        var openTerminal = args.contains("--open-terminal")
+        // Parse --demo-screen=... or --screen=...
+        let screenName: String? = args.first(where: { $0.hasPrefix("--demo-screen=") })
+            .map { String($0.dropFirst("--demo-screen=".count)) }
+            ?? args.first(where: { $0.hasPrefix("--screen=") })
+            .map { String($0.dropFirst("--screen=".count)) }
+
+        if let screen = screenName {
             switch screen {
             case "desktop":
-                store.launchDesktop(desktop)
+                if let first = store.desktops.first {
+                    store.launchDesktop(first)
+                } else if demo {
+                    store.launchDesktop(desktop)
+                } else {
+                    store.selectedTab = .desktops
+                }
             case "terminal":
                 store.selectedTab = .agents
                 openTerminal = true
@@ -64,6 +100,35 @@ public struct ReflexiOSApp: App {
             default:
                 store.selectedTab = .agents
             }
+        }
+
+        if let openDesktopId = args.first(where: { $0.hasPrefix("--open-desktop=") })
+            .map({ String($0.dropFirst("--open-desktop=".count)) }), !openDesktopId.isEmpty {
+            let target = store.desktops.first(where: { $0.id == openDesktopId }) ?? DesktopInfo(
+                cua: nil,
+                id: openDesktopId,
+                name: openDesktopId == "this-mac" ? store.serverName : openDesktopId,
+                local: openDesktopId == "this-mac",
+                online: true,
+                host: URL(string: store.serverURLString)?.host,
+                os: "macos",
+                model: "Mac",
+                phase: "live",
+                viewers: 1,
+                readOnly: false,
+                relayAvailable: true,
+                voxlInstalled: true,
+                voxlVersion: nil,
+                errorCode: nil,
+                error: nil,
+                accessibilityWarning: false,
+                micDevice: nil,
+                micMissingLoopback: false,
+                url: "/desktop/\(openDesktopId)/",
+                directUrl: nil
+            )
+            remote.desktop = target
+            store.launchDesktop(target)
         }
 
         if args.contains("--demo-keydeck") {
@@ -104,6 +169,14 @@ public struct ReflexiOSApp: App {
         }
         let tourArg = args.first(where: { $0.hasPrefix("--demo-tour=") })
             .map { String($0.dropFirst("--demo-tour=".count)) }
+        let typeArg = args.first(where: { $0.hasPrefix("--e2e-type=") })
+            .map { String($0.dropFirst("--e2e-type=".count)) }
+        let slideArg = args.first(where: { $0.hasPrefix("--e2e-feed-slide=") })
+            .flatMap { Int($0.dropFirst("--e2e-feed-slide=".count)) }
+        let e2eTourURL = args.first(where: { $0.hasPrefix("--e2e-tour-url=") })
+            .flatMap { URL(string: String($0.dropFirst("--e2e-tour-url=".count))) }
+        let e2eTourTok = args.first(where: { $0.hasPrefix("--server-token=") })
+            .map { String($0.dropFirst("--server-token=".count)) } ?? ""
 
         _store = StateObject(wrappedValue: store)
         _postureEngine = StateObject(wrappedValue: postureEngine)
@@ -113,6 +186,10 @@ public struct ReflexiOSApp: App {
         showDebugPill = args.contains("--demo-debug-pill")
         initialOpenTerminal = openTerminal
         demoTour = tourArg
+        e2eTypeText = typeArg
+        e2eFeedSlide = slideArg
+        e2eLiveTourURL = e2eTourURL
+        e2eLiveTourToken = e2eTourTok
         preferLandscape = args.contains("--demo-landscape")
     }
 
@@ -136,11 +213,80 @@ public struct ReflexiOSApp: App {
                         }
                     }
                 }
-                if let demoTour {
+                if let slide = e2eFeedSlide {
+                    try? await Task.sleep(for: .milliseconds(1400))
+                    NotificationCenter.default.post(name: Notification.Name("reflex.e2e.feedSlide"), object: nil, userInfo: ["index": slide])
+                }
+                if let text = e2eTypeText, !text.isEmpty {
+                    try? await Task.sleep(for: .milliseconds(2100))
+                    for ch in text {
+                        NotificationCenter.default.post(name: Notification.Name("reflex.e2e.termType"), object: nil, userInfo: ["text": String(ch)])
+                        try? await Task.sleep(for: .milliseconds(45))
+                    }
+                }
+                if let tourURL = e2eLiveTourURL {
+                    await runLiveE2ETour(url: tourURL, token: e2eLiveTourToken)
+                } else if let demoTour {
                     await runDemoTour(demoTour)
                 }
             }
         }
+    }
+
+    @MainActor
+    private func runLiveE2ETour(url: URL, token: String) async {
+        // 1. Onboarding screen (unpaired)
+        store.unpair()
+        try? await Task.sleep(for: .milliseconds(2200))
+
+        // 2. Pair to live local E2E Reflex server -> Agents screen
+        store.configureServer(url: url, token: token, name: "Tom's Mac mini")
+        store.selectedTab = .agents
+        try? await Task.sleep(for: .milliseconds(2800))
+
+        // 3. Feed Reels: Slide 1 (real live PNG) -> Slide 2 (404 clean missing-media placeholder) -> Post 2 (Markdown decision)
+        store.selectedTab = .feed
+        try? await Task.sleep(for: .milliseconds(2400))
+        NotificationCenter.default.post(name: Notification.Name("reflex.e2e.feedSlide"), object: nil, userInfo: ["index": 1])
+        try? await Task.sleep(for: .milliseconds(2400))
+        NotificationCenter.default.post(name: Notification.Name("reflex.e2e.feedPost"), object: nil, userInfo: ["index": 1])
+        try? await Task.sleep(for: .milliseconds(2000))
+
+        // 4. Native Terminal: live /ws/term with GeistMono/JuliaMono/Nerd glyphs + real Rust OptimisticEchoEngine cell-grid prediction + KeyDeck
+        store.selectedTab = .agents
+        NotificationCenter.default.post(name: Notification.Name("reflex.e2e.openTerminal"), object: nil, userInfo: ["open": true, "pane": "core:pane-claude-live"])
+        try? await Task.sleep(for: .milliseconds(1800))
+        for ch in "echo ok" {
+            NotificationCenter.default.post(name: Notification.Name("reflex.e2e.termType"), object: nil, userInfo: ["text": String(ch)])
+            try? await Task.sleep(for: .milliseconds(65))
+        }
+        try? await Task.sleep(for: .milliseconds(1500))
+        NotificationCenter.default.post(name: Notification.Name("reflex.e2e.termType"), object: nil, userInfo: ["text": "\r"])
+        try? await Task.sleep(for: .milliseconds(1400))
+
+        // 4b. Briefly showcase Mac Observer pill (120x34) + Clamshell KeyDeck (zero fake icons)
+        NotificationCenter.default.post(name: Notification.Name("reflex.e2e.openTerminal"), object: nil, userInfo: ["open": true, "pane": "core:pane-pi-wide"])
+        try? await Task.sleep(for: .milliseconds(2000))
+        NotificationCenter.default.post(name: Notification.Name("reflex.e2e.openTerminal"), object: nil, userInfo: ["open": false])
+
+        // 5. Desktops list -> Launch Live WKWebView Canvas Stream (zero DemoMacDesktopCanvas!)
+        store.selectedTab = .desktops
+        try? await Task.sleep(for: .milliseconds(2200))
+        if let first = store.desktops.first {
+            remote.desktop = first
+            store.launchDesktop(first, readOnly: false)
+        }
+        try? await Task.sleep(for: .milliseconds(3200))
+        store.exitDesktop()
+        try? await Task.sleep(for: .milliseconds(900))
+
+        // 6. Profiles tab (grouped 5h/Week/Opus windows, token expiry, refresh owner, stale warning, behind badge)
+        store.selectedTab = .profiles
+        try? await Task.sleep(for: .milliseconds(2500))
+
+        // 7. Settings tab (Ask images, Appearance, 8 Terminal Theme swatches + Auto, KeyDeck S/M/L, Optimistic echo, Origin, Unpair)
+        store.selectedTab = .settings
+        try? await Task.sleep(for: .milliseconds(2600))
     }
 
     @MainActor

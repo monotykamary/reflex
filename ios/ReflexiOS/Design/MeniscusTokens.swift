@@ -1,3 +1,4 @@
+import CoreText
 import ReflexShared
 import SwiftUI
 import UIKit
@@ -155,6 +156,299 @@ public struct MeniscusContentCardModifier: ViewModifier {
     }
 }
 
+// MARK: - Bundled Terminal Fonts (GeistMono -> JuliaMono-Symbols -> Nerd-Symbols Cascade)
+
+public enum ReflexTerminalFonts {
+    public static let primaryPostScriptName = "GeistMono-Regular"
+    public static let symbolsPostScriptName = "JuliaMono-Regular"
+    public static let nerdPostScriptName = "BlexMonoNFM"
+    public static let bundledFontFilenames = [
+        "geist_mono.ttf",
+        "juliamono_symbols.ttf",
+        "nerd_symbols.ttf",
+    ]
+
+    private static var didAttemptRegistration = false
+    private static let regLock = NSLock()
+
+    public static func registerBundledFontsIfNeeded() {
+        regLock.lock()
+        defer { regLock.unlock() }
+        if didAttemptRegistration { return }
+        didAttemptRegistration = true
+
+        let candidates: [Bundle] = [Bundle.main, Bundle(for: BundleLocator.self)]
+        for filename in bundledFontFilenames {
+            let base = (filename as NSString).deletingPathExtension
+            let ext = (filename as NSString).pathExtension
+            var foundURL: URL?
+            for bundle in candidates {
+                if let url = bundle.url(forResource: base, withExtension: ext)
+                    ?? bundle.url(forResource: base, withExtension: ext, subdirectory: "Fonts")
+                    ?? bundle.url(forResource: base, withExtension: ext, subdirectory: "Resources/Fonts") {
+                    foundURL = url
+                    break
+                }
+            }
+            if let url = foundURL {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
+    }
+
+    public static func loadedBundledPostScriptNames() -> [String] {
+        registerBundledFontsIfNeeded()
+        return [primaryPostScriptName, symbolsPostScriptName, nerdPostScriptName].filter {
+            UIFont(name: $0, size: 12) != nil
+        }
+    }
+
+    /// Returns GeistMono with CoreText `kCTFontCascadeListAttribute` chaining
+    /// JuliaMono-Regular (`⏺`, `⏵`, `⎿`, `✻`, `❯`, `✓`, `↳`, box drawing, spinners)
+    /// and BlexMonoNFM (Nerd Font PUA icons) so zero `▯` tofu glyphs appear.
+    public static func monoFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
+        registerBundledFontsIfNeeded()
+        let baseFont: UIFont
+        if let geist = UIFont(name: primaryPostScriptName, size: size) {
+            if weight == .bold || weight == .semibold || weight == .heavy {
+                if let boldDesc = geist.fontDescriptor.withSymbolicTraits(.traitBold) {
+                    baseFont = UIFont(descriptor: boldDesc, size: size)
+                } else {
+                    baseFont = geist
+                }
+            } else {
+                baseFont = geist
+            }
+        } else {
+            baseFont = UIFont.monospacedSystemFont(ofSize: size, weight: weight)
+        }
+
+        var cascadeDescriptors: [CTFontDescriptor] = []
+        for name in [symbolsPostScriptName, nerdPostScriptName, "AppleSymbols", "Menlo-Regular"] {
+            if UIFont(name: name, size: size) != nil {
+                let desc = CTFontDescriptorCreateWithAttributes([
+                    kCTFontNameAttribute: name as CFString,
+                ] as CFDictionary)
+                cascadeDescriptors.append(desc)
+            }
+        }
+        guard !cascadeDescriptors.isEmpty else { return baseFont }
+
+        let cascaded = CTFontDescriptorCreateCopyWithAttributes(
+            baseFont.fontDescriptor as CTFontDescriptor,
+            [kCTFontCascadeListAttribute: cascadeDescriptors as CFArray] as CFDictionary
+        )
+        return UIFont(descriptor: cascaded as UIFontDescriptor, size: size)
+    }
+
+    /// Checks whether a Unicode scalar resolves to a non-zero glyph via the font or its cascade list.
+    public static func hasGlyph(for scalar: UnicodeScalar, in font: UIFont) -> Bool {
+        let str = String(scalar)
+        let cfStr = str as CFString
+        let ctFont = font as CTFont
+        let resolved = CTFontCreateForString(ctFont, cfStr, CFRange(location: 0, length: CFStringGetLength(cfStr)))
+        var utf16 = Array(str.utf16)
+        var glyphs = Array(repeating: CGGlyph(0), count: utf16.count)
+        let ok = CTFontGetGlyphsForCharacters(resolved, &utf16, &glyphs, utf16.count)
+        return ok && glyphs.allSatisfy { $0 != 0 }
+    }
+
+    private final class BundleLocator {}
+}
+
+// MARK: - Canonical 8 Web Terminal Themes + Auto (web/app.js parity)
+
+public enum ReflexTerminalThemes {
+    public static let autoName = "Auto"
+
+    public static let tokyoNight = TermTheme(
+        name: "Tokyo Night",
+        background: "#1a1b26",
+        foreground: "#c0caf5",
+        cursor: "#c0caf5",
+        selection: "#33467c",
+        palette: [
+            "#15161e", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
+            "#414868", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5",
+        ]
+    )
+
+    public static let tokyoNightStorm = TermTheme(
+        name: "Tokyo Night Storm",
+        background: "#24283b",
+        foreground: "#c0caf5",
+        cursor: "#c0caf5",
+        selection: "#364a82",
+        palette: [
+            "#1d202f", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#a9b1d6",
+            "#414868", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5",
+        ]
+    )
+
+    public static let tokyoNightDay = TermTheme(
+        name: "Tokyo Night Day",
+        background: "#e1e2e7",
+        foreground: "#3760bf",
+        cursor: "#3760bf",
+        selection: "#99a7df",
+        palette: [
+            "#e9e9ed", "#f52a65", "#587539", "#8c6c3e", "#2e7de9", "#9854f1", "#007197", "#6172b0",
+            "#a1a6c5", "#f52a65", "#587539", "#8c6c3e", "#2e7de9", "#9854f1", "#007197", "#3760bf",
+        ]
+    )
+
+    public static let catppuccinMocha = TermTheme(
+        name: "Catppuccin Mocha",
+        background: "#1e1e2e",
+        foreground: "#cdd6f4",
+        cursor: "#f5e0dc",
+        selection: "#585b70",
+        palette: [
+            "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
+            "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
+        ]
+    )
+
+    public static let catppuccinLatte = TermTheme(
+        name: "Catppuccin Latte",
+        background: "#eff1f5",
+        foreground: "#4c4f69",
+        cursor: "#dc8a78",
+        selection: "#acb0be",
+        palette: [
+            "#5c5f77", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#acb0be",
+            "#6c6f85", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#bcc0cc",
+        ]
+    )
+
+    public static let dracula = TermTheme(
+        name: "Dracula",
+        background: "#282a36",
+        foreground: "#f8f8f2",
+        cursor: "#f8f8f2",
+        selection: "#44475a",
+        palette: [
+            "#21222c", "#ff5555", "#50fa7b", "#f1fa8c", "#bd93f9", "#ff79c6", "#8be9fd", "#f8f8f2",
+            "#6272a4", "#ff6e6e", "#69ff94", "#ffffa5", "#d6acff", "#ff92df", "#a4ffff", "#ffffff",
+        ]
+    )
+
+    public static let gruvboxDark = TermTheme(
+        name: "Gruvbox Dark",
+        background: "#1d2021",
+        foreground: "#ebdbb2",
+        cursor: "#ebdbb2",
+        selection: "#504945",
+        palette: [
+            "#282828", "#cc241d", "#98971a", "#d79921", "#458588", "#b16286", "#689d6a", "#a89984",
+            "#928374", "#fb4934", "#b8bb26", "#fabd2f", "#83a598", "#d3869b", "#8ec07c", "#ebdbb2",
+        ]
+    )
+
+    public static let githubLight = TermTheme(
+        name: "GitHub Light",
+        background: "#ffffff",
+        foreground: "#1f2328",
+        cursor: "#0969da",
+        selection: "#ddf4ff",
+        palette: [
+            "#24292f", "#cf222e", "#116329", "#4d2d00", "#0969da", "#8250df", "#1b7c83", "#6e7781",
+            "#57606a", "#a40e26", "#1a7f37", "#633c01", "#218bff", "#a475f9", "#3192aa", "#8c959f",
+        ]
+    )
+
+    public static let allThemes: [TermTheme] = [
+        tokyoNight,
+        tokyoNightStorm,
+        tokyoNightDay,
+        catppuccinMocha,
+        catppuccinLatte,
+        dracula,
+        gruvboxDark,
+        githubLight,
+    ]
+
+    public static func theme(named name: String, colorScheme: ColorScheme) -> TermTheme {
+        if name == autoName || name.isEmpty {
+            return colorScheme == .light ? tokyoNightDay : tokyoNight
+        }
+        if let exact = allThemes.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            return exact
+        }
+        // Map legacy TermTheme names (e.g. "TokyoNight")
+        let normalized = name.replacingOccurrences(of: " ", with: "").lowercased()
+        if let match = allThemes.first(where: { $0.name.replacingOccurrences(of: " ", with: "").lowercased() == normalized }) {
+            return match
+        }
+        return colorScheme == .light ? tokyoNightDay : tokyoNight
+    }
+}
+
+// MARK: - Dynamic Horizontal Edge Fade Mask (web/styles.css lines 513–590 parity)
+
+private struct HorizontalEdgeFadeState: Equatable {
+    var left: Bool
+    var right: Bool
+}
+
+public struct HorizontalEdgeFadeModifier: ViewModifier {
+    public var fadeWidth: CGFloat
+    @State private var fade = HorizontalEdgeFadeState(left: false, right: false)
+
+    public init(fadeWidth: CGFloat = 24) {
+        self.fadeWidth = fadeWidth
+    }
+
+    public func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: HorizontalEdgeFadeState.self) { geo in
+                let maxScroll = geo.contentSize.width - geo.containerSize.width
+                guard maxScroll > 2 else {
+                    return HorizontalEdgeFadeState(left: false, right: false)
+                }
+                let offsetX = geo.contentOffset.x + geo.contentInsets.leading
+                return HorizontalEdgeFadeState(
+                    left: offsetX > 2,
+                    right: offsetX < maxScroll - 2
+                )
+            } action: { _, next in
+                if fade != next {
+                    fade = next
+                }
+            }
+            .mask {
+                HStack(spacing: 0) {
+                    if fade.left {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .black.opacity(0.62), location: 0.48),
+                                .init(color: .black, location: 1.0),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: fadeWidth)
+                    }
+                    Rectangle().fill(Color.black)
+                    if fade.right {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0.0),
+                                .init(color: .black.opacity(0.62), location: 0.52),
+                                .init(color: .clear, location: 1.0),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: fadeWidth)
+                    }
+                }
+            }
+            .animation(.easeOut(duration: 0.16), value: fade)
+    }
+}
+
 public extension View {
     func meniscusGlass<S: InsettableShape>(_ shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
         modifier(MeniscusGlassModifier(shape: shape, tint: tint, interactive: interactive))
@@ -174,6 +468,12 @@ public extension View {
 
     func meniscusContentCard(radius: CGFloat = 18) -> some View {
         modifier(MeniscusContentCardModifier(radius: radius))
+    }
+
+    /// Applies a dynamic 24–28pt left/right alpha edge fade mask matching `web/styles.css`
+    /// whenever a horizontal `ScrollView` overflows in either direction.
+    func horizontalEdgeFade(width: CGFloat = 24) -> some View {
+        modifier(HorizontalEdgeFadeModifier(fadeWidth: width))
     }
 }
 
@@ -433,6 +733,11 @@ public struct MachineBadgePill: View {
 @MainActor
 public final class MeniscusHaptics {
     public static let shared = MeniscusHaptics()
+    public var isEnabled: Bool = UserDefaults.standard.object(forKey: "reflex.haptics") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(isEnabled, forKey: "reflex.haptics")
+        }
+    }
 
     private let keyLight = UIImpactFeedbackGenerator(style: .light)
     private let modMedium = UIImpactFeedbackGenerator(style: .medium)
@@ -453,35 +758,43 @@ public final class MeniscusHaptics {
     }
 
     public func keyTap() {
+        guard isEnabled else { return }
         keyLight.impactOccurred(intensity: 0.65)
         keyLight.prepare()
     }
 
     public func modifierToggle() {
+        guard isEnabled else { return }
         modMedium.impactOccurred(intensity: 0.85)
         modMedium.prepare()
     }
 
     public func dictationStart() {
+        guard isEnabled else { return }
         softImpact.impactOccurred(intensity: 0.8)
     }
 
     public func dictationCommit() {
+        guard isEnabled else { return }
         notification.notificationOccurred(.success)
     }
 
     public func dictationCancel() {
+        guard isEnabled else { return }
         keyLight.impactOccurred(intensity: 0.55)
     }
 
     public func dragLockEngage() {
+        guard isEnabled else { return }
         dragRigid.impactOccurred(intensity: 1.0)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) { [weak self] in
-            self?.dragRigid.impactOccurred(intensity: 0.72)
+            guard let self, self.isEnabled else { return }
+            self.dragRigid.impactOccurred(intensity: 0.72)
         }
     }
 
     public func zoomTick(major: Bool) {
+        guard isEnabled else { return }
         if major {
             keyLight.impactOccurred(intensity: 0.75)
         } else {
@@ -491,6 +804,7 @@ public final class MeniscusHaptics {
     }
 
     public func scrollWheelTick() {
+        guard isEnabled else { return }
         selection.selectionChanged()
         selection.prepare()
     }

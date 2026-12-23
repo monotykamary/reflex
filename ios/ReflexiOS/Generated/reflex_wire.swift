@@ -8099,6 +8099,72 @@ public func FfiConverterTypeTerminalRow_lower(_ value: TerminalRow) -> RustBuffe
 }
 
 
+public struct TerminalStepResult {
+    public var outboundJson: [String]
+    public var snapshot: TerminalGridSnapshot
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(outboundJson: [String], snapshot: TerminalGridSnapshot) {
+        self.outboundJson = outboundJson
+        self.snapshot = snapshot
+    }
+}
+
+
+
+extension TerminalStepResult: Equatable, Hashable {
+    public static func ==(lhs: TerminalStepResult, rhs: TerminalStepResult) -> Bool {
+        if lhs.outboundJson != rhs.outboundJson {
+            return false
+        }
+        if lhs.snapshot != rhs.snapshot {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(outboundJson)
+        hasher.combine(snapshot)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalStepResult: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalStepResult {
+        return
+            try TerminalStepResult(
+                outboundJson: FfiConverterSequenceString.read(from: &buf), 
+                snapshot: FfiConverterTypeTerminalGridSnapshot.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalStepResult, into buf: inout [UInt8]) {
+        FfiConverterSequenceString.write(value.outboundJson, into: &buf)
+        FfiConverterTypeTerminalGridSnapshot.write(value.snapshot, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalStepResult_lift(_ buf: RustBuffer) throws -> TerminalStepResult {
+    return try FfiConverterTypeTerminalStepResult.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalStepResult_lower(_ value: TerminalStepResult) -> RustBuffer {
+    return FfiConverterTypeTerminalStepResult.lower(value)
+}
+
+
 public struct TerminalUrlMatch {
     public var row: UInt16
     public var startCol: UInt16

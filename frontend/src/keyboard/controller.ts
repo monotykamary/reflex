@@ -18,8 +18,9 @@ import {
   ALL_DIRECTIONS,
   APP_ICONS,
   APP_SHORTCUT_PRESETS,
+  CLAMSHELL_DESKTOP_ACTIONS,
   CLAMSHELL_FULL_LAYOUT,
-  CLAMSHELL_PINNED_APPS,
+  CLAMSHELL_TERMINAL_ACTIONS,
   COMPACT_PORTRAIT_LAYOUT,
   COMPACT_SYMBOL_LAYOUT,
   DICTATION_LANGUAGES,
@@ -64,6 +65,7 @@ export interface Options {
   getDynamicZones?: () => boolean
   getKittyKeyboardFlags?: () => number
   onAttachImage?: () => void
+  onPaste?: () => void
   onSettings?: () => void
   onDismiss?: () => void
   onToggleTrackpad?: () => void
@@ -194,7 +196,6 @@ export function create(container: HTMLElement, opts: Options = {}) {
   const onDismiss = opts.onDismiss || (() => {})
   const onToggleTrackpad = opts.onToggleTrackpad || null
   const onMacMicToggle = opts.onMacMicToggle || null
-  const onSelectApp = opts.onSelectApp || null
   const onVariantChange = opts.onVariantChange || null
 
   const outputMode: KeyDeckOutputMode = opts.outputMode || 'terminal'
@@ -466,6 +467,18 @@ export function create(container: HTMLElement, opts: Options = {}) {
     }
   }
 
+  const pasteFromClipboard = async () => {
+    buzz(8)
+    if (opts.onPaste) {
+      opts.onPaste()
+      return
+    }
+    try {
+      const text = await navigator.clipboard?.readText?.()
+      if (text) emitTextString(text, false)
+    } catch {}
+  }
+
   // ---------- Dictation Lifecycle ----------
   const stopSpeechRecognizer = () => {
     if (!recognition) return
@@ -586,8 +599,13 @@ export function create(container: HTMLElement, opts: Options = {}) {
   const renderDrawer = () => {
     drawerEl.hidden = !drawerOpen
     if (!drawerOpen) return
-    const app = currentAppPreset()
-    const all = [...app.shortcuts, ...customShortcuts]
+    const baseShortcuts =
+      activeVariant === 'clamshell'
+        ? outputMode === 'desktop'
+          ? CLAMSHELL_DESKTOP_ACTIONS
+          : CLAMSHELL_TERMINAL_ACTIONS
+        : currentAppPreset().shortcuts
+    const all = [...baseShortcuts, ...customShortcuts]
     drawerEl.innerHTML = ''
     for (const sc of all) {
       const btn = document.createElement('button')
@@ -930,46 +948,110 @@ export function create(container: HTMLElement, opts: Options = {}) {
     const app = currentAppPreset()
 
     if (activeVariant === 'clamshell') {
-      // Clamshell Top Accessory Strip (Spec 3.5 State 3):
-      // US ⌄  [Claude][Term][Xcode][Safari][Finder]  ━━━  (🎙️) [⊞] [↩] [◫] [•••]
+      // Clamshell Top Accessory Strip:
+      // [optional EN ⌄ while dictating] [Real working quick actions + custom shortcuts + (+)] ━━━ (🎙️) [⊞] [↩] [◫/⌄] [•••]
       const left = document.createElement('div')
       left.className = 'rkbd-acc-group left'
 
-      const langBtn = document.createElement('button')
-      langBtn.type = 'button'
-      langBtn.className = 'rkbd-lang-chip'
-      langBtn.textContent = 'US ⌄'
-      langBtn.title = 'Keyboard language'
-      langBtn.addEventListener('click', (e) => {
-        e.stopPropagation()
-        dictationLangIdx = (dictationLangIdx + 1) % DICTATION_LANGUAGES.length
+      if (dictating) {
+        const langBtn = document.createElement('button')
+        langBtn.type = 'button'
+        langBtn.className = 'rkbd-lang-chip'
         langBtn.textContent = DICTATION_LANGUAGES[dictationLangIdx].code.slice(0, 2).toUpperCase() + ' ⌄'
-      })
-      left.appendChild(langBtn)
-
-      const appStrip = document.createElement('div')
-      appStrip.className = 'rkbd-pinned-apps'
-      for (const appId of CLAMSHELL_PINNED_APPS) {
-        const preset = APP_SHORTCUT_PRESETS[appId]
-        if (!preset) continue
-        const appBtn = document.createElement('button')
-        appBtn.type = 'button'
-        appBtn.className = 'rkbd-pinned-app' + (frontmostApp === appId ? ' active' : '')
-        appBtn.dataset.appId = appId
-        appBtn.title = preset.name
-        appBtn.setAttribute('aria-label', preset.name)
-        appBtn.style.setProperty('--app-accent', preset.accent)
-        appBtn.innerHTML = `<span class="ico">${APP_ICONS[preset.icon]}</span>`
-        appBtn.addEventListener('click', (e) => {
+        langBtn.title = 'Dictation language'
+        langBtn.setAttribute('aria-label', 'Switch dictation language')
+        langBtn.addEventListener('click', (e) => {
           e.stopPropagation()
-          frontmostApp = appId
-          onSelectApp?.(appId)
-          renderAccessoryBar()
-          if (drawerOpen) renderDrawer()
+          dictationLangIdx = (dictationLangIdx + 1) % DICTATION_LANGUAGES.length
+          if (recognition) {
+            try {
+              recognition.lang = DICTATION_LANGUAGES[dictationLangIdx].code
+            } catch {}
+          }
+          syncDictationUI()
         })
-        appStrip.appendChild(appBtn)
+        left.appendChild(langBtn)
       }
-      left.appendChild(appStrip)
+
+      const actionStrip = document.createElement('div')
+      actionStrip.className = 'rkbd-action-strip'
+
+      const actionScroll = document.createElement('div')
+      actionScroll.className = 'rkbd-action-scroll'
+      actionScroll.setAttribute('role', 'toolbar')
+      actionScroll.setAttribute(
+        'aria-label',
+        outputMode === 'desktop' ? 'Mac quick shortcuts' : 'Terminal quick actions',
+      )
+
+      const builtInActions = outputMode === 'desktop' ? CLAMSHELL_DESKTOP_ACTIONS : CLAMSHELL_TERMINAL_ACTIONS
+      for (const sc of builtInActions) {
+        const chip = document.createElement('button')
+        chip.type = 'button'
+        chip.className = 'rkbd-action-chip'
+        chip.dataset.actionId = sc.id
+        chip.textContent = sc.label
+        chip.title = sc.title || sc.label
+        chip.setAttribute('aria-label', sc.title || sc.label)
+        chip.addEventListener('click', (e) => {
+          e.stopPropagation()
+          fireShortcutPreset(sc)
+        })
+        actionScroll.appendChild(chip)
+      }
+
+      if (outputMode === 'terminal') {
+        const pasteBtn = document.createElement('button')
+        pasteBtn.type = 'button'
+        pasteBtn.className = 'rkbd-action-chip paste'
+        pasteBtn.dataset.actionId = 'term-paste'
+        pasteBtn.title = 'Paste from clipboard'
+        pasteBtn.setAttribute('aria-label', 'Paste from clipboard')
+        pasteBtn.innerHTML = `${ICONS.paste}<span>Paste</span>`
+        pasteBtn.addEventListener('click', (e) => {
+          e.stopPropagation()
+          void pasteFromClipboard()
+        })
+        actionScroll.appendChild(pasteBtn)
+      }
+
+      for (const sc of customShortcuts) {
+        const chip = document.createElement('button')
+        chip.type = 'button'
+        chip.className = 'rkbd-action-chip custom'
+        chip.dataset.shortcutId = sc.id
+        chip.textContent = sc.label
+        chip.title = sc.title || sc.label
+        chip.setAttribute('aria-label', sc.title || sc.label)
+        chip.addEventListener('click', (e) => {
+          e.stopPropagation()
+          fireShortcutPreset(sc)
+        })
+        actionScroll.appendChild(chip)
+      }
+
+      const syncFadeEdges = () => {
+        const maxScroll = actionScroll.scrollWidth - actionScroll.clientWidth
+        actionScroll.classList.toggle('fade-left', actionScroll.scrollLeft > 4)
+        actionScroll.classList.toggle('fade-right', maxScroll - actionScroll.scrollLeft > 4)
+      }
+      actionScroll.addEventListener('scroll', syncFadeEdges, {passive: true})
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncFadeEdges)
+
+      const addBtn = document.createElement('button')
+      addBtn.type = 'button'
+      addBtn.className = 'rkbd-action-chip add'
+      addBtn.dataset.actionId = 'new-shortcut'
+      addBtn.title = 'New custom shortcut'
+      addBtn.setAttribute('aria-label', 'New shortcut')
+      addBtn.innerHTML = ICONS.plus
+      addBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        openShortcutBuilder()
+      })
+
+      actionStrip.append(actionScroll, addBtn)
+      left.appendChild(actionStrip)
 
       const right = document.createElement('div')
       right.className = 'rkbd-acc-group right'
