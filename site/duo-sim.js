@@ -504,14 +504,13 @@
       lastReportedAngle: -1,
 
       // Scene groups & hardware flags
-      duoBookGroup: null,
+      duoGroup: null,
       bookLeftPivot: null,
       bookRightPivot: null,
       bookLeftMesh: null,
       bookSpineMesh: null,
       bookKnuckles: [],
-      duoClamGroup: null,
-      clamTopPivot: null,
+      clamTilt: 0,
       proGroup: null,
       shadowMesh: null,
       cssObjs: {},
@@ -2338,7 +2337,7 @@
       if (mode === 'duo-clamshell') {
         const isNarrow = stageW < 520;
         const d = fitDist(780, 620, isNarrow ? 1.22 : 1.22);
-        // Subtle right-front 3/4 hero angle showcasing thicker titanium body + right-edge USB-C port!
+        // Subtle right-front 3/4 hero angle showcasing thicker titanium body!
         const az = THREE.MathUtils.degToRad(15);
         const pol = THREE.MathUtils.degToRad(56);
         const target = new THREE.Vector3(0, 126, 146);
@@ -2496,8 +2495,11 @@
       if (optics._bo !== boStr) { optics._bo = boStr; optics.style.setProperty('--fold-blackout', boStr); }
     }
 
+    const DUO_LEAF_THICK = 19;
+    const DUO_HALF_T = DUO_LEAF_THICK / 2;
+
     function updateBookRig(nowSec) {
-      if (!ctx.duoBookGroup) return;
+      if (!ctx.duoGroup) return;
       const THREE = ctx.THREE;
       const deg = Math.max(0, Math.min(180, ctx.currentHingeDeg)); // 0 (closed cover) -> 180 (unfolded flat)
       const t = deg / 180;
@@ -2506,9 +2508,11 @@
 
       // STATIONARY SOFTWARE PLANE: Right half stays rock-steady parallel to viewer (rotation.y = 0!)
       // Only the Left Cover Leaf swings out of the software plane and converges back onto it!
-      ctx.duoBookGroup.position.x = -206 * (1 - t);
-      ctx.duoBookGroup.position.z = -9.75 * (1 - t) - midSin * 68;
-      ctx.duoBookGroup.rotation.y = 0;
+      ctx.duoGroup.position.x = -206 * (1 - t);
+      ctx.duoGroup.position.z = -9.75 * (1 - t) - midSin * 68;
+      ctx.duoGroup.position.y = 0;
+      ctx.duoGroup.rotation.set(0, 0, 0);
+      ctx.bookRightPivot.rotation.y = 0;
 
       // Front-surface hinge pivot (exact teardrop kinematics: 0.00px overlap at every fold angle 0°..180°!)
       // Right leaf spans z = -9.5..+9.5; Left leaf hangs at local z = -9.5 from pivot at z = +9.5 (+0.25px closed gap)!
@@ -2595,13 +2599,23 @@
     }
 
     function updateClamRig(nowSec) {
-      if (!ctx.duoClamGroup || !ctx.clamTopPivot) return;
-      const THREE = ctx.THREE;
-      const tiltBackDeg = ctx.currentClamAngleDeg - 90;
-      ctx.clamTopPivot.rotation.x = -THREE.MathUtils.degToRad(tiltBackDeg);
-
+      if (!ctx.duoGroup) return;
       // Bottom KeyDeck stays flat on desk (0 blur!). Top Lid free top edge softly converges on 106°!
       if (ctx.mode === 'duo-clamshell') {
+        // Turn the same phone sideways, cover down. Local +X points away
+        // across the desk and local +Y runs left along the hinge.
+        ctx.duoGroup.position.set(0, DUO_HALF_T, 0);
+        ctx.duoGroup.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
+        ctx.bookLeftPivot.position.z = 0;
+        ctx.bookLeftPivot.rotation.y = 0;
+        ctx.bookLeftMesh.position.z = 0;
+        ctx.clamTilt = ctx.THREE.MathUtils.degToRad(90 - ctx.currentClamAngleDeg);
+        ctx.bookRightPivot.rotation.y = -Math.PI / 2 - ctx.clamTilt;
+        for (const part of [ctx.bookSpineMesh, ...ctx.bookKnuckles]) {
+          part.position.z = 0;
+          part.scale.setScalar(1);
+        }
+
         const motionDelta = Math.abs(ctx.targetClamAngleDeg - ctx.currentClamAngleDeg);
         const clamFactor = motionDelta > 0.45 ? Math.min(1, motionDelta / 38) : 0;
         ctx.hingeOpticsFactor = clamFactor > 0.012 ? Number(clamFactor.toFixed(3)) : 0;
@@ -2911,14 +2925,13 @@
       const inMidFold = isBook && deg > 2 && deg < 178.5;
 
       // Exact 360° Ray-Plane Occlusion for BOTH Clamshell leaves & ALL mid-fold Book leaves!
-      if (isBook && ctx.duoBookGroup) ctx.duoBookGroup.updateWorldMatrix(true, true);
-      if (isClam && ctx.duoClamGroup) ctx.duoClamGroup.updateWorldMatrix(true, true);
+      if (isBook || isClam) ctx.duoGroup.updateWorldMatrix(true, true);
 
-      const clamBottomOcc = isClam && ctx.clamTopPivot
-        ? computeSlabOcclusionOnScreen([-303.5, 303.5, -2.0, 397.5, -10.5, 10.5], ctx.clamTopPivot.matrixWorld, ctx.cssObjs.clamBottom, 590, 384)
+      const clamBottomOcc = isClam
+        ? computeSlabOcclusionOnScreen([-2, 413.5, -303.5, 303.5, -10.5, 10.5], ctx.bookRightPivot.matrixWorld, ctx.cssObjs.clamBottom, 590, 400)
         : null;
-      const clamTopOcc = isClam && ctx.duoClamGroup
-        ? computeSlabOcclusionOnScreen([-303.5, 303.5, -1.5, 20.5, -2.0, 397.5], ctx.duoClamGroup.matrixWorld, ctx.cssObjs.clamTop, 590, 384)
+      const clamTopOcc = isClam
+        ? computeSlabOcclusionOnScreen([-413.5, 2, -303.5, 303.5, -11, 11], ctx.bookLeftMesh.matrixWorld, ctx.cssObjs.clamTop, 590, 400)
         : null;
 
       // Stop occluder slabs 2.5px BEFORE the hinge (x = 0) so NEITHER leaf ever clips a black hairline slit at the crease!
@@ -3035,8 +3048,7 @@
       const isClam = ctx.mode === 'duo-clamshell';
       const isPro = ctx.mode === 'pro-portrait' || ctx.mode === 'pro-landscape';
 
-      ctx.duoBookGroup.visible = isBook;
-      ctx.duoClamGroup.visible = isClam;
+      ctx.duoGroup.visible = isBook || isClam;
       ctx.proGroup.visible = isPro;
       updateCssVisibilityAndCrease();
     }
@@ -3579,7 +3591,7 @@
         scene.add(shadowMesh);
 
         /* ------------------------------------------------------------------
-           RIG A: iPhone Duo Book-Fold Hardware (0° Cover ↔ 180° Unfolded)
+           Shared iPhone Duo hardware (Cover, Unfolded and Clamshell)
            19px per leaf (~4.7mm real scale) -> 38.5px folded (~9.5mm solid!)
            EXACT CONCENTRICITY: outerR=40, rimT=2.0, bezelT=6.0 -> innerR=32!
            1:1 REAR HALVES:
@@ -3588,11 +3600,9 @@
              - Left Leaf Outer (-X = viewer RIGHT from behind): Glossy Jet-Black
                5.4" Cover Display + Upper-Right Vertical Pill Selfie Camera!
            ------------------------------------------------------------------ */
-        const DUO_LEAF_THICK = 19;
-        const DUO_HALF_T = DUO_LEAF_THICK / 2; // 9.5
 
-        const duoBookGroup = new THREE.Group();
-        scene.add(duoBookGroup);
+        const duoGroup = new THREE.Group();
+        scene.add(duoGroup);
         const cssBookGroup = new THREE.Group();
         cssScene.add(cssBookGroup);
         const ovBookGroup = new THREE.Group();
@@ -3601,7 +3611,7 @@
         // Flush Machined Cylindrical Center Hinge Spine (9.4px radius sits 100% flush between both leaves!)
         const bookSpineGeo = new THREE.CylinderGeometry(9.4, 9.4, 604, 32);
         const bookSpine = new THREE.Mesh(bookSpineGeo, hingeMat);
-        duoBookGroup.add(bookSpine);
+        duoGroup.add(bookSpine);
         const ovBookSpine = new THREE.Mesh(bookSpineGeo, depthOnlyMat);
         ovBookGroup.add(ovBookSpine);
 
@@ -3613,13 +3623,13 @@
             titaniumMat
           );
           cap.position.set(0, ky, 0);
-          duoBookGroup.add(cap);
+          duoGroup.add(cap);
           bookKnuckles.push(cap);
         });
 
         // Right Leaf = CAMERA HALF (fixed to spine, x: 0..+412; outer corners = 40.0px exact!)
         const bookRightPivot = new THREE.Group();
-        duoBookGroup.add(bookRightPivot);
+        duoGroup.add(bookRightPivot);
 
         const rightFrameGeo = makeRoundedSlabGeo(THREE, 412, 604, DUO_LEAF_THICK, [2.5, 40, 40, 2.5], 1.5);
         const rightFrame = new THREE.Mesh(rightFrameGeo, titaniumMat);
@@ -3679,7 +3689,7 @@
 
         // Left Leaf = COVER-DISPLAY HALF (swings 180° closed on top of rightLeaf -> 0° flat left!)
         const bookLeftPivot = new THREE.Group();
-        duoBookGroup.add(bookLeftPivot);
+        duoGroup.add(bookLeftPivot);
         const bookLeftMesh = new THREE.Group();
         bookLeftPivot.add(bookLeftMesh);
 
@@ -3745,7 +3755,7 @@
         flatObj.position.set(0, 0, DUO_HALF_T + 0.50);
         cssBookGroup.add(flatObj);
 
-        // Layer 3 GLSL SDF Concentric Bezels & High-DPI Spatial Hinge Optical Veils for RIG A!
+        // Layer 3 GLSL SDF Concentric Bezels & High-DPI Spatial Hinge Optical Veils for the book posture
         const ovBezelCover = new THREE.Mesh(
           new THREE.PlaneGeometry(412, 604),
           createSdfBezelMaterial(THREE, {
@@ -3823,121 +3833,50 @@
         ovBookGroup.add(ovOpticsFoldRight);
 
         /* ------------------------------------------------------------------
-           RIG B: Interactive 3D 90° Clamshell Mini-MacBook Hardware
-           Solid 19px Titanium leaves, Recessed Right-Edge USB-C + Speakers,
-           1:1 Rear Horizontal Dual-Camera Pill Plateau + Glossy Cover Underside!
+           Landscape software planes and depth masks for the shared Duo.
            ------------------------------------------------------------------ */
-        const duoClamGroup = new THREE.Group();
-        scene.add(duoClamGroup);
         const cssClamGroup = new THREE.Group();
         cssScene.add(cssClamGroup);
         const ovClamGroup = new THREE.Group();
         overlayScene.add(ovClamGroup);
 
-        // Horizontal Cylindrical Titanium Hinge Barrel along X
-        const clamSpineGeo = new THREE.CylinderGeometry(9.6, 9.6, 604, 32);
-        const clamSpine = new THREE.Mesh(clamSpineGeo, hingeMat);
-        clamSpine.rotation.z = Math.PI / 2;
-        clamSpine.position.set(0, DUO_HALF_T, 0);
-        duoClamGroup.add(clamSpine);
-
-        const ovClamSpine = new THREE.Mesh(clamSpineGeo, depthOnlyMat);
+        const ovClamSpine = new THREE.Mesh(bookSpineGeo, depthOnlyMat);
         ovClamSpine.rotation.z = Math.PI / 2;
-        ovClamSpine.position.set(0, DUO_HALF_T, 0);
+        ovClamSpine.position.y = DUO_HALF_T;
         ovClamGroup.add(ovClamSpine);
 
-        [-228, 0, 228].forEach(function (kx, i) {
-          const knuckle = new THREE.Mesh(
-            new THREE.CylinderGeometry(10.1, 10.1, i === 1 ? 34 : 42, 28),
-            titaniumMat
-          );
-          knuckle.rotation.z = Math.PI / 2;
-          knuckle.position.set(kx, DUO_HALF_T, 0);
-          duoClamGroup.add(knuckle);
-        });
-
-        // Bottom Leaf resting flat on studio surface (z: 0..+396, thickness: 19px, outerR=36!)
-        const clamBottomGeo = makeRoundedSlabGeo(THREE, 604, 396, DUO_LEAF_THICK, [3, 3, 36, 36], 1.5);
-        clamBottomGeo.rotateX(-Math.PI / 2);
-        const clamBottomFrame = new THREE.Mesh(clamBottomGeo, titaniumMat);
-        clamBottomFrame.position.set(0, DUO_HALF_T, 198);
-        duoClamGroup.add(clamBottomFrame);
-
-        const ovClamBottomDepth = new THREE.Mesh(clamBottomGeo, depthOnlyMat);
-        ovClamBottomDepth.position.set(0, DUO_HALF_T, 198);
+        const ovClamBottomDepth = new THREE.Mesh(leftFrameGeo, depthOnlyMat);
+        ovClamBottomDepth.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
+        ovClamBottomDepth.position.set(0, DUO_HALF_T, 206);
         ovClamGroup.add(ovClamBottomDepth);
 
-        // Pure jet-black OLED bezel backing on top of bottom leaf
-        const clamBottomBezelGeo = makeRoundedSlabGeo(THREE, 600, 392, 1.0, [2, 2, 34, 34], 0.2);
-        clamBottomBezelGeo.rotateX(-Math.PI / 2);
-        const clamBottomBezel = new THREE.Mesh(clamBottomBezelGeo, obsidianGlassMat);
-        clamBottomBezel.position.set(0, DUO_LEAF_THICK - 0.35, 198);
-        duoClamGroup.add(clamBottomBezel);
-
-        // 1:1 Glossy Jet-Black Outer Cover Display on underside of Clamshell base!
-        const clamCoverGlassMat = createCoverGlassMaterial(THREE, {
-          outerW: 604, outerH: 396,
-          outerR: [36, 36, 4, 4],
-          innerW: 588, innerH: 380,
-          innerR: [28, 28, 6, 6]
-        });
-        const clamUnderGlass = new THREE.Mesh(new THREE.PlaneGeometry(604, 396), clamCoverGlassMat);
-        clamUnderGlass.rotation.x = Math.PI / 2;
-        clamUnderGlass.position.set(0, -0.14, 198);
-        duoClamGroup.add(clamUnderGlass);
-
-        // REAL 3D RECESSED USB-C PORT + CONTACT TONGUE + SCREWS + SPEAKER GRILLES on Right Titanium Edge!
-        addUsbCAndSpeakers(THREE, duoClamGroup, {
-          x: 302.1, y: DUO_HALF_T, z: 198, rotY: Math.PI / 2, scale: 1.05
-        }, detailMats);
-
-        // Touch ID Power & Volume buttons on front titanium rail of Clamshell base
-        [-115, -45, 36].forEach(function (bx, i) {
-          const btn = new THREE.Mesh(
-            new THREE.RoundedBoxGeometry(i === 2 ? 56 : 42, 7.2, 3.2, 2, 1.4),
-            hingeMat
-          );
-          btn.position.set(bx, DUO_HALF_T, 396.5);
-          duoClamGroup.add(btn);
-        });
-
-        // Left-edge subtle mic pinhole on Clamshell base
-        const clamLeftMic = new THREE.Mesh(new THREE.CircleGeometry(1.9, 14), detailMats.cavityBlack);
-        clamLeftMic.rotation.y = -Math.PI / 2;
-        clamLeftMic.position.set(-302.3, DUO_HALF_T, 198);
-        duoClamGroup.add(clamLeftMic);
-
         const clamBottomObj = new THREE.CSS3DObject(screens.clamBottom);
-        clamBottomObj.position.set(0, DUO_LEAF_THICK + 0.55, 197);
+        clamBottomObj.position.set(0, DUO_LEAF_THICK + 0.55, 205);
         clamBottomObj.rotation.x = -Math.PI / 2;
         cssClamGroup.add(clamBottomObj);
 
         // Layer 3 GLSL SDF Concentric Bezel & Spatial Hinge Veil for Clamshell Bottom Deck
         const ovBezelClamBottom = new THREE.Mesh(
-          new THREE.PlaneGeometry(604, 396),
+          new THREE.PlaneGeometry(604, 412),
           createSdfBezelMaterial(THREE, {
-            outerW: 604, outerH: 396, outerR: [3, 3, 36, 36],
-            innerW: 588, innerH: 382, innerOffsetY: 1, innerR: [4, 4, 28, 28],
+            outerW: 604, outerH: 412, outerR: [3, 3, 40, 40],
+            innerW: 588, innerH: 398, innerOffsetY: 1, innerR: [4, 4, 32, 32],
             rimT: 2.0, hingeSide: 2.0
           })
         );
-        ovBezelClamBottom.position.set(0, DUO_LEAF_THICK + 0.85, 198);
+        ovBezelClamBottom.position.set(0, DUO_LEAF_THICK + 0.85, 206);
         ovBezelClamBottom.rotation.x = -Math.PI / 2;
         ovClamGroup.add(ovBezelClamBottom);
 
         const ovOpticsClamBottom = new THREE.Mesh(
-          new THREE.PlaneGeometry(588, 382),
-          createHingeOpticsMaterial(THREE, { w: 588, h: 382, r: [4, 4, 28, 28], hingeMode: 2.0 })
+          new THREE.PlaneGeometry(588, 398),
+          createHingeOpticsMaterial(THREE, { w: 588, h: 398, r: [4, 4, 32, 32], hingeMode: 2.0 })
         );
-        ovOpticsClamBottom.position.set(0, DUO_LEAF_THICK + 0.72, 197);
+        ovOpticsClamBottom.position.set(0, DUO_LEAF_THICK + 0.72, 205);
         ovOpticsClamBottom.rotation.x = -Math.PI / 2;
         ovClamGroup.add(ovOpticsClamBottom);
 
         // Top Leaf hinged upright from horizontal spine at (0, DUO_HALF_T, 0)
-        const clamTopPivot = new THREE.Group();
-        clamTopPivot.position.set(0, DUO_HALF_T, 0);
-        duoClamGroup.add(clamTopPivot);
-
         const cssClamTopPivot = new THREE.Group();
         cssClamTopPivot.position.set(0, DUO_HALF_T, 0);
         cssClamGroup.add(cssClamTopPivot);
@@ -3946,65 +3885,36 @@
         ovClamTopPivot.position.set(0, DUO_HALF_T, 0);
         ovClamGroup.add(ovClamTopPivot);
 
-        const clamTopGeo = makeRoundedSlabGeo(THREE, 604, 396, DUO_LEAF_THICK, [36, 36, 3, 3], 1.5);
-        const clamTopFrame = new THREE.Mesh(clamTopGeo, titaniumMat);
-        clamTopFrame.position.set(0, 198, 0);
-        clamTopPivot.add(clamTopFrame);
-
-        const ovClamTopDepth = new THREE.Mesh(clamTopGeo, depthOnlyMat);
-        ovClamTopDepth.position.set(0, 198, 0);
+        const ovClamTopDepth = new THREE.Mesh(rightFrameGeo, depthOnlyMat);
+        ovClamTopDepth.rotation.z = Math.PI / 2;
+        ovClamTopDepth.position.y = 206;
         ovClamTopPivot.add(ovClamTopDepth);
 
-        const clamTopBezel = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 600, 392, 1.0, [34, 34, 2, 2], 0.2),
-          obsidianGlassMat
-        );
-        clamTopBezel.position.set(0, 198, DUO_HALF_T - 0.35);
-        clamTopPivot.add(clamTopBezel);
-
-        const clamTopBackGlass = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 594, 386, 1.0, [32, 32, 2, 2], 0.2),
-          backGlassMat
-        );
-        clamTopBackGlass.position.set(0, 198, -DUO_HALF_T + 0.35);
-        clamTopPivot.add(clamTopBackGlass);
-
-        // Centered Glossy Dark Emblem on back of Clamshell Lid!
-        const clamRearEmblem = new THREE.Mesh(new THREE.PlaneGeometry(148, 148), rearEmblemMat);
-        clamRearEmblem.rotation.y = Math.PI;
-        clamRearEmblem.position.set(0, 186, -DUO_HALF_T - 0.22);
-        clamTopPivot.add(clamRearEmblem);
-
-        // 1:1 Official Apple Horizontal Dual-Camera Stadium Pill Plateau on Rear of Top Lid!
-        addCameraPlateau(THREE, clamTopPivot, {
-          variant: 'duo-pill', x: 156, y: 326, zBack: -DUO_HALF_T - 0.12, pw: 256, ph: 98, pr: 49
-        }, detailMats);
-
         const clamTopObj = new THREE.CSS3DObject(screens.clamTop);
-        clamTopObj.position.set(0, 197, DUO_HALF_T + 0.55);
+        clamTopObj.position.set(0, 205, DUO_HALF_T + 0.55);
         cssClamTopPivot.add(clamTopObj);
 
         // Layer 3 GLSL SDF Concentric Bezel & Spatial Hinge Veil for Clamshell Top Lid
         const ovBezelClamTop = new THREE.Mesh(
-          new THREE.PlaneGeometry(604, 396),
+          new THREE.PlaneGeometry(604, 412),
           createSdfBezelMaterial(THREE, {
-            outerW: 604, outerH: 396, outerR: [36, 36, 3, 3],
-            innerW: 588, innerH: 382, innerOffsetY: -1, innerR: [28, 28, 4, 4],
+            outerW: 604, outerH: 412, outerR: [40, 40, 3, 3],
+            innerW: 588, innerH: 398, innerOffsetY: -1, innerR: [32, 32, 4, 4],
             rimT: 2.0, hingeSide: -2.0
           })
         );
-        ovBezelClamTop.position.set(0, 198, DUO_HALF_T + 0.85);
+        ovBezelClamTop.position.set(0, 206, DUO_HALF_T + 0.85);
         ovClamTopPivot.add(ovBezelClamTop);
 
         const ovOpticsClamTop = new THREE.Mesh(
-          new THREE.PlaneGeometry(588, 382),
-          createHingeOpticsMaterial(THREE, { w: 588, h: 382, r: [28, 28, 4, 4], hingeMode: -2.0 })
+          new THREE.PlaneGeometry(588, 398),
+          createHingeOpticsMaterial(THREE, { w: 588, h: 398, r: [32, 32, 4, 4], hingeMode: -2.0 })
         );
-        ovOpticsClamTop.position.set(0, 197, DUO_HALF_T + 0.72);
+        ovOpticsClamTop.position.set(0, 205, DUO_HALF_T + 0.72);
         ovClamTopPivot.add(ovOpticsClamTop);
 
         /* ------------------------------------------------------------------
-           RIG C: iPhone 18 Pro Max 6.9" Grade-5 Titanium Slab (Portrait ↔ Landscape)
+           iPhone 18 Pro Max 6.9" Grade-5 Titanium Slab (Portrait ↔ Landscape)
            EXACT REAL-LIFE PROPORTION: 78.0 × 163.4 × 8.75 mm (H / W = 2.095!)
            Chassis: 352 × 738 (H / W = 2.097), outerR=54, rimT=1.9, bezelT=4.6
            -> ultra-slim 6.9" innerW=339, innerH=725, innerR=47.5 (0.00px drift!)
@@ -4146,21 +4056,19 @@
         // Wire synced CSS3D + Layer 3 GLSL Overlay scene mirror updates into rig updater
         const origBookUpdate = updateBookRig;
         ctx._syncCssMirrors = function () {
-          cssBookGroup.position.copy(duoBookGroup.position);
-          cssBookGroup.rotation.copy(duoBookGroup.rotation);
-          cssClamGroup.position.copy(duoClamGroup.position);
-          cssClamTopPivot.rotation.copy(clamTopPivot.rotation);
+          cssBookGroup.position.copy(duoGroup.position);
+          cssBookGroup.rotation.copy(duoGroup.rotation);
+          cssClamTopPivot.rotation.x = ctx.clamTilt;
           cssProGroup.rotation.copy(proGroup.rotation);
 
-          ovBookGroup.position.copy(duoBookGroup.position);
-          ovBookGroup.rotation.copy(duoBookGroup.rotation);
+          ovBookGroup.position.copy(duoGroup.position);
+          ovBookGroup.rotation.copy(duoGroup.rotation);
           ovLeftPivot.position.copy(bookLeftPivot.position);
           ovLeftPivot.rotation.copy(bookLeftPivot.rotation);
           ovLeftInner.position.copy(bookLeftMesh.position);
           ovBookSpine.position.copy(bookSpine.position);
           ovBookSpine.scale.copy(bookSpine.scale);
-          ovClamGroup.position.copy(duoClamGroup.position);
-          ovClamTopPivot.rotation.copy(clamTopPivot.rotation);
+          ovClamTopPivot.rotation.x = ctx.clamTilt;
           ovProGroup.rotation.copy(proGroup.rotation);
         };
 
@@ -4172,14 +4080,12 @@
         ctx.cssScene = cssScene;
         ctx.camera = camera;
         ctx.controls = controls;
-        ctx.duoBookGroup = duoBookGroup;
+        ctx.duoGroup = duoGroup;
         ctx.bookLeftPivot = bookLeftPivot;
         ctx.bookRightPivot = bookRightPivot;
         ctx.bookLeftMesh = bookLeftMesh;
         ctx.bookSpineMesh = bookSpine;
         ctx.bookKnuckles = bookKnuckles;
-        ctx.duoClamGroup = duoClamGroup;
-        ctx.clamTopPivot = clamTopPivot;
         ctx.proGroup = proGroup;
         ctx.ovBookGroup = ovBookGroup;
         ctx.ovLeftPivot = ovLeftPivot;

@@ -415,17 +415,17 @@
 }
 .rds-css3d-screen.is-clam-top {
   width: 590px;
-  height: 384px;
-  border-radius: 29px 29px 5px 5px;
-  -webkit-clip-path: inset(0 round 29px 29px 5px 5px);
-  clip-path: inset(0 round 29px 29px 5px 5px);
+  height: 400px;
+  border-radius: 33px 33px 5px 5px;
+  -webkit-clip-path: inset(0 round 33px 33px 5px 5px);
+  clip-path: inset(0 round 33px 33px 5px 5px);
 }
 .rds-css3d-screen.is-clam-bottom {
   width: 590px;
-  height: 384px;
-  border-radius: 5px 5px 29px 29px;
-  -webkit-clip-path: inset(0 round 5px 5px 29px 29px);
-  clip-path: inset(0 round 5px 5px 29px 29px);
+  height: 400px;
+  border-radius: 5px 5px 33px 33px;
+  -webkit-clip-path: inset(0 round 5px 5px 33px 33px);
+  clip-path: inset(0 round 5px 5px 33px 33px);
 }
 .rds-css3d-screen.is-pro-portrait {
   width: 341px;
