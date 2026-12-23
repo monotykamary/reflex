@@ -199,7 +199,7 @@ struct InboxView: View {
     }
 
     private var readingPost: FeedPostInfo? {
-        guard refreshed, model.shown, case .post(let post) = currentReel,
+        guard ready, case .post(let post) = currentReel,
               post.status == "open", post.read == false else { return nil }
         return post
     }
@@ -281,11 +281,8 @@ struct InboxView: View {
                 if let new { arrivals.remove(new) }
                 if new == reels.first?.id { arrivals.removeAll() }
             }
-            .task(id: readingPost) {
-                guard let post = readingPost else { return }
-                do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
-                guard !Task.isCancelled, readingPost == post else { return }
-                store.markFeedRead(post)
+            .onChange(of: readingPost, initial: true) { _, post in
+                if let post { store.markFeedRead(post) }
             }
             .onChange(of: store.feed) { _, _ in
                 // Start at the newest post unless the reader already moved or is replying.
