@@ -39,6 +39,8 @@ public struct RemoteDesktopStageView: View {
         self.onOpenSettings = onOpenSettings
     }
 
+    @State private var portraitFullscreen = false
+
     private var geo: PostureGeometry { postureEngine.geometry }
     private var posture: DevicePosture { geo.posture }
 
@@ -105,6 +107,9 @@ public struct RemoteDesktopStageView: View {
                     .transition(.surface(reduce: reduce))
                 }
             }
+            .statusBarHidden(portraitFullscreen)
+            .persistentSystemOverlays(portraitFullscreen ? .hidden : .automatic)
+            .onChange(of: posture) { _, _ in portraitFullscreen = false }
             .onChange(of: store.activeDesktopURL, initial: true) { _, nextURL in
                 remote.streamURL = nextURL
             }
@@ -293,13 +298,24 @@ public struct RemoteDesktopStageView: View {
 
     private func regularPortraitLayout(size: CGSize) -> some View {
         let bottomH = remote.showKeyboard ? max(288, size.height * 0.41) : max(280, size.height * 0.43)
-        let topH = max(220, size.height - bottomH)
+        let topH = portraitFullscreen && !remote.showKeyboard ? size.height : max(220, size.height - bottomH)
         return VStack(spacing: 0) {
             ZStack(alignment: .bottom) {
-                desktopCanvasSurface(canvasSize: CGSize(width: size.width, height: topH), screenAsTrackpad: false)
+                desktopCanvasSurface(canvasSize: CGSize(width: size.width, height: topH), screenAsTrackpad: portraitFullscreen && remote.pointerMode != .directTouch)
                     .frame(height: topH)
 
-                if remote.zoomScale > 1.02 {
+                if portraitFullscreen && !remote.showKeyboard {
+                    RemoteHotbarView(
+                        remote: remote, keyDeck: keyDeck, speech: speech,
+                        agentStatus: activeAgentStatus, blockedAgentCount: store.blockedCount,
+                        isCompactWidth: true, onOpenSettings: onOpenSettings,
+                        onOpenAskOverlay: { showAskSheet = true },
+                        onOpenPeekAgent: { showPeekSheet = true },
+                        onExit: { portraitFullscreen = false },
+                        exitsFullscreen: true
+                    )
+                    .padding(8)
+                } else if remote.zoomScale > 1.02 {
                     FloatingZoomScrubberBar(zoomScale: $remote.zoomScale, onResetFit: remote.resetZoom)
                         .padding(.bottom, 12)
                         .transition(.surface(reduce: reduce))
@@ -311,6 +327,14 @@ public struct RemoteDesktopStageView: View {
                                 .font(.system(size: 12, weight: .bold))
                         }
                         .accessibilityLabel("Disconnect Remote Mac")
+                        Button {
+                            remote.isHotbarCollapsed = false
+                            portraitFullscreen = true
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .frame(width: 32, height: 32)
+                        }
+                        .accessibilityLabel("Fullscreen")
                         Divider().frame(height: 14)
                         Button {
                             showPeekSheet = true
@@ -365,7 +389,7 @@ public struct RemoteDesktopStageView: View {
                     onOpenPeekAgent: { showPeekSheet = true }
                 )
                 .frame(height: bottomH, alignment: .bottom)
-            } else {
+            } else if !portraitFullscreen {
                 TrackpadDeckView(
                     remote: remote,
                     speech: speech,

@@ -23,6 +23,9 @@ public struct RemoteHotbarView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Namespace private var glassNS
+    private let exitsFullscreen: Bool
+    @State private var lastInteraction = Date()
+    @State private var dimmed = false
 
     public init(
         remote: RemoteDesktopState,
@@ -34,7 +37,8 @@ public struct RemoteHotbarView: View {
         onOpenSettings: @escaping () -> Void,
         onOpenAskOverlay: @escaping () -> Void,
         onOpenPeekAgent: @escaping () -> Void,
-        onExit: (() -> Void)? = nil
+        onExit: (() -> Void)? = nil,
+        exitsFullscreen: Bool = false
     ) {
         self.remote = remote
         self.keyDeck = keyDeck
@@ -46,6 +50,7 @@ public struct RemoteHotbarView: View {
         self.onOpenAskOverlay = onOpenAskOverlay
         self.onOpenPeekAgent = onOpenPeekAgent
         self.onExit = onExit
+        self.exitsFullscreen = exitsFullscreen
     }
 
     private var barHeight: CGFloat {
@@ -73,47 +78,49 @@ public struct RemoteHotbarView: View {
                 .glassEffectID("hotbar-collapsed", in: glassNS)
                 .accessibilityLabel("Expand desktop hotbar")
             } else {
-                // Slim collapse handle centered above Capsule 3
-                HStack {
-                    Spacer()
-                    Button {
-                        MeniscusHaptics.shared.keyTap()
-                        withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
-                            remote.isHotbarCollapsed = true
-                        }
-                    } label: {
-                        Capsule()
-                            .fill(Color.white.opacity(0.30))
-                            .frame(width: 28, height: 3.5)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 2)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, 30)
+                Capsule()
+                    .fill(Color.white.opacity(0.65))
+                    .frame(width: 38, height: 4)
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
                     .accessibilityLabel("Collapse hotbar")
-                }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { remote.isHotbarCollapsed = true }
 
-                // 3 Separated Floating Liquid Glass Capsules in iOS 26 GlassEffectContainer
-                GlassEffectContainer(spacing: isCompactWidth ? MeniscusMetrics.capsuleGapPhone : MeniscusMetrics.capsuleGapDuo) {
-                    HStack(spacing: isCompactWidth ? MeniscusMetrics.capsuleGapPhone : MeniscusMetrics.capsuleGapDuo) {
-                        capsuleOneSystemDisplay
-                        capsuleTwoScrollableActions
-                        capsuleThreeInputReflex
+                GlassEffectContainer(spacing: 6) {
+                    if isCompactWidth {
+                        VStack(spacing: 6) {
+                            HStack(spacing: 6) {
+                                capsuleOneSystemDisplay
+                                capsuleThreeInputReflex
+                            }
+                            capsuleTwoScrollableActions
+                        }
+                    } else {
+                        HStack(spacing: MeniscusMetrics.capsuleGapDuo) {
+                            capsuleOneSystemDisplay
+                            capsuleTwoScrollableActions
+                            capsuleThreeInputReflex
+                        }
                     }
                 }
-                .gesture(
-                    DragGesture(minimumDistance: 16)
-                        .onEnded { value in
-                            if value.translation.height > 20 {
-                                MeniscusHaptics.shared.keyTap()
-                                withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
-                                    remote.isHotbarCollapsed = true
-                                }
-                            }
-                        }
-                )
             }
         }
+        .simultaneousGesture(DragGesture(minimumDistance: 0)
+            .onChanged { _ in lastInteraction = Date() }
+            .onEnded { value in
+                let delta = value.translation
+                guard abs(delta.height) > max(18, abs(delta.width)) else { return }
+                remote.isHotbarCollapsed = delta.height > 0
+            })
+        .task(id: lastInteraction) {
+            dimmed = false
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { dimmed = true }
+        }
+        .opacity(dimmed && !remote.isHotbarCollapsed ? 0.55 : 1)
+        .animation(reduce ? nil : .easeOut(duration: 0.25), value: dimmed)
         .animation(Motion.pick(Motion.spring, reduce: reduce), value: remote.isHotbarCollapsed)
     }
 
@@ -122,7 +129,7 @@ public struct RemoteHotbarView: View {
     private var capsuleOneSystemDisplay: some View {
         HStack(spacing: 2) {
             if let onExit {
-                hotbarIconButton("chevron.left", label: "Disconnect Remote Mac", action: onExit)
+                hotbarIconButton(exitsFullscreen ? "arrow.down.right.and.arrow.up.left" : "chevron.left", label: exitsFullscreen ? "Exit fullscreen" : "Disconnect Remote Mac", action: onExit)
             }
             hotbarIconButton("gearshape", label: "Reflex Settings", action: onOpenSettings)
 

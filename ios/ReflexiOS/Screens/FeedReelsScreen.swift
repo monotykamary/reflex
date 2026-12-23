@@ -28,7 +28,7 @@ public enum FeedMediaSanitizer {
 //     HUD toggle, Mute/Sound, Resolve/Done) with zero boxed container
 //   - Expandable 2-line `FeedMarkdown` cinema caption, inline decision option pills, sleek translucent
 //     inline reply capsule with `CommentTime` timestamp anchoring, and 2pt bottom-edge hairline scrubber
-//   - Native Instagram-style Comments `.sheet` (`[.medium, .large]`) on Cover 5.4" & iPhone 18 Pro;
+//   - Native Instagram-style Comments `.sheet` (content-sized and large detents) on Cover 5.4" & iPhone 18 Pro;
 //     centered 9:16 cinema canvas + optional side-by-side live Comments drawer on Unfolded 7.6" Duo.
 
 // MARK: - Shared Layout & Header Handoff
@@ -247,7 +247,7 @@ public struct FeedReelsScreen: View {
                             commentsOpenPostId = nil
                         }
                     )
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.fraction(post.visualMedia.isEmpty ? 0.74 : 0.63), .large])
                     .presentationDragIndicator(.visible)
                     .presentationCornerRadius(24)
                     .presentationBackground(.ultraThinMaterial)
@@ -292,6 +292,7 @@ public struct FeedReelsScreen: View {
                             nearby: nearby,
                             isActive: isActive,
                             topInset: topInset,
+                            previewHeight: commentsOpenPostId == post.id && disableScrollInsets ? height * 0.37 : nil,
                             bottomClearance: bottomClearance,
                             disableScrollInsets: disableScrollInsets,
                             muted: $muted,
@@ -325,6 +326,7 @@ public struct FeedReelsScreen: View {
 
             // Floating Minimal Top Chrome (sits below top safe area + Stories progress bar)
             floatingTopChrome(topInset: topInset)
+                .opacity(disableScrollInsets && commentsPost != nil ? 0 : 1)
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
@@ -740,6 +742,7 @@ private struct MobileFeedReelCard: View {
     let nearby: Bool
     let isActive: Bool
     let topInset: CGFloat
+    let previewHeight: CGFloat?
     let bottomClearance: CGFloat
     let disableScrollInsets: Bool
 
@@ -906,7 +909,8 @@ private struct MobileFeedReelCard: View {
                     paused: isReplyFocused || expandedCaption || showComments,
                     muted: muted,
                     topInset: topInset,
-                    hudHidden: hudHidden,
+                    hudHidden: hudHidden || previewHeight != nil,
+                    preview: previewHeight != nil,
                     repliedSlides: repliedSlides,
                     controller: mediaCtrl,
                     onTapCenter: {
@@ -928,6 +932,9 @@ private struct MobileFeedReelCard: View {
                         withAnimation(Motion.micro) { slideIndex = next }
                     }
                 )
+                .frame(height: previewHeight)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .animation(Motion.pick(Motion.spring, reduce: reduce), value: previewHeight)
             } else {
                 ZStack {
                     MeniscusPalette.canvasBg(scheme)
@@ -948,11 +955,11 @@ private struct MobileFeedReelCard: View {
                 Spacer(minLength: hasMedia ? (topInset + 74) : (topInset + 56))
                 bottomOverlay
             }
-            .opacity(hudHidden ? 0 : 1)
-            .allowsHitTesting(!hudHidden)
+            .opacity(hudHidden || (hasMedia && previewHeight != nil) ? 0 : 1)
+            .allowsHitTesting(!hudHidden && previewHeight == nil)
 
             // Layer 3: Bottom-Edge Hairline Playback Scrubber (2pt -> 5pt on drag)
-            if activeIsPlayable && !hudHidden {
+            if activeIsPlayable && !hudHidden && previewHeight == nil {
                 VStack(spacing: 0) {
                     Spacer()
                     MobileReelScrubBar(controller: mediaCtrl, onDark: isCinema) { milliseconds in
@@ -2320,6 +2327,7 @@ private struct MobileFeedMediaStage: View {
     let muted: Bool
     let topInset: CGFloat
     let hudHidden: Bool
+    let preview: Bool
     let repliedSlides: Set<Int>
     @ObservedObject var controller: MobileReelMediaController
     let onTapCenter: () -> Void
@@ -2348,17 +2356,21 @@ private struct MobileFeedMediaStage: View {
                 }
 
                 if let item = current {
+                    let scaleArtwork = preview && (item.path.hasPrefix("demo://") || item.kind == "audio")
                     Group {
                         switch item.kind {
                         case "video":
-                            MobileVideoCanvas(media: item, controller: controller)
+                            MobileVideoCanvas(media: item, controller: controller, preview: preview)
                         case "audio":
                             MobileAudioCanvas(media: item, controller: controller)
                         default:
-                            MobileImageCanvas(media: item, store: store)
+                            MobileImageCanvas(media: item, store: store, preview: preview)
                         }
                     }
                     .id(item.id)
+                    // Demo scenes and audio have fixed-size artwork and caption clearance.
+                    .frame(height: scaleArtwork ? 740 : nil)
+                    .scaleEffect(scaleArtwork ? min(1, geo.size.height / 740) : 1)
                     .frame(width: geo.size.width, height: geo.size.height)
                     .clipped()
 
@@ -2705,13 +2717,14 @@ private struct MobileMissingMediaPlaceholder: View {
 private struct MobileVideoCanvas: View {
     let media: FeedMediaInfo
     @ObservedObject var controller: MobileReelMediaController
+    let preview: Bool
 
     var body: some View {
         ZStack {
             if media.path.hasPrefix("demo://") {
                 DemoCinemaCanvas(path: media.path, controller: controller)
             } else if let player = controller.player, !controller.failed {
-                MobileAVPlayerLayerView(player: player, fill: controller.isPortraitVideo)
+                MobileAVPlayerLayerView(player: player, fill: !preview && controller.isPortraitVideo)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if controller.failed {
                 MobileMissingMediaPlaceholder(kind: "video", displayPath: media.displayPath, rawPath: media.path)
@@ -2726,6 +2739,7 @@ private struct MobileVideoCanvas: View {
 private struct MobileImageCanvas: View {
     let media: FeedMediaInfo
     @ObservedObject var store: ReflexMobileStore
+    let preview: Bool
     @State private var image: UIImage? = nil
     @State private var failed = false
 
@@ -2746,7 +2760,7 @@ private struct MobileImageCanvas: View {
                 Image(uiImage: image)
                     .resizable()
                     .allowedDynamicRange(.high)
-                    .aspectRatio(contentMode: isPortrait ? .fill : .fit)
+                    .aspectRatio(contentMode: isPortrait && !preview ? .fill : .fit)
                     .frame(width: geo.size.width, height: geo.size.height)
                     .clipped()
             } else if failed {

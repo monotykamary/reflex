@@ -359,10 +359,26 @@ test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (
     asEl(doc.querySelector('[data-hb="cmd-tab"]')).click()
     expect(keyLog).toEqual(['down:MetaLeft', 'down:Tab', 'up:Tab', 'up:MetaLeft'])
 
-    // Collapse & expand 3-capsule hotbar
-    api.setHotbarCollapsed(true)
+    // Ignore taps and sideways motion. Drag down to hide, up to restore.
+    const grabber = asEl(doc.getElementById('rx-hotbar-collapse'))
+    const pill = asEl(doc.getElementById('rx-hotbar-pill'))
+    function drag(el: HTMLElement, dx: number, dy: number) {
+      el.setPointerCapture = () => {}
+      for (const type of ['pointerdown', 'pointerup']) {
+        const event = new win.PointerEvent(type, {
+          isPrimary: true, pointerId: 1, button: 0,
+          clientX: type === 'pointerup' ? dx : 0,
+          clientY: type === 'pointerup' ? dy : 0,
+        })
+        el.dispatchEvent(event as unknown as Event)
+      }
+    }
+    grabber.dispatchEvent(new win.MouseEvent('click', {detail: 1}) as unknown as Event)
+    drag(grabber, 45, 24)
+    expect(doc.body.classList.contains('reflex-hotbar-collapsed')).toBe(false)
+    drag(grabber, 2, 32)
     expect(doc.body.classList.contains('reflex-hotbar-collapsed')).toBe(true)
-    api.setHotbarCollapsed(false)
+    drag(pill, 0, -32)
     expect(doc.body.classList.contains('reflex-hotbar-collapsed')).toBe(false)
 
     // Floating Zoom Scrubber Bar (2.5x -> 100% Fit)

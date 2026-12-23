@@ -979,6 +979,7 @@ private const val DETECT_BLACK_VIDEO_JS = """
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun EmbeddedDesktopViewer(
+    window: android.view.Window,
     url: String,
     machineName: String,
     machineId: String?,
@@ -987,6 +988,21 @@ fun EmbeddedDesktopViewer(
     onStop: (String) -> Unit,
 ) {
     val p = LocalMeniscus.current
+    var immersive by remember(url) { mutableStateOf(false) }
+    if (immersive) {
+        androidx.compose.runtime.DisposableEffect(window) {
+            val controller = window.insetsController ?: return@DisposableEffect onDispose {}
+            val behavior = controller.systemBarsBehavior
+            val bars = android.view.WindowInsets.Type.systemBars()
+            controller.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(bars)
+            onDispose {
+                controller.systemBarsBehavior = behavior
+                controller.show(bars)
+            }
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = immersive) { immersive = false }
     var useCanvasMode by remember(url) { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var loadedKey by remember { mutableStateOf("") }
@@ -1211,14 +1227,14 @@ fun EmbeddedDesktopViewer(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable { onBack() }
+                        .clickable { if (immersive) immersive = false else onBack() }
                         .padding(horizontal = 4.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Exit desktop view",
+                        contentDescription = if (immersive) "Exit fullscreen" else "Exit desktop view",
                         tint = Color.White,
                         modifier = Modifier.size(16.dp),
                     )
@@ -1255,6 +1271,13 @@ fun EmbeddedDesktopViewer(
                 expanded = showMenu,
                 onDismissRequest = { showMenu = false },
             ) {
+                DropdownMenuItem(
+                    text = { Text(if (immersive) "Exit fullscreen" else "Fullscreen") },
+                    onClick = {
+                        showMenu = false
+                        immersive = !immersive
+                    },
+                )
                 DropdownMenuItem(
                     text = { Text(if (useCanvasMode) "✓ Canvas mode (compatible)" else "Canvas mode (compatible)") },
                     onClick = {

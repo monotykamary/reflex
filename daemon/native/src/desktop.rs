@@ -310,11 +310,50 @@ impl Manager {
         }
         json!({"ok":true,"desktops":list})
     }
+    async fn desktop_apps(&self, app: &Shared, id: &str, b: &Value) -> Result<Value> {
+        ensure!(
+            b["_method"] == "POST" && !text(b, "machine").is_empty(),
+            "Missing desktop"
+        );
+        let up = self.running(id).await.context("Desktop stopped")?;
+        ensure!(up.policy().0 && !up.readonly, "Desktop control unavailable");
+        ensure!(up.machine["os"] == "macos", "Requires macOS");
+        let mut script = format!(
+            "/usr/bin/osascript -l JavaScript -e {}",
+            quote(include_str!("desktop/apps.js"))
+        );
+        if let Some(value) = b.get("bundle") {
+            let bundle = value.as_str().context("Missing bundle ID")?;
+            ensure!(
+                !bundle.is_empty()
+                    && bundle.len() <= 255
+                    && !bundle.starts_with('-')
+                    && bundle
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)),
+                "Invalid bundle ID"
+            );
+            script.push(' ');
+            script.push_str(&quote(bundle));
+        }
+        let mut cmd = if id == LOCAL {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", &script]);
+            cmd
+        } else {
+            ssh(&app.cfg, &up.machine, None, Some(&script))?
+        };
+        let out = timeout(Duration::from_secs(6), cmd.kill_on_drop(true).output()).await??;
+        ensure!(out.status.success(), "Mac application unavailable");
+        Ok(serde_json::from_slice(&out.stdout)?)
+    }
+
     pub async fn api(&self, app: &Shared, path: &str, b: &Value) -> Result<Value> {
         let id = normalize(text(b, "machine"));
         ensure!(valid(id), "Invalid desktop machine");
         Ok(match path {
             "/api/desktops" => self.list(app).await,
+            "/api/desktops/apps" => self.desktop_apps(app, id, b).await?,
             "/api/desktops/settings" => {
                 self.settings(app, (b["_method"] == "POST").then_some(b))
                     .await?

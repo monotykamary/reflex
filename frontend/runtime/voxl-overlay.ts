@@ -563,11 +563,6 @@
       height: 38px;
       padding: 0 5px;
       border-radius: 9999px;
-      background: var(--rx-glass-capsule);
-      backdrop-filter: blur(20px) saturate(160%);
-      -webkit-backdrop-filter: blur(20px) saturate(160%);
-      border: 0.75px solid var(--rx-glass-rim);
-      box-shadow: inset 0 0.5px 0 var(--rx-glass-rim-top), 0 4px 14px rgba(0, 0, 0, 0.22);
       display: inline-flex;
       align-items: center;
       gap: 1px;
@@ -680,18 +675,53 @@
       50% { opacity: 0.55; transform: scale(0.9); }
     }
 
+    body.reflex-nimvo-active:not(.reflex-hotbar-collapsed):not(.reflex-keydeck-open):not(.reflex-posture-clamshell)
+      :is(#rx-zoom-bar, #rx-popover, #rx-peek-sheet, #rx-cam-toast) {
+      bottom: calc(max(6px, env(safe-area-inset-bottom, 0px)) + var(--rx-toolbar-clearance, 72px));
+    }
+    #rx-hotbar.rx-idle:not(:active):not(:has(:focus-visible)) { opacity: 0.52; }
     #rx-hotbar-collapse {
       position: absolute;
-      right: 36px;
-      top: -11px;
-      width: 34px;
-      height: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: 100%;
+      width: 104px;
+      height: 28px;
       border: 0;
+      padding: 0;
+      background: transparent;
+      touch-action: none;
+      cursor: grab;
+    }
+    #rx-hotbar-collapse::after {
+      content: "";
+      display: block;
+      margin: auto;
+      width: 38px;
+      height: 4px;
       border-radius: 9999px;
-      background: rgba(255, 255, 255, 0.24);
-      cursor: pointer;
+      background: rgba(255, 255, 255, 0.72);
+      box-shadow: 0 1px 4px #0008;
+    }
+    @media (max-width: 560px) {
+      body { --rx-toolbar-clearance: 128px; }
+      #rx-hotbar {
+        width: 100%;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      #rx-hotbar .rx-capsule { height: 44px; }
+      #rx-hotbar .rx-hb-btn { min-width: clamp(34px, 11vw, 44px); height: 42px; }
+      #rx-hotbar .scroll-cap {
+        order: 3;
+        flex: 0 0 100%;
+        box-sizing: border-box;
+        max-width: 100%;
+        touch-action: pan-x;
+      }
     }
     #rx-hotbar-pill {
+      touch-action: none;
       position: fixed;
       left: 50%;
       bottom: max(10px, env(safe-area-inset-bottom, 0px));
@@ -873,6 +903,93 @@
       color: rgba(244, 245, 248, 0.64);
       font-size: 13px;
       touch-action: none;
+    }
+    /* Keep the desktop sharp. Blur only the floating controls. */
+    #rx-quick, .rx-capsule {
+      color-scheme: light dark;
+      --glass: rgb(26 26 29 / 62%);
+      --solid: #222225;
+      --line: #fff3;
+      --edge: #ffffff38;
+      --secondary: #ffffffce;
+      --selection: #ffffff24;
+      --ink: #fff;
+      --caret: #64b5ff;
+      color: var(--ink);
+      border: 1px solid var(--edge);
+      background: linear-gradient(150deg, #ffffff1a, transparent 36%, #ffffff06), var(--glass);
+      -webkit-backdrop-filter: saturate(180%) blur(28px);
+      backdrop-filter: saturate(180%) blur(28px);
+    }
+    @media (prefers-color-scheme: light) {
+      #rx-quick, .rx-capsule {
+        --glass: rgb(250 250 252 / 64%);
+        --solid: #f4f4f6;
+        --line: #0002;
+        --edge: #ffffffa6;
+        --secondary: #28282ed9;
+        --selection: #fff9;
+        --ink: #111114;
+        --caret: #007aff;
+      }
+    }
+    .rx-capsule {
+      box-shadow: inset 0 1px 0 #ffffff40, 0 2px 10px #0002;
+    }
+    .rx-hb-btn:not(.on, .mic-live, .cam-on) { color: inherit; }
+    .rx-hb-btn:not(.on, .mic-live, .cam-on):hover { background: var(--selection); }
+    #rx-quick {
+      width: min(480px, calc(100vw - 24px));
+      max-height: min(392px, 66dvh);
+      margin: max(10dvh, env(safe-area-inset-top)) auto auto;
+      padding: 0 8px 8px;
+      overflow: hidden;
+      border-radius: 28px;
+      box-shadow: inset 0 1px 0 #ffffff52, inset 0 -1px 0 #ffffff12,
+        0 0 0 1px #00000014, 0 2px 6px #0001, 0 18px 54px -8px #0005;
+    }
+    #rx-quick::backdrop { background: rgb(0 0 0 / 6%); }
+    #rx-quick[open] { display: flex; flex-direction: column; }
+    #rx-quick header, #rx-quick button { display: flex; align-items: center; gap: 10px; }
+    #rx-quick header { flex: none; min-height: 60px; margin: 0 5px 0 11px; color: var(--secondary); }
+    #rx-quick input {
+      flex: 1; min-width: 0; padding: 0; margin: 0;
+      background: transparent; border: 0; box-shadow: none; outline: none;
+      font-size: 21px; font-weight: 400; letter-spacing: -0.45px;
+      color: var(--ink); caret-color: var(--caret);
+      appearance: none; -webkit-appearance: none;
+    }
+    #rx-quick input::placeholder { color: var(--secondary); }
+    #rx-quick input::-webkit-search-cancel-button { display: none; }
+    #rx-quick button {
+      color: inherit; background: transparent; cursor: pointer;
+      border: 0; border-radius: 14px; min-height: 44px; padding: 0 10px;
+      font-size: 16px; letter-spacing: -0.25px; font-weight: 500;
+    }
+    #rx-quick header button { justify-content: center; margin-right: -6px; width: 44px; }
+    #rx-quick header button svg { background: var(--line); border-radius: 50%; padding: 5px; }
+    #rx-quick p {
+      margin: 0 10px; padding: 10px 2px 6px; line-height: 17px; border-top: 1px solid var(--line);
+      font-size: 13px; font-weight: 550; color: var(--secondary);
+    }
+    #rx-quick section { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+    #rx-quick section::-webkit-scrollbar { display: none; }
+    #rx-quick section button { width: 100%; min-height: 48px; text-align: start; }
+    #rx-quick section button:is([aria-selected="true"], :active, :focus-visible) {
+      background: var(--selection); box-shadow: inset 0 0 0 1px var(--edge);
+    }
+    #rx-quick [aria-selected="true"]::after { content: '↩' / ''; margin-left: auto; font-size: 18px; color: var(--secondary); }
+    #rx-quick img { width: 36px; height: 36px; flex: none; }
+    #rx-quick section span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+      #rx-quick, .rx-capsule { background: var(--solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+    }
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      #rx-quick, .rx-capsule { background: var(--solid); }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      #rx-quick[open] { animation: rx-quick-in 180ms var(--rx-out); }
+      @keyframes rx-quick-in { from { opacity: 0; transform: translateY(5px) scale(.97); } }
     }
     .rx-tp-dock { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
     .rx-tp-thumb { width: 44px; height: 44px; border-radius: 9999px; border: 1px solid var(--rx-glass-rim); background: var(--rx-glass-capsule); color: #f4f5f8; display: inline-grid; place-items: center; cursor: pointer; }
@@ -1392,7 +1509,7 @@
 
   function installExternalKeyboardBridge() {
     const onPhysicalKey = (e) => {
-      if (forwardedKeyEvents.has(e) || e.isComposing) return
+      if (forwardedKeyEvents.has(e) || e.isComposing || document.querySelector('#rx-quick[open]')) return
       const target = e.target
       const kbd = document.getElementById('kbd') as HTMLInputElement
       const surface = document.getElementById('surface')
@@ -2079,7 +2196,7 @@
       <button type="button" class="rx-hb-btn" data-hb="mission" title="Mission Control (⌃↑)" aria-label="Mission Control">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="5" rx="1.2"/><rect x="8" y="14" width="9" height="6" rx="1.5"/></svg>
       </button>
-      <button type="button" class="rx-hb-btn" data-hb="spotlight" title="Spotlight (⌘Space)" aria-label="Spotlight">
+      <button type="button" class="rx-hb-btn" data-hb="quick" title="Quick Open" aria-label="Quick Open">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m20 20-4.5-4.5"/></svg>
       </button>
       <button type="button" class="rx-hb-btn" data-hb="fit" title="Window Arrange & Zoom Fit" aria-label="Arrange and Fit">
@@ -2116,6 +2233,7 @@
   hotbarPill.addEventListener('click', (e) => {
     e.stopPropagation()
     setHotbarCollapsed(false)
+    wakeHotbar()
   })
   document.body.appendChild(hotbarPill)
 
@@ -2125,7 +2243,7 @@
   trackpadDeck.innerHTML = `
     <div class="rx-tp-body">
       <div class="rx-tp-well" id="rx-tp-well">
-        <div class="rx-tp-hint">↖ Trackpad · Tap to click · Hold 350ms to drag</div>
+        <div class="rx-tp-hint">Tap to click · Hold to drag · Pinch for Quick Open</div>
         <div class="rx-pad-halo" id="rx-pad-halo"></div>
       </div>
       <div class="rx-scroll-wheel" id="rx-scroll-wheel" aria-label="Vertical scroll wheel">↕</div>
@@ -2133,6 +2251,9 @@
     <div class="rx-tp-dock">
       <button type="button" class="rx-tp-thumb" data-tp-action="kbd" aria-label="Open KeyDeck">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>
+      </button>
+      <button type="button" class="rx-tp-thumb" data-tp-action="quick" aria-label="Quick Open">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
       </button>
       <button type="button" class="rx-tp-thumb mic" data-tp-action="mic" aria-label="Start dictation">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>
@@ -2299,11 +2420,166 @@
     return {dx: dx * gain, dy: dy * gain}
   }
 
+  // Query only the Mac serving this stream. Search terms never leave the viewer.
+  const machine = location.pathname.match(/^\/desktop\/([\w.-]+)\//)?.[1]
+  type MacApp = {id: string; name: string; running: boolean; png?: string}
+  let apps: MacApp[] = []
+  let loadingApps = false
+  let loadedAt = 0
+  let launching = false
+  let appError = ''
+  async function macApps(bundle?: string) {
+    const response = await fetch('/api/desktops/apps', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({machine, bundle}),
+      signal: AbortSignal.timeout(7500),
+    })
+    if (!response.ok) throw Error('Desktop unavailable')
+    const data = await response.json()
+    if (!data.ok) throw Error('Mac unavailable')
+    return data
+  }
+
+  const quick = document.createElement('dialog')
+  quick.id = 'rx-quick'
+  quick.className = 'rx-ov'
+  quick.setAttribute('aria-label', 'Quick Open')
+  quick.innerHTML = `
+    <header>
+      <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <circle cx="10.4" cy="10.4" r="7.2"/><path d="m16 16 5 5"/>
+      </svg>
+      <input type="search" role="combobox" aria-expanded="true" aria-controls="rx-apps" placeholder="Search apps" aria-label="Search Mac apps" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus>
+      <button type="button" aria-label="Close">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M2 2l8 8m0-8-8 8"/>
+        </svg>
+      </button>
+    </header>
+    <p aria-live="polite"></p>
+    <section id="rx-apps" role="listbox" aria-label="Mac apps"></section>`
+  document.body.appendChild(quick)
+  const query = quick.querySelector('input')
+  const results = quick.querySelector('section')
+  const status = quick.querySelector('p')
+
+  async function launchApp(app: MacApp) {
+    if (launching || !quick.open) return
+    launching = true
+    status.textContent = 'Opening ' + app.name + '…'
+    try {
+      await macApps(app.id)
+      app.running = true
+      quick.close()
+    } catch {
+      loadedAt = 0
+      status.textContent = 'Could not open ' + app.name + '. Reopen to refresh.'
+    } finally {
+      launching = false
+    }
+  }
+
+  function selectApp(button: HTMLButtonElement | null) {
+    results.querySelector('[aria-selected="true"]')?.setAttribute('aria-selected', 'false')
+    if (!button) {
+      query.removeAttribute('aria-activedescendant')
+      return
+    }
+    button.setAttribute('aria-selected', 'true')
+    query.setAttribute('aria-activedescendant', button.id)
+  }
+
+  function filterApps() {
+    if (launching) return
+    results.replaceChildren()
+    const term = query.value.trim().toLowerCase()
+    const matches = apps.filter(app => app.name.toLowerCase().includes(term))
+    const rank = (app: MacApp) => {
+      const name = app.name.toLowerCase()
+      return name === term ? 0 : name.startsWith(term) ? 1 : 2
+    }
+    matches.sort((a, b) => rank(a) - rank(b) || Number(b.running) - Number(a.running) || a.name.localeCompare(b.name))
+    for (const app of matches) {
+      const button = document.createElement('button')
+      button.id = 'rx-app-' + results.childElementCount
+      button.setAttribute('role', 'option')
+      button.tabIndex = -1
+      button.onpointermove = e => {
+        if (e.pointerType === 'mouse' && button.getAttribute('aria-selected') !== 'true') selectApp(button)
+      }
+      if (app.png) {
+        const icon = document.createElement('img')
+        icon.src = 'data:image/png;base64,' + app.png
+        icon.alt = ''
+        button.appendChild(icon)
+      }
+      const name = document.createElement('span')
+      name.textContent = app.name
+      button.appendChild(name)
+      button.onclick = () => void launchApp(app)
+      results.appendChild(button)
+    }
+    status.textContent = appError || (loadingApps && !apps.length ? 'Loading apps…' :
+      matches.length ? (machine === 'this-mac' ? 'Mac apps' : 'Apps on ' + machine) : 'No matching apps')
+    results.scrollTop = 0
+    selectApp(results.querySelector('button'))
+  }
+
+  async function refreshApps() {
+    if (!machine || loadingApps || (loadedAt && Date.now() - loadedAt < 30000)) return
+    loadingApps = true
+    appError = ''
+    try {
+      const data = await macApps()
+      apps = data.apps
+      loadedAt = Date.now()
+    } catch {
+      appError = 'Apps unavailable. Connect to a writable Mac desktop.'
+    } finally {
+      loadingApps = false
+      if (quick.open) filterApps()
+    }
+  }
+
+  if (machine && isTouchPosture() && !document.querySelector('#tools.read-only')) void refreshApps()
+
+  function openQuick() {
+    if (!machine || quick.open || launching || dragLockActive || document.querySelector('#tools.read-only')) return
+    query.value = ''
+    void refreshApps()
+    filterApps()
+    quick.showModal()
+    query.focus()
+  }
+  quick.querySelector('button').onclick = () => quick.close()
+  quick.onclick = e => { if (e.target === quick) quick.close() }
+  query.oninput = filterApps
+  query.onkeydown = (e) => {
+    if (e.isComposing) return
+    const active = results.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      active?.click()
+    } else if (active && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault()
+      const next = e.key === 'ArrowUp' ? active.previousElementSibling : active.nextElementSibling
+      if (next instanceof HTMLButtonElement) {
+        selectApp(next)
+        next.scrollIntoView({block: 'nearest'})
+      }
+    }
+  }
+  trackpadDeck.querySelector('[data-tp-action="quick"]').addEventListener('click', openQuick)
+
   const tpWell = trackpadDeck.querySelector('#rx-tp-well') as HTMLElement
   const padHalo = trackpadDeck.querySelector('#rx-pad-halo') as HTMLElement
-  const padPointers = new Map<number, {x: number; y: number; t: number; startX: number; startY: number}>()
-
   const attachDragAndTrackpad = (el: HTMLElement, isDedicatedPad: boolean) => {
+    const padPointers = new Map<number, {x: number; y: number; t: number; startX: number; startY: number}>()
+
+    let multiTouch = false
+    let pinchSpan = 0
+    let pinchReady = false
     el.addEventListener('pointerdown', (e) => {
       if (!isDedicatedPad && pointerMode === 'direct-touch') return
       if (!isDedicatedPad && (e.target as HTMLElement)?.closest?.('#rx-hotbar, #rx-keydeck-host, #rx-zoom-bar, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill')) {
@@ -2328,6 +2604,12 @@
         }, 350)
       } else if (padPointers.size > 1) {
         cancelDragTimer()
+        if (!dragLockActive && (isDedicatedPad || zoomScale <= 1.01)) {
+          pinchReady = false
+          multiTouch = true
+          const [a, b] = padPointers.values()
+          pinchSpan = padPointers.size === 2 ? Math.hypot(a.x - b.x, a.y - b.y) : 0
+        }
       }
     })
 
@@ -2351,6 +2633,17 @@
       rec.x = e.clientX
       rec.y = e.clientY
       rec.t = now
+      if (multiTouch) {
+        if (pinchSpan >= 80 && padPointers.size === 2) {
+          const [a, b] = padPointers.values()
+          if (pinchSpan - Math.hypot(a.x - b.x, a.y - b.y) >= Math.max(40, pinchSpan * 0.25)) {
+            pinchSpan = 0
+            pinchReady = true
+            void refreshApps()
+          }
+        }
+        return
+      }
       if (padPointers.size === 1) {
         remoteCursorX = Math.max(0, Math.min(window.innerWidth, remoteCursorX + moved.dx))
         remoteCursorY = Math.max(0, Math.min(window.innerHeight, remoteCursorY + moved.dy))
@@ -2363,7 +2656,18 @@
       padPointers.delete(e.pointerId)
       if (dragPressStart && dragPressStart.id === e.pointerId) cancelDragTimer()
       if (isDedicatedPad && padPointers.size === 0 && padHalo) padHalo.classList.remove('on')
-      if (!rec) return
+      if (multiTouch) {
+        pinchSpan = 0
+        if (e.type === 'pointercancel') pinchReady = false
+        // Wait for both fingers to lift so the release cannot select a result.
+        if (!padPointers.size) {
+          multiTouch = false
+          if (pinchReady) openQuick()
+          pinchReady = false
+        }
+        return
+      }
+      if (!rec || e.type === 'pointercancel') return
       const dist = Math.hypot(e.clientX - rec.startX, e.clientY - rec.startY)
       if (dragLockActive) {
         if (dragJustLocked) {
@@ -2456,8 +2760,8 @@
       sendKeyTap('Escape', 'Escape')
     } else if (action === 'mission') {
       sendKeyTap('ArrowUp', 'ArrowUp', {ctrl: true})
-    } else if (action === 'spotlight') {
-      sendKeyTap(' ', 'Space', {meta: true})
+    } else if (action === 'quick') {
+      openQuick()
     } else if (action === 'fit') {
       openPopover('arrange')
     } else if (action === 'camera') {
@@ -2494,9 +2798,43 @@
     }
   })
 
-  hotbarEl.querySelector('#rx-hotbar-collapse')?.addEventListener('click', (e) => {
+  let dimTimer: number
+  function wakeHotbar() {
+    hotbarEl.classList.remove('rx-idle')
+    window.clearTimeout(dimTimer)
+    dimTimer = window.setTimeout(() => hotbarEl.classList.add('rx-idle'), 3000)
+  }
+  hotbarEl.addEventListener('pointerdown', wakeHotbar)
+  hotbarEl.addEventListener('pointermove', wakeHotbar)
+  hotbarEl.addEventListener('focusin', wakeHotbar)
+  wakeHotbar()
+
+  function bindGrabber(handle: HTMLElement, collapse: boolean) {
+    handle.addEventListener('pointerdown', (down) => {
+      if (!down.isPrimary || down.button !== 0) return
+      handle.setPointerCapture(down.pointerId)
+      function finish(up: PointerEvent) {
+        if (up.pointerId !== down.pointerId) return
+        handle.removeEventListener('pointerup', finish)
+        handle.removeEventListener('lostpointercapture', finish)
+        if (up.type !== 'pointerup') return
+        const dy = (up.clientY - down.clientY) * (collapse ? 1 : -1)
+        if (dy > Math.max(16, Math.abs(up.clientX - down.clientX))) {
+          setHotbarCollapsed(collapse)
+          wakeHotbar()
+        }
+      }
+      handle.addEventListener('pointerup', finish)
+      handle.addEventListener('lostpointercapture', finish)
+    })
+  }
+  const grabber = hotbarEl.querySelector<HTMLElement>('#rx-hotbar-collapse')
+  bindGrabber(grabber, true)
+  bindGrabber(hotbarPill, false)
+  grabber.addEventListener('click', (e) => {
     e.stopPropagation()
-    setHotbarCollapsed(true)
+    // Preserve keyboard and assistive activation. Touch collapse requires a downward pull.
+    if (e.detail === 0) setHotbarCollapsed(true)
   })
 
   function ensureKeyboardScript(): Promise<boolean> {

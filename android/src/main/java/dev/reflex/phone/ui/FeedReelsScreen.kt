@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,6 +62,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -250,7 +252,8 @@ fun FeedScreen(
                     post = post,
                     bridge = bridge,
                     host = host,
-                    hudHidden = hudHidden,
+                    hudHidden = hudHidden || repliesSheetPostId == post.id,
+                    preview = repliesSheetPostId == post.id,
                     muted = muted,
                     onToggleMute = { muted = !muted },
                     onSlideIndexChanged = { idx -> slideIndexByPost[post.id] = idx },
@@ -263,6 +266,9 @@ fun FeedScreen(
                 )
             }
         }
+
+        // Leave the preview unobstructed while the comments sheet is up.
+        if (repliesSheetPostId != null && currentPost?.id == repliesSheetPostId) return@Box
 
         // Top overlay chrome (story progress bar + filter dropdown + compact glass nav/HUD pill)
         val cinemaChrome = currentPost?.visualMedia?.isNotEmpty() == true
@@ -277,21 +283,10 @@ fun FeedScreen(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Topmost hairline progress segments (slide segments for multi-slide post, else post progress)
-            val visuals = currentPost?.visualMedia.orEmpty()
-            val showSlideBars = visuals.size > 1
-            val barCount = if (showSlideBars) visuals.size else filtered.size.coerceAtMost(24)
-            val activeBar = if (showSlideBars) {
-                (slideIndexByPost[currentPost?.id] ?: 0).coerceIn(0, visuals.lastIndex)
-            } else if (filtered.size <= 24) {
-                pagerState.currentPage
-            } else {
-                ((pagerState.currentPage.toFloat() / filtered.size.coerceAtLeast(1)) * barCount)
-                    .toInt()
-                    .coerceIn(0, (barCount - 1).coerceAtLeast(0))
-            }
-
-            if (barCount > 0 && !hudHidden) {
+            // The pager counter tracks posts. Segments only track slides within this post.
+            val barCount = currentPost?.visualMedia?.size ?: 0
+            if (barCount > 1 && !hudHidden) {
+                val activeBar = (slideIndexByPost[currentPost?.id] ?: 0).coerceIn(0, barCount - 1)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -421,7 +416,7 @@ fun FeedScreen(
                             }
                         }
                         Text(
-                            text = if (filtered.isEmpty()) "0/0" else "${pagerState.currentPage + 1}/${filtered.size}",
+                            text = if (filtered.isEmpty()) "Feed" else "Post ${pagerState.currentPage + 1}/${filtered.size}",
                             color = topInk,
                             fontSize = 11.5.sp,
                             fontFamily = FontFamily.Monospace,
@@ -506,6 +501,7 @@ private fun ReelSlidePage(
     bridge: ReflexCoreBridge,
     host: NativeHostActions,
     hudHidden: Boolean,
+    preview: Boolean,
     muted: Boolean,
     onToggleMute: () -> Unit,
     onSlideIndexChanged: (Int) -> Unit,
@@ -552,9 +548,14 @@ private fun ReelSlidePage(
         // - Text-only posts: strict non-overlapping Column over full-bleed adaptive gradient backdrop
         //   so Markdown article NEVER collides with @author / choices / composer!
         if (hasVisuals) {
+            val previewHeight by androidx.compose.animation.core.animateFloatAsState(
+                if (preview) 0.37f else 1f,
+                animationSpec = androidx.compose.animation.core.tween(340),
+                label = "Comment media preview",
+            )
             HorizontalPager(
                 state = carouselState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(previewHeight),
             ) { slideIdx ->
                 val slide = visuals[slideIdx]
                 ReelVisualSlide(
@@ -1472,6 +1473,7 @@ private fun FeedRepliesSheet(
     var uploading by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         onDismissRequest = onDismiss,
         containerColor = p.surfaceCard,
         contentColor = p.ink,
@@ -1479,12 +1481,13 @@ private fun FeedRepliesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
+                .fillMaxHeight(if (post.visualMedia.isEmpty()) 0.72f else 0.60f)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Replies (${post.replies.size})",
+                text = "Comments (${post.replies.size})",
+                modifier = Modifier.align(Alignment.CenterHorizontally),
                 color = p.ink,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
@@ -1493,7 +1496,7 @@ private fun FeedRepliesSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
+                    .weight(1f)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -1598,7 +1601,7 @@ private fun FeedRepliesSheet(
                     value = draft,
                     onValueChange = { draft = it },
                     placeholder = { Text("Add a comment…", fontSize = 13.sp) },
-                    singleLine = true,
+                    maxLines = 4,
                     modifier = Modifier.weight(1f),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = p.ink,

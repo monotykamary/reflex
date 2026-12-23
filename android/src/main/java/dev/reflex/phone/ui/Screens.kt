@@ -267,6 +267,7 @@ fun ReflexWorkspaceApp(
                 fullscreenDesktopActive -> {
                     BackHandler(enabled = true) { bridge.closeActiveDesktop() }
                     EmbeddedDesktopViewer(
+                        window = activity.window,
                         url = ws.activeDesktopUrl!!,
                         machineName = ws.activeDesktopName ?: "Mac",
                         machineId = ws.activeDesktopMachineId,

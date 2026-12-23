@@ -31,7 +31,9 @@ public struct ReelNavigation: View {
     public var body: some View {
         let expanded = index > 0
         HStack(spacing: 3) {
-            Text(count == 0 ? "Feed" : "\(index + 1)/\(count)")
+            Text(count == 0 ? "Feed" : "Post \(index + 1)/\(count)")
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
