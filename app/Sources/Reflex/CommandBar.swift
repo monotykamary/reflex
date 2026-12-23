@@ -241,7 +241,12 @@ final class CommandModel: ObservableObject {
         sendWhenReady = false
         armedClose = nil
         focusTick += 1
-        Task { local = await Client.local.folders("") }
+        let gen = generation
+        Task {
+            let folders = await Client.local.folders("", machine: folderScope)
+            guard generation == gen else { return }
+            local = folders
+        }
     }
 
     // MARK: Coming back
@@ -846,7 +851,11 @@ final class CommandModel: ObservableObject {
     /// Indexed folders whose name, place or description has every word. The
     /// index pads its answer with recent folders; a lookup shows only matches.
     private var folderMatches: [FolderInfo] {
-        let q = request.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let punctuation = CharacterSet(charactersIn: #".,:;!?()[]{}<>"'`“”‘’"#)
+        let q = request.lowercased().split(whereSeparator: \.isWhitespace).map { raw in
+            let word = String(raw).trimmingCharacters(in: punctuation)
+            return word.isEmpty || raw.first == "." ? String(raw) : word
+        }
         guard !q.isEmpty else { return [] }
         return local.filter { f in
             let hay = "\(f.name) \(f.short) \(f.desc)".lowercased()

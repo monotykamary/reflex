@@ -111,10 +111,24 @@ fn score(q: &str, f: &Value) -> i64 {
     let path = text(f, "path").to_lowercase();
     let name = text(f, "name").to_lowercase();
     let extra = format!("{} {}", text(f, "desc"), text(f, "recent")).to_lowercase();
+    match_score(q, &name, &path, &extra)
+        + f["uses"].as_i64().unwrap_or(0).min(20)
+        - f["ageHours"].as_i64().unwrap_or(0).min(50)
+}
+
+// Keep literal filenames and paths, but recognize names inside prose before
+// the candidate list is truncated. Never split dotted or hyphenated names.
+fn match_score(q: &str, name: &str, path: &str, extra: &str) -> i64 {
     let mut n = 0;
-    for word in q.split_whitespace().filter(|w| w.len() > 1) {
-        n += if name == word || path == word {
+    for raw in q.split_whitespace().filter(|w| w.len() > 1) {
+        let punctuation = |c: char| r#",:;!?()[]{}<>"'`“”‘’"#.contains(c);
+        let word = raw
+            .trim_start_matches(punctuation)
+            .trim_end_matches(|c| c == '.' || punctuation(c));
+        n += if name == raw || path == raw || (word.len() > 1 && (name == word || path == word)) {
             100000
+        } else if word.len() < 2 {
+            0
         } else if name.contains(word) {
             2000
         } else if path.contains(word) {
@@ -125,8 +139,20 @@ fn score(q: &str, f: &Value) -> i64 {
             0
         };
     }
-    n + f["uses"].as_i64().unwrap_or(0).min(20) - f["ageHours"].as_i64().unwrap_or(0).min(50)
+    n
 }
+
+#[test]
+fn project_mentions_in_prose() {
+    for q in ["in reflex, fix the app", "search in reflex.", "`reflex`", "(reflex):"] {
+        assert!(match_score(q, "reflex", "/src/reflex", "") >= 100000);
+        assert!(match_score(q, "reflex-keyboard", "/src/reflex-keyboard", "") < 100000);
+    }
+    assert_eq!(match_score("...", "app", "/src/app", ""), 0);
+    assert_eq!(match_score(".config", ".config", "/src/.config", ""), 100000);
+    assert_eq!(match_score("reflex.app", "reflex", "/src/reflex", ""), 0);
+}
+
 async fn profiles(home: &str) -> (Vec<String>, Value) {
     let root = PathBuf::from(home).join(".reflex/profiles");
     let mut defaults = json!({});
