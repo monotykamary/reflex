@@ -1483,13 +1483,10 @@ button.rds-duo-widget-card:active {
   border-radius: 50%;
   background: radial-gradient(circle at 45% 44%, #47628e, #10203e 9%, #030408 40%);
 }
-.is-cover .rds-duo-status-ring { --rds-charge: currentColor; }
 .is-cover .rds-duo-status-float {
   right: calc(var(--cover-axis) - 30px);
   top: calc(var(--camera-y) + var(--camera-radius) + 13px);
 }
-.is-cover .rds-duo-vdock { right: calc(var(--cover-axis) - 32px); }
-.is-cover .rds-duo-search-orb { right: calc(var(--cover-axis) - 22px); }
 .rds-mini-island {
   display: grid;
   place-items: center;
@@ -1510,8 +1507,8 @@ button.rds-duo-widget-card:active {
 
 .rds-duo-status-float {
   position: absolute;
-  top: 68px;
-  right: 15px;
+  top: 24px;
+  right: 10px;
   width: 60px;
   z-index: 12;
   display: flex;
@@ -1541,8 +1538,8 @@ button.rds-duo-widget-card:active {
 /* Vertical Liquid Glass Dock anchored to RIGHT edge */
 .rds-duo-vdock {
   position: absolute;
-  top: 256px;
-  right: 12px;
+  top: 210px;
+  right: calc(var(--cover-axis, 40px) - 32px);
   z-index: 12;
   width: 64px;
   padding: 8px 7px;
@@ -1576,7 +1573,7 @@ button.rds-duo-widget-card:active {
 .rds-duo-search-orb {
   position: absolute;
   bottom: 20px;
-  right: 20px;
+  right: calc(var(--cover-axis, 40px) - 22px);
   z-index: 12;
   width: 44px;
   height: 44px;

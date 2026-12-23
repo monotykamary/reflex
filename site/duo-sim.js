@@ -254,10 +254,7 @@
   function statusRingSvg(cls) {
     return (
       '<svg class="' + cls + '" viewBox="0 0 44 44" fill="none" aria-hidden="true">' +
-        '<path d="M 10.6 32.8 A 16 16 0 1 1 33.4 32.8" stroke="currentColor" stroke-opacity="0.18" stroke-width="2.9" stroke-linecap="round"/>' +
-        '<path d="M 10.6 32.8 A 16 16 0 0 1 17.6 6.6" stroke="var(--rds-charge, #32d74b)" stroke-width="2.9" stroke-linecap="round"/>' +
-        '<path d="M 26.4 6.6 A 16 16 0 0 1 33.4 32.8" stroke="var(--rds-charge, #32d74b)" stroke-width="2.9" stroke-linecap="round"/>' +
-        '<path d="M 23.0 3.0 L 18.8 9.0 H 21.8 L 20.6 13.6 L 25.2 7.5 H 22.1 Z" fill="var(--rds-charge, #32d74b)"/>' +
+        '<path d="M 10.6 32.8 A 16 16 0 1 1 33.4 32.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>' +
         '<path d="M 15.0 21.2 A 9.6 9.6 0 0 1 29.0 21.2" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>' +
         '<path d="M 17.7 24.1 A 5.8 5.8 0 0 1 26.3 24.1" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>' +
         '<circle cx="22.0" cy="27.2" r="1.6" fill="currentColor"/>' +
@@ -299,6 +296,10 @@
       }
       case 'settings':
         return '<svg width="40" height="40" viewBox="0 0 44 44" fill="none"><circle cx="22" cy="22" r="15.5" stroke="#e5e7eb" stroke-width="3.2" stroke-dasharray="2.4 2.45"/><circle cx="22" cy="22" r="11.5" stroke="#d1d5db" stroke-width="2"/><circle cx="22" cy="22" r="4" fill="#6b7280" stroke="#e5e7eb" stroke-width="2"/></svg>';
+      case 'phone':
+        return '<svg width="32" height="32" viewBox="0 0 32 32" fill="white"><path d="M6 4Q8 2 10 5L14 11Q15 13 12 15Q13 18 17 20Q19 17 21 18L27 22Q30 24 27 27C21 33 0 12 6 4Z"/></svg>';
+      case 'music':
+        return '<svg width="32" height="32" viewBox="0 0 32 32" fill="white"><path d="M10 7L26 4V22C26 27 18 28 18 24Q18 21 24 20V10L12 12V25C12 30 4 31 4 27Q4 24 10 23Z"/></svg>';
       case 'safari': {
         const u = ++_svgUid;
         return '<svg width="40" height="40" viewBox="0 0 44 44"><defs><linearGradient id="safB_' + u + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38b6ff"/><stop offset="100%" stop-color="#0b66f5"/></linearGradient></defs><circle cx="22" cy="22" r="18.5" fill="url(#safB_' + u + ')"/><circle cx="22" cy="22" r="16" fill="none" stroke="rgba(255,255,255,0.62)" stroke-width="1.3" stroke-dasharray="1.1 2.25"/><polygon points="31.5,12.5 24.4,24.4 19.6,19.6" fill="#ff3b30"/><polygon points="12.5,31.5 19.6,19.6 24.4,24.4" fill="#ffffff"/></svg>';
@@ -582,6 +583,39 @@
       return geo;
     }
 
+    // Concentric contours let the display stay planar across its pixels while
+    // its perimeter rolls down to meet the metal, including at oblique angles.
+    function duoSurface(THREE, w, h, radii, profile) {
+      const steps = 20;
+      const count = 4 * (steps + 1);
+      const geo = new THREE.CylinderGeometry(1, 1, 1, count, profile.length - 1, true);
+      const pos = geo.attributes.position;
+      const normals = geo.attributes.normal;
+      profile.forEach(([inset, z], row) => {
+        const [prev, next] = [profile[Math.max(0, row - 1)], profile[Math.min(row + 1, profile.length - 1)]];
+        const slope = row === 0 || prev[0] === null ? 0 : Math.atan2(prev[1] - next[1], prev[0] - next[0]);
+        for (let i = 0; i <= count; i++) {
+          const corner = Math.floor((i % count) / (steps + 1));
+          const angle = (corner + (i % (steps + 1)) / steps) * Math.PI / 2;
+          const r = Math.max(0.01, radii[[1, 0, 3, 2][corner]] - inset);
+          const dx = Math.cos(angle), dy = Math.sin(angle);
+          const x = (corner === 0 || corner === 3 ? 1 : -1) * (w / 2 - inset - r) + r * dx;
+          const y = (corner < 2 ? 1 : -1) * (h / 2 - inset - r) + r * dy;
+          const k = row * (count + 1) + i;
+          pos.setXYZ(k, inset === null ? 0 : x, inset === null ? 0 : y, z);
+          normals.setXYZ(k, dx * Math.sin(slope), dy * Math.sin(slope), Math.cos(slope));
+        }
+      });
+      geo.computeBoundingSphere();
+      return geo;
+    }
+
+    function duoGlass(THREE, w, h, radii) {
+      return duoSurface(THREE, w, h, radii, [
+        [null, 0], [6, 0], [4, -0.08], [2.8, -0.34], [1.6, -0.9], [0.6, -1.9], [0, -3.6]
+      ]);
+    }
+
     /* Seamless 360° Revolved 3D Lathe Profile Geometry around local +Z axis.
        profilePts = [[radius_0, z_0], [radius_1, z_1], ...]
        Normal rule: as j increases, (-dz, +dr) points outward (inner bore UP -> lip OUT -> outer wall DOWN;
@@ -838,8 +872,8 @@
           '  vec3 tiStudio = evalAppleStudioEnv(Rrim) * clamp(sheenBand, 0.35, 1.45);\n' +
           '  vec3 rimCol = vec3(0.045, 0.068, 0.115) + fresnelTi * tiStudio * vec3(0.22, 0.30, 0.44);\n' +
           '  // Crisp 2.5D curved glass bezel (pure jet-black OLED obsidian + delicate grazing Fresnel)\n' +
-          '  float glassEdge = smoothstep(-uRimT - 2.4, -uRimT - 0.15, dOuter) * (1.0 - suppressRim);\n' +
-          '  vec3 Nglass = normalize(Nface + (vWTanX * n2.x + vWTanY * n2.y) * (glassEdge * 0.32));\n' +
+          '  float glassEdge = smoothstep(-uRimT - 4.0, -uRimT - 0.15, dOuter) * (1.0 - suppressRim);\n' +
+          '  vec3 Nglass = normalize(Nface + (vWTanX * n2.x + vWTanY * n2.y) * (glassEdge * 0.75));\n' +
           '  vec3 Rglass = reflect(-V, Nglass);\n' +
           '  float fresnelGlass = pow(1.0 - max(dot(Nglass, V), 0.0), 4.2);\n' +
           '  vec3 glassEnv = evalAppleStudioEnv(Rglass);\n' +
@@ -1913,8 +1947,8 @@
       const pw = cfg.pw || (isProWide ? 308 : 276);
       const ph = cfg.ph || (isProWide ? 186 : 106);
       const pr = cfg.pr || (isProWide ? 42 : ph / 2); // Exact stadium capsule for Duo, concentric Pro corners!
-      const pd = isProWide ? 9.6 : 8.2;
-      const pBev = isProWide ? 6.0 : 5.2;
+      const pd = isProWide ? 9.6 : 9.1;
+      const pBev = isProWide ? 6.0 : 0.4;
       const s = isProWide ? (pw / 322) : (pw / 276);
 
       // Compute exact lens & sensor hole specs so ExtrudeGeometry mills REAL physical optical pits!
@@ -1936,14 +1970,13 @@
         micSpec = { x: 109 * s, y: 0, r: 2.9 * s, isPill: false };
         lidarSpec = { x: 109 * s, y: -48 * s, r: 15.0 * s };
       } else {
-        // 1:1 Apple iPhone Duo (276 × 106 = 67% width × 17.6% height of 412×604 leaf!):
-        // Matches real Apple product photo proportions (outerR 39.5 = 74.5% of pill height, sleek right flash + mic)
+        // The flash sits below the horizontal mic, opposite the two lenses.
         lensSpecs = [
-          { x: -82 * s, y: 0, outerR: 39.5 * s, arTint: [0.15, 0.40, 0.76], tag: 'duo-uw' },
-          { x: 8 * s, y: 0, outerR: 39.5 * s, arTint: [0.12, 0.54, 0.56], tag: 'duo-main' }
+          { x: -86 * s, y: 0, outerR: 39.5 * s, arTint: [0.15, 0.40, 0.76], tag: 'duo-uw' },
+          { x: s, y: 0, outerR: 39.5 * s, arTint: [0.12, 0.54, 0.56], tag: 'duo-main' }
         ];
-        micSpec = { x: 90 * s, y: 16 * s, r: 2.6 * s, isPill: true };
-        flashSpec = { x: 90 * s, y: -15 * s, r: 10.4 * s };
+        micSpec = { x: 86 * s, y: 21 * s, r: 2.6 * s, isPill: true };
+        flashSpec = { x: 86 * s, y: -21 * s, r: 10.4 * s };
       }
 
       const holes = [];
@@ -1971,15 +2004,22 @@
       plateauAoMesh.renderOrder = 1;
       plateauGroup.add(plateauAoMesh);
 
-      // 2a. Gradual Translucent Molded-Acrylic / Sculpted Glass Transition Skirt (stays strictly within frame margin!)
-      const skirtGeo = makeRoundedSlabGeo(THREE, pw + 12, ph + 12, pd * 0.52, pr + 6, pd * 0.44, null, 8);
-      const skirtMesh = new THREE.Mesh(skirtGeo, mats.plateauAcrylicSkirt);
-      skirtMesh.position.z = pd * 0.22;
+      // The Duo shoulder is one continuous glass profile. A shallow convex
+      // lip blends into a concave foot, catching a second reflection at grazing angles.
+      const skirtGeo = isProWide
+        ? makeRoundedSlabGeo(THREE, pw + 12, ph + 12, pd * 0.52, pr + 6, pd * 0.44, null, 8)
+        : duoSurface(THREE, pw, ph, [pr, pr, pr, pr], [
+          [5.5, pd - 0.15], [4, pd - 0.15], [2.6, pd - 0.29], [1.2, pd - 0.8],
+          [0, pd - 1.8], [-1, pd - 3.4], [-2, 3.4], [-3, 2.0], [-4.6, 1.0],
+          [-6.5, 0.4], [-9, 0.1], [-11, 0]
+        ]);
+      const skirtMesh = new THREE.Mesh(skirtGeo, isProWide ? mats.plateauAcrylicSkirt : mats.duoPlateauTitanium);
+      if (isProWide) skirtMesh.position.z = pd * 0.22;
       skirtMesh.renderOrder = 2;
       plateauGroup.add(skirtMesh);
 
-      // 2b. Sculpted Glossy Color-Infused Glass Camera Plateau (10 smooth bevel segments + pierced optical pits!)
-      const plateauGeo = makeRoundedSlabGeo(THREE, pw, ph, pd, pr, pBev, holes, 10);
+      const inset = isProWide ? 0 : 5;
+      const plateauGeo = makeRoundedSlabGeo(THREE, pw - inset * 2, ph - inset * 2, pd, pr - inset, pBev, holes, 10);
       const base = new THREE.Mesh(
         plateauGeo,
         isProWide ? mats.proPlateauTitanium : mats.duoPlateauTitanium
@@ -1992,7 +2032,7 @@
         const lx = ls.x;
         const ly = ls.y;
         const outerR = ls.outerR;
-        const ringH = (isProWide ? 5.8 : 6.2) * s;
+        const ringH = (isProWide ? 5.8 : 5.0) * s;
         const zTop = pd + ringH;
         const glassR = outerR * 0.84;    // Generous edge-to-edge sapphire crystal glass opening
         const boreR = outerR * 0.77;     // Deep dark recessed optical barrel diameter
@@ -2255,14 +2295,14 @@
       if (micSpec.isPill) {
         // Subtle compact recessed acoustic micro-pill matching iPhone Duo studio hardware
         const micRim = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 9.6 * s, 4.6 * s, 0.45, 2.3 * s, 0.15),
+          makeRoundedSlabGeo(THREE, 15 * s, 7 * s, 0.45, 3.5 * s, 0.15),
           mats.darkLensTitanium
         );
         micRim.position.set(micSpec.x, micSpec.y, pd - 0.05);
         plateauGroup.add(micRim);
 
         const micBore = new THREE.Mesh(
-          makeRoundedSlabGeo(THREE, 7.2 * s, 2.6 * s, 0.55, 1.3 * s, 0.08),
+          makeRoundedSlabGeo(THREE, 13.2 * s, 5.5 * s, 0.55, 2.75 * s, 0.08),
           mats.cavityBlack
         );
         micBore.position.set(micSpec.x, micSpec.y, pd + 0.06);
@@ -2468,7 +2508,8 @@
       if (optics._bo !== boStr) { optics._bo = boStr; optics.style.setProperty('--fold-blackout', boStr); }
     }
 
-    const DUO_LEAF_THICK = 19;
+    const DUO_LEAF_THICK = 26;
+    const DUO_GAP = 3.5;
     const DUO_HALF_T = DUO_LEAF_THICK / 2;
 
     function updateBookRig(nowSec) {
@@ -2482,26 +2523,25 @@
       // STATIONARY SOFTWARE PLANE: Right half stays rock-steady parallel to viewer (rotation.y = 0!)
       // Only the Left Cover Leaf swings out of the software plane and converges back onto it!
       ctx.duoGroup.position.x = -206 * (1 - t);
-      ctx.duoGroup.position.z = -9.75 * (1 - t) - midSin * 68;
+      ctx.duoGroup.position.z = -(DUO_HALF_T + DUO_GAP / 2) * (1 - t) - midSin * 68;
       ctx.duoGroup.position.y = 0;
       ctx.duoGroup.rotation.set(0, 0, 0);
       ctx.bookRightPivot.rotation.y = 0;
 
       // Front-surface hinge pivot (exact teardrop kinematics: 0.00px overlap at every fold angle 0°..180°!)
-      // Right leaf spans z = -9.5..+9.5; Left leaf hangs at local z = -9.5 from pivot at z = +9.5 (+0.25px closed gap)!
-      const zClosedGap = 0.25 * Math.pow(1 - t, 1.2);
-      ctx.bookLeftPivot.position.z = 9.5 + zClosedGap;
-      ctx.bookLeftMesh.position.z = -9.5;
+      const zClosedGap = DUO_GAP * Math.pow(1 - t, 1.2);
+      ctx.bookLeftPivot.position.z = DUO_HALF_T + zClosedGap;
+      ctx.bookLeftMesh.position.z = -DUO_HALF_T;
       ctx.bookLeftPivot.rotation.y = foldRad;
 
       // Articulated spine barrel smoothly bridges both leaves when folded & sits flush when unfolded
       if (ctx.bookSpineMesh) {
-        ctx.bookSpineMesh.position.z = 9.625 * (1 - t);
-        ctx.bookSpineMesh.scale.set(1 + 0.18 * (1 - t), 1, 1 + 0.96 * (1 - t));
+        ctx.bookSpineMesh.position.z = (DUO_HALF_T + DUO_GAP / 2) * (1 - t);
+        ctx.bookSpineMesh.scale.set(1 + 0.18 * (1 - t), 1, 1 + (1 + DUO_GAP / DUO_LEAF_THICK) * (1 - t));
       }
       ctx.bookKnuckles.forEach(function (kn) {
-        kn.position.z = 9.625 * (1 - t);
-        kn.scale.set(1 + 0.14 * (1 - t), 1, 1 + 0.96 * (1 - t));
+        kn.position.z = (DUO_HALF_T + DUO_GAP / 2) * (1 - t);
+        kn.scale.set(1 + 0.14 * (1 - t), 1, 1 + (1 + DUO_GAP / DUO_LEAF_THICK) * (1 - t));
       });
 
       const isBook = ctx.mode === 'duo-cover' || ctx.mode === 'duo-unfolded';
@@ -3368,7 +3408,7 @@
         });
         // Matte Frosted Deep Night Sky Ceramic Shield 2 Backplate (Duo & satin mineral depth!)
         const backGlassMat = new THREE.MeshPhysicalMaterial({
-          color: 0x172437,
+          color: 0x232c37,
           metalness: 0.12,
           roughness: 0.56,
           roughnessMap: frostedMaps.roughnessMap,
@@ -3417,7 +3457,7 @@
         const detailMats = {
           // Glossy sculpted color-infused acrylic/glass plateau (contrasts with satin matte Ceramic Shield back!)
           duoPlateauTitanium: new THREE.MeshPhysicalMaterial({
-            color: 0x16243b,
+            color: 0x202938,
             metalness: 0.16,
             roughness: 0.15,
             clearcoat: 1.0,
@@ -3565,7 +3605,7 @@
 
         /* ------------------------------------------------------------------
            Shared iPhone Duo hardware (Cover, Unfolded and Clamshell)
-           19px per leaf (~4.7mm real scale) -> 38.5px folded (~9.5mm solid!)
+           26 units per leaf at roughly five units per millimetre
            EXACT CONCENTRICITY: outerR=40, rimT=2.0, bezelT=6.0 -> innerR=32!
            1:1 REAR HALVES:
              - Right Leaf Rear (+X = viewer LEFT from behind): Matte Night Sky
@@ -3581,8 +3621,8 @@
         const ovBookGroup = new THREE.Group();
         overlayScene.add(ovBookGroup);
 
-        // Flush Machined Cylindrical Center Hinge Spine (9.4px radius sits 100% flush between both leaves!)
-        const bookSpineGeo = new THREE.CylinderGeometry(9.4, 9.4, 604, 32);
+        // Flush Machined Cylindrical Center Hinge Spine
+        const bookSpineGeo = new THREE.CylinderGeometry(DUO_HALF_T - 0.3, DUO_HALF_T - 0.3, 604, 48);
         const bookSpine = new THREE.Mesh(bookSpineGeo, hingeMat);
         duoGroup.add(bookSpine);
         const ovBookSpine = new THREE.Mesh(bookSpineGeo, depthOnlyMat);
@@ -3592,7 +3632,7 @@
         const bookKnuckles = [];
         [-286, 0, 286].forEach(function (ky, i) {
           const cap = new THREE.Mesh(
-            new THREE.CylinderGeometry(9.55, 9.55, i === 1 ? 34 : 26, 28),
+            new THREE.CylinderGeometry(DUO_HALF_T, DUO_HALF_T, i === 1 ? 34 : 26, 28),
             titaniumMat
           );
           cap.position.set(0, ky, 0);
@@ -3604,7 +3644,7 @@
         const bookRightPivot = new THREE.Group();
         duoGroup.add(bookRightPivot);
 
-        const rightFrameGeo = makeRoundedSlabGeo(THREE, 412, 604, DUO_LEAF_THICK, [2.5, 40, 40, 2.5], 1.5);
+        const rightFrameGeo = makeRoundedSlabGeo(THREE, 412, 604, DUO_LEAF_THICK, [2.5, 40, 40, 2.5], 5, null, 10);
         const rightFrame = new THREE.Mesh(rightFrameGeo, titaniumMat);
         rightFrame.position.set(206, 0, 0);
         bookRightPivot.add(rightFrame);
@@ -3635,17 +3675,20 @@
         duoRearEmblem.position.set(206, -24, -DUO_HALF_T - 0.22);
         bookRightPivot.add(duoRearEmblem);
 
-        // 1:1 Official Apple Horizontal Dual-Camera Stadium Pill Plateau on Camera Half Rear!
-        // Exact Apple proportion: 276 × 106 (67% width × 17.6% height of 412×604 leaf, 20px outer/top margin!)
+        // Approximate proportions from Apple's straight-on camera view.
         addCameraPlateau(THREE, bookRightPivot, {
-          variant: 'duo-pill', x: 254, y: 229, zBack: -DUO_HALF_T - 0.12, pw: 276, ph: 106, pr: 53
+          variant: 'duo-pill', x: 225, y: 220, zBack: -DUO_HALF_T - 0.12, pw: 324, ph: 124, pr: 62
         }, detailMats);
 
-        // Side Volume + Flush Touch ID Power Buttons on Right Titanium Rail
-        addSideButtons(THREE, bookRightPivot, 412.6, hingeMat, [
-          { y: 120, h: 48, depth: 7.4 },
-          { y: 52, h: 48, depth: 7.4 },
-          { y: -38, h: 64, depth: 7.8 }
+        // Volume keys along the top. Touch ID and Camera Control share the outer edge.
+        for (const x of [201, 271]) {
+          const key = new THREE.Mesh(new THREE.RoundedBoxGeometry(56, 3.4, 7, 3, 1.6), hingeMat);
+          key.position.set(x, 302.4, 0);
+          bookRightPivot.add(key);
+        }
+        addSideButtons(THREE, bookRightPivot, 412.1, hingeMat, [
+          { y: 112, h: 68, depth: 10 },
+          { y: -173, h: 66, depth: 9 }
         ]);
 
         // Real 3D Recessed USB-C Port + Screws + Machined Speaker Perforations on Bottom Edge!
@@ -3654,9 +3697,9 @@
         }, detailMats);
 
         // Dielectric antenna break bands on mirror-polished right titanium rail
-        [244, -244].forEach(function (ay) {
-          const band = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.2, DUO_LEAF_THICK - 2), antennaMat);
-          band.position.set(411.2, ay, 0);
+        [228, -228].forEach(function (ay) {
+          const band = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.2, DUO_LEAF_THICK - 8), antennaMat);
+          band.position.set(411.5, ay, 0);
           bookRightPivot.add(band);
         });
 
@@ -3671,10 +3714,16 @@
         const ovLeftInner = new THREE.Group();
         ovLeftPivot.add(ovLeftInner);
 
-        const leftFrameGeo = makeRoundedSlabGeo(THREE, 412, 604, DUO_LEAF_THICK, [40, 2.5, 2.5, 40], 1.5);
+        const leftFrameGeo = makeRoundedSlabGeo(THREE, 412, 604, DUO_LEAF_THICK, [40, 2.5, 2.5, 40], 5, null, 10);
         const leftFrame = new THREE.Mesh(leftFrameGeo, titaniumMat);
         leftFrame.position.set(-206, 0, 0);
         bookLeftMesh.add(leftFrame);
+
+        for (const ay of [228, -228]) {
+          const band = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.2, DUO_LEAF_THICK - 8), antennaMat);
+          band.position.set(-411.5, ay, 0);
+          bookLeftMesh.add(band);
+        }
 
         const ovLeftDepth = new THREE.Mesh(leftFrameGeo, depthOnlyMat);
         ovLeftDepth.position.set(-206, 0, 0);
@@ -3699,7 +3748,7 @@
           initialLit: false
         });
         ctx.coverGlassMat = coverGlassMat;
-        const leftCoverGlass = new THREE.Mesh(new THREE.PlaneGeometry(412, 604), coverGlassMat);
+        const leftCoverGlass = new THREE.Mesh(duoGlass(THREE, 412, 604, [4, 40, 40, 4]), coverGlassMat);
         leftCoverGlass.rotation.y = Math.PI;
         leftCoverGlass.position.set(-206, 0, -(DUO_HALF_T + 0.14));
         bookLeftMesh.add(leftCoverGlass);
@@ -3712,7 +3761,7 @@
 
         // Fixed at the closed cover depth. Only the physical aperture moves.
         const coverObj = new THREE.CSS3DObject(screens.cover);
-        coverObj.position.set(206, 0, 3 * DUO_HALF_T + 0.25 + 0.55);
+        coverObj.position.set(206, 0, 3 * DUO_HALF_T + DUO_GAP + 0.55);
         cssBookGroup.add(coverObj);
 
         const foldLeftObj = new THREE.CSS3DObject(screens.foldLeft);
@@ -3730,7 +3779,7 @@
 
         // Layer 3 GLSL SDF Concentric Bezels & High-DPI Spatial Hinge Optical Veils for the book posture
         const ovBezelCover = new THREE.Mesh(
-          new THREE.PlaneGeometry(412, 604),
+          duoGlass(THREE, 412, 604, [4, 40, 40, 4]),
           createSdfBezelMaterial(THREE, {
             outerW: 412, outerH: 604, outerR: [4, 40, 40, 4],
             innerW: 396, innerH: 588, innerR: [6, 32, 32, 6],
@@ -3750,7 +3799,7 @@
         ovLeftInner.add(ovOpticsCover);
 
         const ovBezelFlat = new THREE.Mesh(
-          new THREE.PlaneGeometry(824, 604),
+          duoGlass(THREE, 824, 604, [40, 40, 40, 40]),
           createSdfBezelMaterial(THREE, {
             outerW: 824, outerH: 604, outerR: [40, 40, 40, 40],
             innerW: 808, innerH: 588, innerR: [32, 32, 32, 32],
@@ -3768,7 +3817,7 @@
         ovBookGroup.add(ovOpticsFlat);
 
         const ovBezelFoldLeft = new THREE.Mesh(
-          new THREE.PlaneGeometry(412, 604),
+          duoGlass(THREE, 412, 604, [40, 0.5, 0.5, 40]),
           createSdfBezelMaterial(THREE, {
             outerW: 412, outerH: 604, outerR: [40, 0.5, 0.5, 40],
             // Extend inner cutout 6px past the hinge edge so ZERO black bezel border paints at the center crease!
@@ -3787,7 +3836,7 @@
         ovLeftInner.add(ovOpticsFoldLeft);
 
         const ovBezelFoldRight = new THREE.Mesh(
-          new THREE.PlaneGeometry(412, 604),
+          duoGlass(THREE, 412, 604, [0.5, 40, 40, 0.5]),
           createSdfBezelMaterial(THREE, {
             outerW: 412, outerH: 604, outerR: [0.5, 40, 40, 0.5],
             // Extend inner cutout 6px past the hinge edge so ZERO black bezel border paints at the center crease!
@@ -3830,7 +3879,7 @@
 
         // Layer 3 GLSL SDF Concentric Bezel & Spatial Hinge Veil for Clamshell Bottom Deck
         const ovBezelClamBottom = new THREE.Mesh(
-          new THREE.PlaneGeometry(604, 412),
+          duoGlass(THREE, 604, 412, [3, 3, 40, 40]),
           createSdfBezelMaterial(THREE, {
             outerW: 604, outerH: 412, outerR: [3, 3, 40, 40],
             innerW: 588, innerH: 398, innerOffsetY: 1, innerR: [4, 4, 32, 32],
@@ -3869,7 +3918,7 @@
 
         // Layer 3 GLSL SDF Concentric Bezel & Spatial Hinge Veil for Clamshell Top Lid
         const ovBezelClamTop = new THREE.Mesh(
-          new THREE.PlaneGeometry(604, 412),
+          duoGlass(THREE, 604, 412, [40, 40, 3, 3]),
           createSdfBezelMaterial(THREE, {
             outerW: 604, outerH: 412, outerR: [40, 40, 3, 3],
             innerW: 588, innerH: 398, innerOffsetY: -1, innerR: [32, 32, 4, 4],
@@ -5095,7 +5144,7 @@
 
     function renderDuoTime(cls, isCover) {
       if (isCover && state.micLive) return renderMicIsland();
-      return '<div class="' + cls + '">' + (isCover ? '9:41' : '09:41') + '</div>';
+      return '<div class="' + cls + '">9:41</div>';
     }
 
     function renderHomeHtml(variant) {
@@ -5167,8 +5216,10 @@
               statusRingSvg('rds-duo-status-ring') +
             '</div>' +
             '<aside class="rds-duo-vdock" aria-label="iPhone Duo vertical Liquid Glass dock">' +
+              '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Phone"><span class="rds-app-icon" style="background:linear-gradient(160deg,#5df074,#22c55e)">' + renderIosIconArt('phone') + '</span></button>' +
               '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Safari"><span class="rds-app-icon" style="background:#ffffff">' + renderIosIconArt('safari') + '</span></button>' +
               '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Messages"><span class="rds-app-icon" style="background:linear-gradient(160deg,#5df074,#22c55e)">' + renderIosIconArt('messages') + '</span></button>' +
+              '<button type="button" class="rds-app-tile" data-action="demo-app" data-app-name="Music"><span class="rds-app-icon" style="background:linear-gradient(160deg,#ff627c,#ed103a)">' + renderIosIconArt('music') + '</span></button>' +
             '</aside>' +
             '<button type="button" class="rds-duo-search-orb" data-action="toast" data-msg="Spotlight · Tap Reflex to launch" aria-label="Search">' + IC.searchOrb + '</button>' +
           '</div>'
