@@ -75,6 +75,7 @@ public struct FeedReelsScreen: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduce
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var currentID: String? = nil
     @State private var muted: Bool = true
     @State private var hudHidden: Bool = false
@@ -280,7 +281,7 @@ public struct FeedReelsScreen: View {
                         proxy: proxy
                     ) { post, nearby in
                         let resolvedActiveID = currentID ?? posts.first?.id ?? ""
-                        let isActive = post.id == resolvedActiveID
+                        let isActive = post.id == resolvedActiveID && scenePhase == .active
                         let slideBinding = Binding<Int>(
                             get: { slideIndices[post.id] ?? 0 },
                             set: { slideIndices[post.id] = $0 }
@@ -398,6 +399,7 @@ public struct FeedReelsScreen: View {
                 if let player = headerPlayer, player.postID == (currentID ?? posts.first?.id) {
                     MobilePlaybackHeaderButton(
                         controller: player.controller,
+                        muted: $muted,
                         imageStory: player.imageStory,
                         onDark: onDark
                     )
@@ -667,6 +669,7 @@ public struct FeedReelsScreen: View {
 
 private struct MobilePlaybackHeaderButton: View {
     @ObservedObject var controller: MobileReelMediaController
+    @Binding var muted: Bool
     let imageStory: Bool
     let onDark: Bool
 
@@ -674,7 +677,7 @@ private struct MobilePlaybackHeaderButton: View {
         let playing = imageStory ? !controller.userPaused : controller.isPlaying
         Button {
             MeniscusHaptics.shared.keyTap()
-            controller.togglePlay(imageStory: imageStory)
+            controller.togglePlay(imageStory: imageStory, muted: $muted)
         } label: {
             Image(systemName: playing ? "pause.fill" : "play.fill")
                 .font(.system(size: 11, weight: .semibold))
@@ -920,7 +923,7 @@ private struct MobileFeedReelCard: View {
                             replyFocus.wrappedValue = nil
                         } else if activeIsPlayable || activeIsImageStory {
                             MeniscusHaptics.shared.keyTap()
-                            mediaCtrl.togglePlay(imageStory: activeIsImageStory)
+                            mediaCtrl.togglePlay(imageStory: activeIsImageStory, muted: $muted)
                         }
                     },
                     onStepSlide: { delta in
@@ -1983,6 +1986,7 @@ private final class MobileReelMediaController: ObservableObject {
     private(set) var loadedMediaId: String? = nil
     private(set) var loadedKind: String = ""
     private var isDemoMedia: Bool = false
+    private(set) var streamMeter: StreamMeter?
     private var desiredAutoPlay: Bool = false
     private var desiredMuted: Bool = true
     private var loopOnEnd: Bool = true
@@ -2087,16 +2091,25 @@ private final class MobileReelMediaController: ObservableObject {
         avPlayer.actionAtItemEnd = .none
         self.player = avPlayer
         applyCommentSeek()
+        if autoPlay && !userPaused { play() }
 
         Task { [weak self, weak avPlayer] in
             guard let self, let avPlayer, self.player === avPlayer else { return }
-            if let dur = try? await asset.load(.duration), dur.seconds.isFinite, dur.seconds > 0 {
+            if media.kind == "audio",
+               let track = try? await asset.loadTracks(withMediaType: .audio).first,
+               self.player === avPlayer {
+                let meter = StreamMeter()
+                meter.attach(to: item, track: track)
+                self.streamMeter = meter
+            }
+            if let dur = try? await asset.load(.duration), self.player === avPlayer,
+               dur.seconds.isFinite, dur.seconds > 0 {
                 self.duration = dur.seconds
             }
             if media.kind == "video",
                let track = try? await asset.loadTracks(withMediaType: .video).first,
                let natural = try? await track.load(.naturalSize),
-               let tx = try? await track.load(.preferredTransform) {
+               let tx = try? await track.load(.preferredTransform), self.player === avPlayer {
                 let rect = natural.applying(tx)
                 let w = abs(rect.width)
                 let h = abs(rect.height)
@@ -2106,9 +2119,6 @@ private final class MobileReelMediaController: ObservableObject {
             }
             guard self.player === avPlayer else { return }
             self.isLoading = false
-            if self.desiredAutoPlay && !self.userPaused {
-                self.play()
-            }
         }
 
         timeObserver = avPlayer.addPeriodicTimeObserver(
@@ -2179,7 +2189,7 @@ private final class MobileReelMediaController: ObservableObject {
         userPaused = false
     }
 
-    func togglePlay(imageStory: Bool = false) {
+    func togglePlay(imageStory: Bool, muted: Binding<Bool>) {
         if imageStory {
             userPaused.toggle()
             return
@@ -2189,6 +2199,10 @@ private final class MobileReelMediaController: ObservableObject {
             pause()
         } else {
             userPaused = false
+            if loadedKind == "audio" {
+                muted.wrappedValue = false
+                setMuted(false)
+            }
             play()
         }
     }
@@ -2296,6 +2310,7 @@ private final class MobileReelMediaController: ObservableObject {
         endObserver = nil
         player?.pause()
         player = nil
+        streamMeter = nil
         isPlaying = false
         userPaused = false
         desiredAutoPlay = false
@@ -2507,7 +2522,7 @@ private struct MobileFeedMediaStage: View {
                 }
                 return
             }
-            let shouldAutoPlay = (item.kind == "video" || item.path.hasPrefix("demo://")) && !controller.userPaused
+            let shouldAutoPlay = item.kind == "video" && (item.id != controller.loadedMediaId || !controller.userPaused)
             controller.prepare(
                 media: item,
                 store: store,
@@ -2797,6 +2812,7 @@ private struct MobileImageCanvas: View {
 }
 
 private struct MobileAudioCanvas: View {
+    @State private var level = 0.0
     let media: FeedMediaInfo
     @ObservedObject var controller: MobileReelMediaController
     @Environment(\.colorScheme) private var scheme
@@ -2833,37 +2849,18 @@ private struct MobileAudioCanvas: View {
                         .background(Color.primary.opacity(0.06), in: Capsule())
                         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
 
-                    // Iconic dotted AudioOrb ported from macOS FeedMediaView.swift
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !controller.isPlaying || reduce)) { frame in
-                        let t = (controller.isPlaying && !reduce) ? frame.date.timeIntervalSinceReferenceDate : 0
-                        let energy = controller.isPlaying ? (0.45 + 0.35 * sin(t * 3.1) * cos(t * 1.7)) : 0
-                        Canvas { context, size in
-                            let unit = min(size.width, size.height) / 220
-                            var layers = Array(repeating: Path(), count: 8)
-                            for row in 1..<36 {
-                                let latitude = Double(row) * .pi / 36
-                                let y = cos(latitude)
-                                let ring = sin(latitude)
-                                let count = max(4, Int(64 * ring))
-                                let ripple = sin(y * 7 - t * 2.4)
-                                for col in 0..<count {
-                                    let angle = Double(col) * 2 * .pi / Double(count) + t * 0.32 + y * 0.6
-                                    let x = ring * cos(angle)
-                                    let z = ring * sin(angle)
-                                    let r = unit * (86 + energy * 10 + (3 + energy * 9) * ripple * sin(2 * angle + t))
-                                    let light = max(0, min(1, 0.48 + z * 0.44 - x * 0.24 - y * 0.18))
-                                    let d = unit * (0.9 + light * 2.2)
-                                    let px = size.width / 2 + r * (0.94 * x - 0.34 * y)
-                                    let py = size.height / 2 + r * (0.34 * x + 0.94 * y)
-                                    layers[Int(light * 7)].addEllipse(in: CGRect(x: px - d / 2, y: py - d / 2, width: d, height: d))
-                                }
-                            }
-                            for (i, path) in layers.enumerated() {
-                                context.fill(path, with: .color(.primary.opacity(0.09 + Double(i) * 0.13)))
+                    let moving = controller.isPlaying && !reduce
+                    AudioOrbVisualization(moving: moving, level: level)
+                        .task(id: moving) {
+                            level = 0
+                            guard moving else { return }
+                            while !Task.isCancelled {
+                                let next = controller.streamMeter?.level ?? 0
+                                level += (next - level) * (next > level ? 0.8 : 0.32)
+                                try? await Task.sleep(for: .milliseconds(85))
                             }
                         }
-                    }
-                    .frame(width: diameter, height: diameter)
+                        .frame(width: diameter, height: diameter)
 
                     VStack(spacing: 4) {
                         Text(fileName)

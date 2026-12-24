@@ -1,6 +1,4 @@
 import AVFoundation
-import MediaToolbox
-import Synchronization
 import UniformTypeIdentifiers
 
 /// AVFoundation owns buffering and seeking. Only authenticated, bounded requests
@@ -82,51 +80,5 @@ final class MediaStream: NSObject, @preconcurrency AVAssetResourceLoaderDelegate
             data.respond(with: bytes)
             start = next
         }
-    }
-}
-
-// Read the samples already decoded by AVPlayer. Opening a second AVAudioFile
-// for a remote URL would require downloading the complete track.
-
-final class StreamMeter {
-    private let amplitude = Atomic<UInt32>(0)
-    private var floats = false
-    var level: Double { Double(Float(bitPattern: amplitude.load(ordering: .relaxed))) }
-
-    func attach(to item: AVPlayerItem, track: AVAssetTrack) {
-        let info = Unmanaged.passRetained(self)
-        var callbacks = MTAudioProcessingTapCallbacks(
-            version: kMTAudioProcessingTapCallbacksVersion_0,
-            clientInfo: info.toOpaque(),
-            init: { _, client, storage in storage.pointee = client },
-            finalize: { tap in
-                Unmanaged<StreamMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release()
-            },
-            prepare: { tap, _, format in
-                let meter = Unmanaged<StreamMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
-                meter.floats = format.pointee.mBitsPerChannel == 32 && format.pointee.mFormatFlags & kAudioFormatFlagIsFloat != 0
-            },
-            unprepare: nil,
-            process: { tap, count, _, buffers, frames, flags in
-                guard MTAudioProcessingTapGetSourceAudio(tap, count, buffers, flags, nil, frames) == noErr else { return }
-                let meter = Unmanaged<StreamMeter>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
-                guard meter.floats, buffers.pointee.mNumberBuffers > 0 else { return }
-                let buffer = buffers.pointee.mBuffers
-                let n = min(Int(frames.pointee), Int(buffer.mDataByteSize) / 4)
-                guard n > 0, let samples = buffer.mData?.assumingMemoryBound(to: Float.self) else { return }
-                var sum: Float = 0
-                for i in 0..<n { sum += samples[i] * samples[i] }
-                meter.amplitude.store(min(1, 3 * sqrt(sum / Float(n))).bitPattern, ordering: .relaxed)
-            })
-        var tap: MTAudioProcessingTap?
-        guard MTAudioProcessingTapCreate(nil, &callbacks, kMTAudioProcessingTapCreationFlag_PreEffects, &tap) == noErr else {
-            info.release()
-            return
-        }
-        let input = AVMutableAudioMixInputParameters(track: track)
-        input.audioTapProcessor = tap
-        let mix = AVMutableAudioMix()
-        mix.inputParameters = [input]
-        item.audioMix = mix
     }
 }

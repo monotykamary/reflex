@@ -174,7 +174,6 @@ data class NativeHostActions(
     val onStopSharing: () -> Unit,
     val onToggleAlerts: () -> Unit,
     val onOpenAccessibilitySettings: () -> Unit,
-    val onPlayNativeFeedVideo: (FeedItemModel) -> Unit,
     val onPickImageForUpload: (onPicked: (name: String, dataUrl: String, preview: ImageBitmap?) -> Unit) -> Unit = {},
     val onSwitchToLegacyWebView: () -> Unit,
     val onStartVoiceDictation: (onResult: (String) -> Unit) -> Unit,
@@ -326,7 +325,6 @@ fun ReflexWorkspaceApp(
                                     onBack = { activeTab = returnTab },
                                     bridge = bridge,
                                     host = host,
-                                    onPlayNativeVideo = { host.onPlayNativeFeedVideo(it) },
                                     onOpenAgentTerminal = { pane -> openAgentTerminal(pane) },
                                 )
 

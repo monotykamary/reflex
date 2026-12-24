@@ -51,7 +51,6 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
@@ -149,7 +148,6 @@ fun FeedScreen(
     onBack: () -> Unit,
     bridge: ReflexCoreBridge,
     host: NativeHostActions,
-    onPlayNativeVideo: (FeedItemModel) -> Unit,
     onOpenAgentTerminal: (String) -> Unit,
 ) {
     val p = LocalMeniscus.current
@@ -217,7 +215,7 @@ fun FeedScreen(
                     muted = muted,
                     onToggleMute = { muted = !muted },
                     onSlideIndexChanged = { idx -> slideIndexByPost[post.id] = idx },
-                    onPlayVideo = { onPlayNativeVideo(post) },
+                    active = pagerState.currentPage == pageIdx,
                     onOpenLightbox = { bmp, caption -> lightboxMedia = bmp to caption },
                     onOpenAuthor = {
                         bridge.openFeedAuthor(post.id) { pane -> onOpenAgentTerminal(pane) }
@@ -232,7 +230,7 @@ fun FeedScreen(
         if (repliesSheetPostId != null && currentPost?.id == repliesSheetPostId) return@Box
 
         // Story segments track media within the current post.
-        val cinemaChrome = currentPost?.visualMedia?.isNotEmpty() == true
+        val cinemaChrome = currentPost?.let { it.visualMedia.getOrNull(slideIndexByPost[it.id] ?: 0)?.kind in listOf("image", "video") } == true
         val topInk = if (cinemaChrome) Color.White else p.ink
         val topGlassFill = if (cinemaChrome) Color(0xD9222328) else if (p.isDark) Color(0xEA222328) else Color(0xF5FFFFFF)
         val topGlassRim = if (cinemaChrome) Color.White.copy(alpha = 0.12f) else p.line
@@ -323,7 +321,7 @@ private fun ReelSlidePage(
     muted: Boolean,
     onToggleMute: () -> Unit,
     onSlideIndexChanged: (Int) -> Unit,
-    onPlayVideo: () -> Unit,
+    active: Boolean,
     onOpenLightbox: (ImageBitmap, String) -> Unit,
     onOpenAuthor: () -> Unit,
     onOpenReplies: () -> Unit,
@@ -333,10 +331,24 @@ private fun ReelSlidePage(
     val scope = rememberCoroutineScope()
     val visuals = post.visualMedia
     val hasVisuals = visuals.isNotEmpty()
-    val cinemaMode = hasVisuals && visuals.any { it.kind == "image" || it.kind == "video" }
 
     val carouselState = rememberPagerState(pageCount = { visuals.size.coerceAtLeast(1) })
     val activeSlide = visuals.getOrNull(carouselState.currentPage)
+    val cinemaMode = activeSlide?.kind == "image" || activeSlide?.kind == "video"
+    val playback = if (active && activeSlide != null && activeSlide.kind in listOf("video", "audio")) {
+        rememberReelPlayback(
+            origin = host.pairedOrigin,
+            media = activeSlide,
+            muted = muted,
+            onEnded = {
+                if (visuals.size > 1 && !preview && !carouselState.isScrollInProgress) {
+                    scope.launch { carouselState.animateScrollToPage((carouselState.currentPage + 1) % visuals.size) }
+                }
+            },
+            loop = visuals.size == 1 || preview,
+        )
+    } else null
+    val onPlayVideo = { playback?.fullscreen = true }
     val loadedBitmaps = remember(post.id) { mutableStateMapOf<String, ImageBitmap>() }
 
     var expandedCaption by remember(post.id) { mutableStateOf(false) }
@@ -412,7 +424,10 @@ private fun ReelSlidePage(
                     postTitle = post.title,
                     bridge = bridge,
                     onBitmapLoaded = { bmp -> loadedBitmaps[slide.path] = bmp },
-                    onPlayVideo = onPlayVideo,
+                    playback = playback.takeIf { slideIdx == carouselState.currentPage },
+                    muted = muted,
+                    preview = preview,
+                    onToggleMute = onToggleMute,
                     onOpenLightbox = { bmp ->
                         onOpenLightbox(bmp, slide.displayPath.ifBlank { slide.path.substringAfterLast('/') })
                     },
@@ -858,13 +873,14 @@ private fun ReelBottomChrome(
                                 modifier = Modifier
                                     .size(32.dp)
                                     .clip(CircleShape)
+                                    .background(if (muted) Color.Transparent else p.toneWorking)
                                     .clickable { onToggleMute() },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                     contentDescription = if (muted) "Unmute" else "Mute",
-                                    tint = fgInk,
+                                    tint = if (muted) fgInk else Color.White,
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -1081,7 +1097,10 @@ private fun ReelVisualSlide(
     postTitle: String,
     bridge: ReflexCoreBridge,
     onBitmapLoaded: (ImageBitmap) -> Unit,
-    onPlayVideo: () -> Unit,
+    playback: ReelPlayback?,
+    muted: Boolean,
+    preview: Boolean,
+    onToggleMute: () -> Unit,
     onOpenLightbox: (ImageBitmap) -> Unit,
 ) {
     val p = LocalMeniscus.current
@@ -1167,46 +1186,8 @@ private fun ReelVisualSlide(
                 }
             }
 
-            "video" -> {
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xCC161820))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
-                        .clickable { onPlayVideo() }
-                        .padding(horizontal = 28.dp, vertical = 22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(58.dp)
-                            .clip(CircleShape)
-                            .background(p.toneWorking),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play HDR video", tint = Color.White, modifier = Modifier.size(34.dp))
-                    }
-                    Text("Play HDR video reel", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                    if (shortName.isNotBlank()) {
-                        Text(shortName, color = Color.White.copy(alpha = 0.6f), fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
-                    }
-                }
-            }
-
-            else -> {
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xCC161820))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
-                        .padding(horizontal = 28.dp, vertical = 22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(Icons.Rounded.Audiotrack, contentDescription = null, tint = p.toneWorking, modifier = Modifier.size(36.dp))
-                    Text(shortName.ifBlank { "Audio clip" }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
+            "video", "audio" -> if (playback != null) {
+                ReelPlayerSurface(playback, slide, muted, preview, onToggleMute)
             }
         }
     }

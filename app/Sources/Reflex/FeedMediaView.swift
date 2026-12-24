@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import AVKit
 import ImageIO
+import ReflexShared
 import SwiftUI
 
 // TikTok / Instagram Reels full-bleed media previews for Reflex's Desktop For You feed.
@@ -1074,34 +1075,7 @@ private struct AudioOrb: View {
 
     var body: some View {
         let moving = controller.isPlaying && !reduce
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { frame in
-            let t = moving ? frame.date.timeIntervalSinceReferenceDate : 0
-            Canvas { context, size in
-                let unit = min(size.width, size.height) / 220
-                let energy = moving ? level : 0
-                var layers = Array(repeating: Path(), count: 8)
-                for row in 1..<40 {
-                    let latitude = Double(row) * .pi / 40
-                    let y = cos(latitude), ring = sin(latitude)
-                    let count = max(4, Int(76 * ring))
-                    let ripple = sin(y * 7 - t * 2.4)
-                    for col in 0..<count {
-                        let angle = Double(col) * 2 * .pi / Double(count) + t * 0.32 + y * 0.6
-                        let x = ring * cos(angle), z = ring * sin(angle)
-                        let r = unit * (88 + energy * 9 + (3 + energy * 9) * ripple * sin(2 * angle + t))
-                        let light = max(0, min(1, 0.48 + z * 0.44 - x * 0.24 - y * 0.18))
-                        let d = unit * (0.85 + light * 2.25)
-                        let px = size.width / 2 + r * (0.94 * x - 0.34 * y)
-                        let py = size.height / 2 + r * (0.34 * x + 0.94 * y)
-                        layers[Int(light * 7)].addEllipse(in: CGRect(x: px - d/2, y: py - d/2, width: d, height: d))
-                    }
-                }
-                for (i, path) in layers.enumerated() {
-                    context.fill(path, with: .color(.primary.opacity(0.09 + Double(i) * 0.13)))
-                }
-            }
-        }
-        .accessibilityHidden(true)
+        AudioOrbVisualization(moving: moving, level: level)
         .task(id: moving) {
             guard moving, let url = controller.loadedURL else { return }
             let levels = OrbLevels()

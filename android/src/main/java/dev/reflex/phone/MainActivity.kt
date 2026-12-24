@@ -29,7 +29,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ComposeView
 import com.google.zxing.RGBLuminanceSource
 import dev.reflex.phone.ui.DefaultReflexCoreBridge
-import dev.reflex.phone.ui.FeedItemModel
 import dev.reflex.phone.ui.NativeHostActions
 import dev.reflex.phone.ui.ReflexAppPreferences
 import dev.reflex.phone.ui.ReflexWorkspaceApp
@@ -173,7 +172,6 @@ class MainActivity : ComponentActivity() {
                         onStopSharing = { stopService(Intent(this@MainActivity, MirrorService::class.java)) },
                         onToggleAlerts = { toggleAlerts() },
                         onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                        onPlayNativeFeedVideo = { item -> playFeedReel(item) },
                         onPickImageForUpload = { callback -> launchImageUploadPicker(callback) },
                         onSwitchToLegacyWebView = { setLegacyWebView(true) },
                         onStartVoiceDictation = { callback -> launchVoiceDictation(callback) },
@@ -414,13 +412,6 @@ class MainActivity : ComponentActivity() {
         useLegacyWebView = legacy
         prefs.edit().putBoolean("legacy_webview", legacy).apply()
         applyShellMode()
-    }
-
-    private fun playFeedReel(item: FeedItemModel) {
-        val host = origin ?: return toast("Pair your Mac first.")
-        val path = item.videoPath ?: return toast("This post does not contain a video reel.")
-        val started = feedPlayer.playNative(this, host, path, item.machineName ?: "")
-        if (!started) toast("Could not open HDR reel — check Tailscale session.")
     }
 
     private fun setupWebView() {
