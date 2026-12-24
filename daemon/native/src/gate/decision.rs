@@ -682,9 +682,69 @@ pub fn decision_wire(mut request: Value) -> Result<Value> {
     }
     Ok(json!({"op":if legacy{"jev"}else{"decide"},"id":1,"request":request}))
 }
+
+// Only the decision subprocess needs the saved credential. A dedicated
+// reader keeps a blocked Keychain prompt off the runtime and shutdown path.
+type KeyReceiver = tokio::sync::watch::Receiver<Option<String>>;
+static SAVED_KEY: std::sync::OnceLock<(String, KeyReceiver)> = std::sync::OnceLock::new();
+
+pub(crate) fn start_key_reader() -> Result<()> {
+    if let Ok(name) = env::var("REFLEX_DECISION_KEY_STDIN") {
+        if !matches!(
+            name.as_str(),
+            "TYPESAFE_API_KEY"
+                | "GEMINI_API_KEY"
+                | "OPENAI_API_KEY"
+                | "OPENROUTER_API_KEY"
+                | "AI_GATEWAY_API_KEY"
+                | "SUBQ_API_KEY"
+        ) {
+            bail!("invalid decision key variable");
+        }
+        // Never let a child process inherit the credential pipe as stdin.
+        use std::os::fd::{AsFd, AsRawFd};
+        let input = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned()?);
+        let null = std::fs::File::open("/dev/null")?;
+        // SAFETY: both descriptors are valid and no stdin reader has started.
+        if unsafe { libc::dup2(null.as_raw_fd(), libc::STDIN_FILENO) } < 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        SAVED_KEY
+            .set((name, rx))
+            .map_err(|_| anyhow::anyhow!("duplicate decision key reader"))?;
+        std::thread::Builder::new()
+            .name("decision-key".into())
+            .spawn(move || {
+                use std::io::Read;
+                let mut key = String::new();
+                if input.take(65537).read_to_string(&mut key).is_ok()
+                    && !key.is_empty()
+                    && key.len() <= 65536
+                    && !key.contains('\0')
+                {
+                    tx.send_replace(Some(key));
+                }
+            })?;
+    }
+    Ok(())
+}
+
+async fn apply_key(cmd: &mut Command, name: &str, mut rx: KeyReceiver) {
+    // A closed pipe without a key preserves environment/command fallback.
+    let _ = rx.wait_for(Option::is_some).await;
+    if let Some(key) = rx.borrow().as_ref() {
+        cmd.env(name, key);
+    };
+}
+
 async fn run(request: Value) -> Result<Value> {
     let wire = decision_wire(request)?;
-    let mut child = Command::new(env::var("REFLEX_JEV").unwrap_or_else(|_| "jev-fabric".into()))
+    let mut cmd = Command::new(env::var("REFLEX_JEV").unwrap_or_else(|_| "jev-fabric".into()));
+    if let Some((name, rx)) = SAVED_KEY.get() {
+        apply_key(&mut cmd, name, rx.clone()).await;
+    }
+    let mut child = cmd
         .args(["--", "serve", "--timeout-ms", "15000", "500", "5000000"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

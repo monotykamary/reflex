@@ -207,8 +207,6 @@ final class Daemon: ObservableObject {
         if !s.jevCredentialCommand.isEmpty {
             env["JEV_CREDENTIAL_COMMAND"] = s.jevCredentialCommand
             env["DECISION_CREDENTIAL_COMMAND"] = s.jevCredentialCommand
-        } else if let key = Settings.jevKey {
-            env[Settings.jevKeyVariable(s.jevProvider)] = key
         }
         env["REFLEX_GATE_MODE"] = s.gateMode
         env["REFLEX_GATE_AWAY"] = s.gateAway
@@ -243,6 +241,15 @@ final class Daemon: ObservableObject {
         var env = environment()
         env["REFLEX_CUA_DIR"] = computerUse.start()
         env["REFLEX_CUA_SCRIPTS"] = Daemon.resources.appendingPathComponent("scripts").path
+        // Each launch owns a separate pipe. A Keychain prompt may stay open
+        // indefinitely, even across a daemon restart or a provider change.
+        let provider = Settings.shared.jevProvider
+        let keyPipe = Settings.shared.jevCredentialCommand.isEmpty ? Pipe() : nil
+        env["REFLEX_DECISION_KEY_STDIN"] = nil
+        if let keyPipe {
+            env["REFLEX_DECISION_KEY_STDIN"] = Settings.jevKeyVariable(provider)
+            p.standardInput = keyPipe
+        }
         p.environment = env
         p.currentDirectoryURL = Settings.supportDir
         let log = Daemon.logURL
@@ -262,6 +269,15 @@ final class Daemon: ObservableObject {
         }
         do {
             try p.run()
+            if let writer = keyPipe?.fileHandleForWriting {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    defer { try? writer.close() }
+                    // The child may have exited while the user was answering.
+                    guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1,
+                          let key = Settings.readJevKey(for: provider) else { return }
+                    try? writer.write(contentsOf: Data(key.utf8))
+                }
+            }
             try? String(p.processIdentifier).write(to: Daemon.pidURL, atomically: true, encoding: .utf8)
             process = p
             running = true

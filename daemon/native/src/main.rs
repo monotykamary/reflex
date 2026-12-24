@@ -304,6 +304,7 @@ async fn shutdown(parent: Option<libc::pid_t>) {
 #[tokio::main]
 async fn main() -> Result<()> {
     let parent = (env("REFLEX_EXIT_WITH_PARENT", "0") == "1").then(|| unsafe { libc::getppid() });
+    gate::start_key_reader()?;
     let mut cfg = Config::load()?;
     let listener = TcpListener::bind((cfg.bind.as_str(), cfg.port))
         .await

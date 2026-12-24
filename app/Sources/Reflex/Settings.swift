@@ -294,14 +294,20 @@ final class Settings: ObservableObject {
         return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess
     }
 
+    // Pass a snapshot of the provider so a delayed read cannot cross accounts.
+    static func readJevKey(for provider: String) -> String? {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: jevService(for: provider),
+                                kSecReturnData as String: true,
+                                kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+              let data = out as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     static var jevKey: String? {
-        get {
-            let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-            var out: AnyObject?
-            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-            return String(data: data, encoding: .utf8)
-        }
+        get { readJevKey(for: Settings.shared.jevProvider) }
         set {
             let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
             SecItemDelete(q as CFDictionary)

@@ -245,3 +245,78 @@ async fn identity_grants_state_and_phone() -> Result<()> {
     child.kill().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn desktop_starts_before_keychain_and_decisions_resume() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::AsyncWriteExt;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let jev = root.join("jev");
+    std::fs::write(
+        &jev,
+        r#"#!/bin/sh
+read -r line
+test "$GEMINI_API_KEY" = "fixture-key" || exit 1
+echo '{"id":1,"ok":true,"result":{"answers":{"ready":{"choice":"yes"}}}}'
+"#,
+    )?;
+    std::fs::set_permissions(&jev, std::fs::Permissions::from_mode(0o700))?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_reflexd"))
+        .env_clear()
+        .env("HOME", root)
+        .env("PATH", "/usr/bin:/bin")
+        .env("REFLEX_TOKEN", "test-secret")
+        .env("REFLEX_WEB", root)
+        .env("REFLEX_DATA", root)
+        .env("REFLEX_CORE_SOCKET", root.join("missing"))
+        .env("REFLEX_PORT", "0")
+        .env("REFLEX_EXIT_WITH_PARENT", "1")
+        .env("DECISION_PROVIDER", "gemini")
+        .env("REFLEX_DECISION_KEY_STDIN", "GEMINI_API_KEY")
+        .env("REFLEX_JEV", jev)
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut line = String::new();
+    timeout(
+        Duration::from_secs(10),
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut line),
+    )
+    .await??;
+    let ready: Value = serde_json::from_str(&line)?;
+    let url = ready["ready"]["url"].as_str().unwrap();
+    let c = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()?;
+    let ping = || {
+        c.post(format!("{url}/api/jev/ping"))
+            .bearer_auth("test-secret")
+            .json(&json!({}))
+            .send()
+    };
+    let pending = tokio::spawn(ping());
+    let health: Value = c
+        .get(format!("{url}/api/health"))
+        .send()
+        .await?
+        .json()
+        .await?;
+    assert_eq!(health["ok"], true);
+    #[cfg(target_os = "macos")]
+    assert_eq!(health["desktopRelay"], true);
+    assert!(!pending.is_finished());
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"fixture-key")
+        .await?;
+    for response in [pending.await??, ping().await?] {
+        let result: Value = response.json().await?;
+        assert_eq!(result["ok"], true, "{result}");
+    }
+    Ok(())
+}
