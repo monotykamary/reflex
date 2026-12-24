@@ -379,7 +379,7 @@ private struct GeneralPane: View {
                 LabeledContent {
                     HStack(spacing: 4) { KeyCap(key: "⌥"); KeyCap(key: "⌥") }
                 } label: {
-                    RowLabel("Ask", DoubleOption.trusted ? "Double-tap Option anywhere." : "Needs Accessibility — see Setup.")
+                    RowLabel("Ask", MacControlAccess.current == .all ? "Double-tap Option anywhere." : "Review keyboard access in Setup.")
                 }
             }
             KeepAwakeSection()
@@ -2193,8 +2193,8 @@ private struct SetupPane: View {
                 }
             }
             Section("Keys") {
-                CheckRow(ok: o.trusted, title: "Accessibility", detail: o.trusted ? "⌥⌥ works in every app, and voxl can forward keyboard & mouse input." : "Lets Reflex hear ⌥⌥ in other apps and lets voxl forward remote input.") {
-                    Button("Allow…") { AccessGuide.shared.start() }
+                CheckRow(ok: o.trusted, title: MacControlAccess.pane, detail: o.controlAccess.detail, showAccessory: true) {
+                    Button(o.controlAccess.action) { AccessGuide.shared.start() }
                 }
             }
             Section("Sandboxes") {

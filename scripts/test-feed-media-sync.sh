@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 swiftc -target arm64-apple-macosx26.0 \
   -o "$work/feed-media-sync" \
   "$root/app/Sources/Reflex/Blocking.swift" \
+  "$root/app/Sources/ReflexShared/AudioOrb.swift" \
   "$root/app/Sources/ReflexShared/CommentTime.swift" \
   "$root/app/Sources/Reflex/FeedRefresh.swift" \
   "$root/app/Sources/Reflex/MediaStream.swift" \

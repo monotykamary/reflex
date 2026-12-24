@@ -1,8 +1,49 @@
 import AppKit
 import ApplicationServices
 
+enum MacControlAccess: Equatable {
+    case none, limited, all
+
+    static var current: Self {
+        guard AXIsProcessTrusted() else { return .none }
+        // Starting with 27.3 the legacy query can succeed for just one app.
+        // Check scope without prompting for any additional permissions.
+        if #available(macOS 27.3, *) {
+            #if compiler(>=6.4.4)
+            let key = kAXTrustedCheckOptionTargetBundleIdentifier as String
+            return AXIsProcessTrustedWithOptions([key: kAXTrustedCheckTargetAllApplications] as CFDictionary)
+                ? .all : .limited
+            #else
+            return .limited
+            #endif
+        }
+        return .all
+    }
+
+    static var supportsAppSelection: Bool {
+        if #available(macOS 27.3, *) { return true }
+        return false
+    }
+
+    static var pane: String {
+        if supportsAppSelection { return "System & App Protection Override" }
+        if #available(macOS 27, *) { return "Device Control and Data Access" }
+        return "Accessibility"
+    }
+
+    var detail: String {
+        switch self {
+        case .none: return "Allow ⌥⌥ and remote keyboard and mouse control in other apps."
+        case .limited: return "Access is limited. Review which apps Reflex can control."
+        case .all: return "Reflex can use ⌥⌥ and remote input across apps."
+        }
+    }
+
+    var action: String { self == .none ? "Set Up…" : "Review…" }
+}
+
 // Double-tap Option, with nothing else pressed in between, opens the command
-// bar. Watching keys outside the app needs the Accessibility permission.
+// bar. Global monitors need permission to receive events outside Reflex.
 
 @MainActor
 final class DoubleOption {
@@ -15,13 +56,6 @@ final class DoubleOption {
 
     init(action: @escaping () -> Void) {
         self.action = action
-    }
-
-    static var trusted: Bool { AXIsProcessTrusted() }
-
-    static func requestTrust() {
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
     }
 
     /// Global monitors registered before Accessibility was granted stay deaf;

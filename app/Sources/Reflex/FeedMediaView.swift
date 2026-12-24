@@ -2,7 +2,9 @@ import AppKit
 import AVFoundation
 import AVKit
 import ImageIO
+#if canImport(ReflexShared)
 import ReflexShared
+#endif
 import SwiftUI
 
 // TikTok / Instagram Reels full-bleed media previews for Reflex's Desktop For You feed.

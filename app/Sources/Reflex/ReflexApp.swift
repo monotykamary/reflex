@@ -127,6 +127,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Settings.shared.$showInDock.combineLatest(Settings.shared.$menuBar).dropFirst().sink { _, _ in
             DispatchQueue.main.async { AppDelegate.applyPolicy() }
         }.store(in: &bag)
+        // A user can review, expand or revoke access without the setup card.
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in
+                let access = MacControlAccess.current
+                guard Onboarding.shared.controlAccess != access else { return }
+                Onboarding.shared.controlAccess = access
+                self?.hotkey?.restart()
+                SetupState.shared.update()
+            }.store(in: &bag)
         // Opening Reflex through Launch Services (see activateSelf) makes it a
         // Dock app again, and nothing would undo it: whenever it activates or
         // a window closes, it goes back to what Settings say.

@@ -169,7 +169,7 @@ struct DesktopsCard: View {
             Divider().opacity(0.35)
 
             if model.items.contains(where: { !$0.local && $0.os != "linux" }) {
-                Text("On each remote Mac, run Reflex and install voxl in Setup. Allow Screen Recording for video and Accessibility for control. Phone Remote can stay off.")
+                Text("On each remote Mac, run Reflex and install voxl in Setup. Allow Screen Recording for video and review \(MacControlAccess.pane) for control. Phone Remote can stay off.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -224,9 +224,9 @@ struct DesktopsCard: View {
                     if !o.trusted {
                         setupRow(
                             ok: false,
-                            title: "Accessibility",
+                            title: MacControlAccess.pane,
                             detail: "Remote keyboard, mouse & Homerow",
-                            actionTitle: "Allow…"
+                            actionTitle: o.controlAccess.action
                         ) { AccessGuide.shared.start() }
                     }
                     if !o.loopbackReady {

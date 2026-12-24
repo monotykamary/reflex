@@ -85,7 +85,8 @@ final class Onboarding: ObservableObject {
     @Published var installed: Set<String> = []
     @Published var folders: [FolderInfo] = []
     @Published var coreMachines: [CoreMachines.Machine] = CoreMachines.listed ? CoreMachines.known : []
-    @Published var trusted = false
+    @Published var controlAccess = MacControlAccess.none
+    var trusted: Bool { controlAccess != .none }
     @Published var triedHotkey = false
     @Published var triedEdge = false
     @Published var working: String?
@@ -1113,7 +1114,7 @@ final class Onboarding: ObservableObject {
             return !FileManager.default.fileExists(atPath: home + "/" + file)
         }
         piShells = FileManager.default.fileExists(atPath: Onboarding.piShellsPath)
-        trusted = DoubleOption.trusted
+        controlAccess = MacControlAccess.current
         if folders.isEmpty && Store.shared.state.folders > 0 { Task { await loadFolders() } }
     }
 
@@ -1511,7 +1512,7 @@ struct OnboardingView: View {
         case .machines:
             return "A work laptop, a Mac mini under the desk: their agents can show up here too, with their questions and terminals. Reflex reaches them over SSH — Tailscale works — through \(Settings.shared.usesCore ? "herdr-core" : "herdr"). Only use this Mac? Skip it."
         case .keys:
-            return "Double-tap ⌥ anywhere to ask. Rest your pointer on the right edge for half a second to see your agents. Try both now."
+            return "Double-tap ⌥ to ask. Rest your pointer on the right edge for half a second to see your agents. Try both now."
         case .done:
             return "Your card, and everything in one breath. All of this lives in Settings too."
         }
@@ -1674,8 +1675,8 @@ struct OnboardingView: View {
             }
         case .keys:
             VStack(alignment: .leading, spacing: 10) {
-                Check(ok: model.trusted, title: "Accessibility", detail: model.trusted ? "⌥⌥ works everywhere" : "needed to hear ⌥⌥ in other apps") {
-                    if !model.trusted { GlassAction("Allow…") { AccessGuide.shared.start() } }
+                Check(ok: model.trusted, title: MacControlAccess.pane, detail: model.controlAccess.detail) {
+                    GlassAction(model.controlAccess.action) { AccessGuide.shared.start() }
                 }
                 Check(ok: model.triedHotkey, title: "Double-tap ⌥", detail: model.triedHotkey ? "that's the one" : "try it now") { EmptyView() }
                 Check(ok: model.triedEdge, title: "Rest on the right edge", detail: model.triedEdge ? "there they are" : "move to the edge and hold still for half a second") { EmptyView() }

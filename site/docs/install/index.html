@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Install &amp; First Launch — Reflex Docs</title>
-<meta name="description" content="Install Reflex on macOS 26 Apple Silicon, set up herdr-core, grant Accessibility, and choose Edge Rail or Menu Bar mode.">
+<meta name="description" content="Install Reflex on macOS 26 Apple Silicon, set up herdr-core, choose app control permissions, and choose Edge Rail or Menu Bar mode.">
 <link rel="icon" href="/assets/favicon.png">
 <link rel="stylesheet" href="/docs/docs.css">
 </head>
@@ -66,14 +66,15 @@
       <li><strong>Default harness:</strong> Pick which installed agent (or signed-in profile like <code>claude[work]</code>) new sessions start with: <code>claude</code>, <code>codex</code>, <code>pi</code>, <code>pi-fabric</code>, <code>agy</code>, <code>opencode</code>, or <code>amp</code>.</li>
     </ul>
 
-    <h2 id="accessibility">4. Grant Accessibility &amp; learn the gestures</h2>
-    <p>Reflex needs macOS <strong>Accessibility</strong> permission so global double-tap <kbd>⌥</kbd><kbd>⌥</kbd> works from any app (and for remote keyboard/Homerow control in <code>voxl</code>).</p>
+    <h2 id="accessibility">4. Choose what Reflex can control</h2>
+    <p>Reflex uses this permission for the double-tap <kbd>⌥</kbd> shortcut in other apps and for remote keyboard and mouse control. You can skip it and return to <strong>Reflex → Settings → Setup → Keys</strong>.</p>
     <ol>
-      <li>Click <strong>Allow…</strong> in Step 4 of onboarding (or <strong>Settings → Setup</strong>).</li>
-      <li>Reflex opens <strong>System Settings → Privacy &amp; Security → Accessibility</strong> and floats a small glass card right beneath it holding a draggable <code>Reflex.app</code> icon.</li>
-      <li>Drag the icon from that card directly into the Accessibility list — Reflex detects permission automatically within a second and closes the card.</li>
-      <li>Practice both core gestures in onboarding: double-tap <kbd>⌥</kbd> to summon the Ask bar, and rest your pointer against the right screen edge for half a second to reveal the rail.</li>
+      <li>Click <strong>Set Up…</strong> in the last onboarding step. If you already granted access, click <strong>Review…</strong>.</li>
+      <li>In <strong>System Settings → Privacy &amp; Security</strong> on macOS 27.3 or later, open <strong>System &amp; App Protection Override</strong>. Double-click Reflex. If it’s missing, click <strong>+</strong> and select Reflex in Applications.</li>
+      <li>Choose the apps you want Reflex to control. Start with the apps you use. Full control lets Reflex act across your entire Mac, including other apps and their data.</li>
+      <li>Try double-tapping <kbd>⌥</kbd> in an allowed app. If a particular app doesn’t respond, review its access. Screen recording for remote video is a separate permission.</li>
     </ol>
+    <p>On macOS 27.0–27.2, look for <strong>Device Control and Data Access</strong>. On macOS 26, open <strong>Accessibility</strong>. Drag the Reflex icon from the setup card into the list and enable its switch.</p>
 
     <h2 id="edge-vs-menubar">Edge Rail vs. Menu Bar mode</h2>
     <p>By default, Reflex lives on your right screen edge as a slim Meniscus tab showing live status rings (blue spinning = working, amber = waiting on you, green = done). Hover it for the full rail, inbox, and question cards — press <kbd>1</kbd>, <kbd>2</kbd>, <kbd>3</kbd> to answer directly.</p>

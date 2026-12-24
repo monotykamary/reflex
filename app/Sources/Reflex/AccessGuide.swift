@@ -1,16 +1,14 @@
 import AppKit
 import SwiftUI
 
-// Granting Accessibility the way modern Mac apps do it: open System Settings
-// at Privacy & Security → Accessibility, and float a small glass card beside
-// its window holding Reflex's icon, to drag into the list. The card watches
-// for the grant, says so, and gets out of the way.
-
+// Privacy_Accessibility still opens the control pane on 27.3.
+// Privacy_AccessibilityApps is reserved for designated assistive apps.
 @MainActor
 final class AccessGuide: ObservableObject {
     static let shared = AccessGuide()
 
-    @Published var granted = false
+    @Published var access = MacControlAccess.none
+    var granted: Bool { access != .none }
     /// Called once access arrives (restart the ⌥⌥ listener, refresh checks).
     var onGranted: () -> Void = {}
     private var panel: KeyPanel?
@@ -20,12 +18,15 @@ final class AccessGuide: ObservableObject {
 
     /// `preview`: show the card only (dev), without System Settings.
     func start(preview: Bool = false) {
-        guard preview || !DoubleOption.trusted else { onGranted(); return }
-        granted = false
-        if !preview { NSWorkspace.shared.open(AccessGuide.settingsURL) }
+        access = .none
+        if !preview {
+            NSWorkspace.shared.open(AccessGuide.settingsURL)
+            // Reviewing a prior grant must leave Settings in front.
+            if MacControlAccess.current != .none { stop(); return }
+        }
         if panel == nil {
             let p = Panels.floating(AccessCard(model: self, close: { [weak self] in self?.stop() }),
-                                    size: NSSize(width: 360, height: 150), key: false)
+                                    size: NSSize(width: 390, height: 186), key: false)
             p.level = .statusBar
             p.hasShadow = false
             panel = p
@@ -52,8 +53,10 @@ final class AccessGuide: ObservableObject {
     }
 
     private func tick() {
-        if DoubleOption.trusted && !granted {
-            withAnimation(Motion.arrive) { granted = true }
+        let current = MacControlAccess.current
+        if current != .none && !granted {
+            timer?.invalidate()
+            withAnimation(Motion.arrive) { access = current }
             onGranted()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in self?.stop() }
             return
@@ -110,6 +113,8 @@ private struct AccessCard: View {
                         .font(.system(size: 40))
                         .foregroundStyle(Tone.done)
                         .transition(.symbolEffect(.drawOn))
+                } else if MacControlAccess.supportsAppSelection {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56)
                 } else {
                     DragIcon()
                         .frame(width: 56, height: 56)
@@ -120,8 +125,13 @@ private struct AccessCard: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 if model.granted {
-                    Text("Reflex can hear ⌥⌥ now").font(.system(size: 14, weight: .semibold))
-                    Text("You can close System Settings.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(model.access == .limited ? "Limited access enabled" : "Access enabled").font(.system(size: 14, weight: .semibold))
+                    Text("Try double-tapping ⌥ in another app.").font(.system(size: 12)).foregroundStyle(.secondary)
+                } else if MacControlAccess.supportsAppSelection {
+                    Text("Choose what Reflex can control").font(.system(size: 14, weight: .semibold))
+                    Text("In System & App Protection Override, open Reflex. If it’s missing, click + and select Reflex in Applications.")
+                    Text("Choose the apps you use. Full control lets Reflex act across your entire Mac.")
+                        .foregroundStyle(.secondary)
                 } else {
                     HStack(spacing: 6) {
                         Text("Drag Reflex into the list").font(.system(size: 14, weight: .semibold))
@@ -135,11 +145,13 @@ private struct AccessCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .font(.system(size: 12))
+            .fixedSize(horizontal: false, vertical: true)
             .transition(.blurSwap)
             Spacer(minLength: 0)
         }
         .padding(.leading, 16).padding(.trailing, 28).padding(.vertical, 14)
-        .frame(width: 340)
+        .frame(width: 372)
         .raySurface(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(alignment: .topTrailing) {
             if !model.granted {
@@ -155,7 +167,7 @@ private struct AccessCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(Motion.enter, value: model.granted)
         .task {
-            guard !reduce else { return }
+            guard !reduce, !MacControlAccess.supportsAppSelection else { return }
             withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { bob = true }
         }
     }
