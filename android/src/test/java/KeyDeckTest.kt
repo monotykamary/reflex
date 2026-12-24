@@ -11,6 +11,39 @@ import org.junit.Test
 
 class KeyDeckTest {
     @Test
+    fun terminalTopRowSendsKeysInsteadOfDesktopActionNames() {
+        val keys = KeyDeckLayouts.terminalRow0
+        assertEquals(13, keys.size)
+        assertEquals("\u001b", keys.first().output)
+        for (n in 1..12) {
+            assertEquals("F$n", keys[n].primary)
+            assertEquals(KeyDeckEncoder.functionKey(n), keys[n].output)
+            assertTrue(keys[n].action == null)
+        }
+    }
+
+    @Test
+    fun navigationPreservesShiftAndCombinedModifiers() {
+        val shift = KeyDeckModifiers(shift = ModMode.ONE_SHOT)
+        val ctrlShift = shift.copy(control = ModMode.LOCKED)
+        fun encode(key: String, mods: KeyDeckModifiers) =
+            KeyDeckEncoder.encodeTerminalChar("\u001b[$key", null, mods)
+        for (key in "ABCDHF") {
+            assertEquals("\u001b[1;2$key", encode("$key", shift))
+            assertEquals("\u001b[1;6$key", encode("$key", ctrlShift))
+        }
+        for (n in listOf(2, 3, 5, 6)) assertEquals("\u001b[$n;2~", encode("$n~", shift))
+        assertEquals("\u001b[1;2F", encode("C", shift.copy(fn = ModMode.ONE_SHOT)))
+        assertEquals("\u001b[1;4D", encode("D", shift.copy(option = ModMode.ONE_SHOT)))
+        assertEquals("\u001b[C", encode("C", KeyDeckModifiers(caps = ModMode.LOCKED)))
+        assertEquals("\u001bf", encode("C", KeyDeckModifiers(control = ModMode.ONE_SHOT)))
+        assertEquals("\u001bOP", KeyDeckEncoder.functionKey(1))
+        assertEquals("\u001b[17~", KeyDeckEncoder.functionKey(6))
+        assertEquals("\u001b[21~", KeyDeckEncoder.functionKey(10))
+        assertTrue(KeyDeckLayouts.portraitLayer2.flatten().any { it.modKey == ModKey.SHIFT })
+    }
+
+    @Test
     fun modifierTransitionLawMatchesSpec() {
         var mods = KeyDeckModifiers()
         // Standard modifiers: OFF -> ONE_SHOT -> LOCKED -> OFF

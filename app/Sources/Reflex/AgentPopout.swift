@@ -914,6 +914,7 @@ final class AgentTerminalView: LocalProcessTerminalView {
 
     private func renderEchoOverlay(_ state: EchoOverlayState?) {
         guard let state, (!state.text.isEmpty || state.clearCols > 0) else {
+            if echoOverlay?.isHidden == false { prepareOverlayHandoff() }
             echoOverlay?.isHidden = true
             setCaretCoveredByOverlay(false)
             return

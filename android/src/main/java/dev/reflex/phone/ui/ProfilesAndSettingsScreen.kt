@@ -206,7 +206,7 @@ private fun ProfileUsageCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = profile.name,
+                        text = profileText(profile.name, p.isDark),
                         color = p.ink,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,

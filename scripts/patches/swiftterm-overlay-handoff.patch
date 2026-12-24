@@ -1,0 +1,14 @@
+--- a/Sources/SwiftTerm/Apple/AppleTerminalView.swift
++++ b/Sources/SwiftTerm/Apple/AppleTerminalView.swift
+@@ -2506,3 +2506,11 @@
++    #if os(macOS)
++    /// Include the parsed cells and caret in the same AppKit display cycle
++    /// that removes a speculative overlay, even after the interactive window.
++    public func prepareOverlayHandoff() {
++        updateDisplay(notifyAccessibility: false)
++    }
++    #endif
++
+     // Does not use a default argument and merge, because it is called back
+     func updateDisplay ()
+     {

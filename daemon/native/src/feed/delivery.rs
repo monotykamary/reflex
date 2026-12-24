@@ -519,6 +519,19 @@ mod tests {
         assert!(v.proven && v.checked, "{v:?}");
     }
     #[test]
+    fn same_folder_is_not_session_identity() -> Result<()> {
+        let target =
+            json!({"authorKind":"codex","authorSession":"second","machine":"","cwd":"/reflex"});
+        let mut pane = json!({"pane":"t1","kind":"codex","session":"","cwd":"/reflex"});
+        assert!(Feed::resume_owner(&[pane.clone()], &target, true, false).is_err());
+        pane["session"] = json!("first");
+        assert!(Feed::resume_owner(&[pane.clone()], &target, true, false)?.is_empty());
+        pane["session"] = json!("second");
+        assert_eq!(Feed::resume_owner(&[pane], &target, true, false)?, "t1");
+        Ok(())
+    }
+
+    #[test]
     fn reply_never_relaunches_an_unidentified_live_author() -> Result<()> {
         let post = json!({"authorPane":"air/t1","machine":"air","authorKind":"claude","authorProfile":"tom","authorSession":"abc"});
         let mut live = json!({"pane":"air/t1","kind":"claude","profile":"tom","session":""});

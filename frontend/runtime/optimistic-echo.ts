@@ -718,7 +718,7 @@
     declare anchor: ReturnType<typeof buildAnchorAt>
     declare pending: {ch: string; sentAt: number}[]
     declare deletedCells: {ch: string; sentAt: number}[]
-    declare recentlyPopped: {row: number; col: number; ch: string; at: number}[]
+    declare recentlyPopped: {row: number; col: number; ch: string; at: number; seen: boolean; prefix: string}[]
     declare silentProbe: {
       row: number
       col: number
@@ -793,7 +793,7 @@
     }
 
     _hasActiveSpan() {
-      return this.anchor !== null && (this.pending.length > 0 || this.deletedCells.length > 0)
+      return this.anchor !== null
     }
 
     hasPending() {
@@ -847,21 +847,21 @@
       }
     }
 
-    _clearPrediction(keepPopped = false) {
+    _clearPrediction(matchedRow?: number) {
       this._cancelTimers()
       const had = this.anchor !== null || this.pending.length > 0 || this.deletedCells.length > 0
       this.anchor = null
       this.pending = []
       this.deletedCells = []
       this.overflowChars = []
-      if (!keepPopped) this.recentlyPopped = []
+      this.recentlyPopped = []
       this.frozen = false
       this.lastProgressMs = 0
-      if (had) this._emitRender()
+      if (had) this.onRender(null, matchedRow)
     }
 
     reset() {
-      this._clearPrediction(false)
+      this._clearPrediction()
       this.silentProbe = null
       this.probePending = false
       this.suspended = false
@@ -1067,7 +1067,7 @@
       this._cancelTimers()
       if (this.disposed || !this.enabled || !this._hasActiveSpan()) return
       const now = this.now()
-      const oldest = this.deletedCells.length > 0 ? this.deletedCells[0].sentAt : this.pending[0].sentAt
+      const oldest = this.deletedCells[0]?.sentAt ?? this.pending[0]?.sentAt ?? this.recentlyPopped[0].at
       // Allow up to three measured round trips since the last confirmed char
       // so slow chunked/partial echoes keep draining, while enforcing both a
       // per-stall ceiling (2400 ms) and a hard per-char ceiling (6000 ms).
@@ -1079,7 +1079,7 @@
         this.watchdogId = null
         if (!this.disposed && this._hasActiveSpan()) {
           const alreadyMatched = this._screenMatchesPredicted(this.readScreen())
-          this._clearPrediction(false)
+          this._clearPrediction()
           if (!alreadyMatched) this.cooldownUntilMs = this.now() + COOLDOWN_MS
         }
       }, delay)
@@ -1112,7 +1112,7 @@
 
       // If frozen after Enter, a new keystroke discards the old frozen span cleanly.
       if (this.frozen) {
-        this._clearPrediction(false)
+        this._clearPrediction()
       }
 
       // Optimistic Backspace: pops unconfirmed pending chars first, then
@@ -1126,21 +1126,19 @@
           const popped = this.pending.pop()
           const editCol = this.anchor.col - this.deletedCells.length
           const poppedCol = editCol + this.pending.length
-          this.recentlyPopped.push({row: this.anchor.row, col: poppedCol, ch: popped.ch, at: now})
+          // Even an empty edit owns the cells until the remote erase lands.
+          this.recentlyPopped.push({
+            row: this.anchor.row, col: poppedCol, ch: popped.ch, at: now,
+            seen: false, prefix: this.pending.map((p) => p.ch).join(''),
+          })
           this._prunePopped(now)
-          if (this.pending.length === 0 && this.deletedCells.length === 0) {
-            // Preserve recentlyPopped across backspace-to-empty so a rapid
-            // retype or further delete before the delayed pre-backspace echo arrives doesn't mismatch.
-            this._clearPrediction(true)
-          } else {
-            this._rearmWatchdog()
-            this._emitRender()
-          }
+          this._rearmWatchdog()
+          this._emitRender()
           return
         }
 
         // Continuing an active optimistic-delete span backward toward minDeleteCol.
-        if (this.anchor && this.deletedCells.length > 0) {
+        if (this.anchor) {
           const editCol = this.anchor.col - this.deletedCells.length
           if (editCol > this.anchor.minDeleteCol && this.deletedCells.length < MAX_PENDING) {
             const screen = this.readScreen()
@@ -1155,7 +1153,7 @@
             return
           }
           const prevDeletes = this.deletedCells.length
-          this._clearPrediction(false)
+          this._clearPrediction()
           this._enterSuspended()
           this.pendingDeletes = Math.min(MAX_PENDING, prevDeletes + 1)
           return
@@ -1213,7 +1211,7 @@
           const freezeDelay = Math.min(FREEZE_CAP_MS, Math.max(FREEZE_MAX_MS, Math.round(this._echoBudget() + 80)))
           this.freezeId = this.setTimer(() => {
             this.freezeId = null
-            if (!this.disposed && this.frozen) this._clearPrediction(false)
+            if (!this.disposed && this.frozen) this._clearPrediction()
           }, freezeDelay)
           this._emitRender()
         } else {
@@ -1227,7 +1225,7 @@
       if (isControl(chunk) || !isSingleCellPrintable(chunk)) {
         this.silentProbe = null
         this.probePending = false
-        this._clearPrediction(false)
+        this._clearPrediction()
         this._enterSuspended()
         return
       }
@@ -1398,6 +1396,35 @@
       a.prefixBeforeCol = rowText.slice(a.prefixStart, a.col)
     }
 
+    // A final-looking prefix can precede a longer echo and its backspaces.
+    // Retire an observed character only once the cursor retreats over it.
+    // Coalesced, indistinguishable edits settle via the matching watchdog.
+    _waitingForErase(screen, live) {
+      const a = this.anchor
+      if (!live || live.row !== a.row) return true
+      const start = a.col - this.deletedCells.length
+      const end = start + this.pending.length
+      // The cursor can retreat before the erase sequence clears the cells.
+      if (this.recentlyPopped.some((p) => {
+        if (p.col < live.col) return false
+        const cell = screen.getCell(a.row, p.col)
+        return !isBlank(cell) && !isCellMuted(cell) && cellChar(cell) === p.ch
+      })) return true
+      this.recentlyPopped = this.recentlyPopped.filter((p) => !(p.seen && live.col <= p.col))
+      const desired = this.pending.map((c) => c.ch).join('')
+      let waiting = false
+      for (const p of this.recentlyPopped) {
+        if (live.col > p.col && cellChar(screen.getCell(a.row, p.col)) === p.ch) {
+          p.seen = true
+          if (live.col === p.col + 1) waiting = true
+        }
+        if (p.col === end && live.col === end && p.prefix.endsWith(desired) && this._screenMatchesPredicted(screen)) {
+          waiting = true
+        }
+      }
+      return waiting
+    }
+
     _reconcileWithDeletes(screen, liveCursor, now, oldRow) {
       const a = this.anchor
       const d = this.deletedCells.length
@@ -1414,7 +1441,7 @@
 
       if (liveCursor.row !== a.row) {
         const remaining = this.pending.slice()
-        this._clearPrediction(false)
+        this._clearPrediction()
         if (remaining.length > 0) {
           this.suspended = true
           this.pendingDeletes = 0
@@ -1467,7 +1494,7 @@
               this._resampleForwardAnchor(screen, a)
               if (this.pending.length === 0) {
                 const overflow = this.overflowChars.slice()
-                this._clearPrediction(false)
+                this._clearPrediction(a.row)
                 if (overflow.length > 0) {
                   this.suspended = true
                   this.pendingDeletes = 0
@@ -1482,7 +1509,7 @@
                 }
               } else {
                 this._rearmWatchdog()
-                this._emitRender()
+                if (a.row !== oldRow) this._emitRender()
               }
               return
             }
@@ -1510,7 +1537,7 @@
           a.col = liveCursor.col
           if (this.deletedCells.length === 0) {
             if (this.pending.length === 0) {
-              this._clearPrediction(false)
+              this._clearPrediction(a.row)
               this.suspended = false
               this.pendingDeletes = 0
               this.untrackedChars = []
@@ -1520,18 +1547,18 @@
             this._resampleForwardAnchor(screen, a)
           }
           this._rearmWatchdog()
-          this._emitRender()
+          if (a.row !== oldRow) this._emitRender()
           return
         }
       }
 
-      // 3. Cursor stayed at a.col (unrelated spinner tick or aliased coalesced retype).
-      if (liveCursor.col === a.col) {
+      // 3. A redraw may split cursor motion and erasure across frames.
+      if (liveCursor.col >= editCol && liveCursor.col <= a.col) {
         let steady = true
         for (let c = editCol; c < a.col; c++) {
           const cell = screen.getCell(a.row, c)
           const ch = cellChar(cell)
-          if (ch === origDeletedCh(c)) continue
+          if (isBlank(cell) || isCellMuted(cell) || ch === origDeletedCh(c)) continue
           if (this.recentlyPopped.some((p) => p.row === a.row && p.col === c && p.ch === ch)) continue
           steady = false
           break
@@ -1562,7 +1589,7 @@
 
       // 5. Unexpected divergence: clear cleanly, preserving pending tail in suspend barrier.
       const remainingTail = this.pending.slice(0, MAX_PENDING)
-      this._clearPrediction(false)
+      this._clearPrediction()
       if (remainingTail.length > 0) {
         this.suspended = true
         this.pendingDeletes = 0
@@ -1609,7 +1636,7 @@
       }
 
       if (this.frozen) {
-        this._clearPrediction(false)
+        this._clearPrediction()
         this._tryReleaseSuspend(screen, now)
         return
       }
@@ -1620,7 +1647,7 @@
       }
 
       if (!screen || screen.isScrolledUp || (screen.isAlternate && looksLikePagerOrEditor(screen))) {
-        this._clearPrediction(false)
+        this._clearPrediction()
         this.suspended = false
         return
       }
@@ -1630,7 +1657,7 @@
       if (!this._trackPromptRowShift(screen, liveCursor)) {
         const hadDeletes = this.deletedCells.length > 0
         const remaining = hadDeletes ? this.pending.slice(0, MAX_PENDING) : []
-        this._clearPrediction(false)
+        this._clearPrediction()
         if (remaining.length > 0) {
           this.suspended = true
           this.pendingDeletes = 0
@@ -1645,12 +1672,19 @@
 
       const a = this.anchor
       if (isSensitivePrompt(screen, a.row, a.col)) {
-        this._clearPrediction(false)
+        this._clearPrediction()
         this.suspended = false
         return
       }
 
-      this._prunePopped(now)
+      if (this.recentlyPopped.length && this._waitingForErase(screen, liveCursor)) {
+        if (a.row !== oldRow) this._emitRender()
+        return
+      }
+      if (!this.pending.length && !this.deletedCells.length) {
+        this._clearPrediction(this._screenMatchesPredicted(screen) ? a.row : undefined)
+        return
+      }
 
       if (this.deletedCells.length > 0) {
         this._reconcileWithDeletes(screen, liveCursor, now, oldRow)
@@ -1702,7 +1736,7 @@
         // Resample bounds, placeholder and background at the real caret.
         const fresh = findTypingAnchor(screen)
         if (!fresh || fresh.row !== a.row || fresh.col !== liveCursor.col || this.pending.length - confirmed > fresh.maxLen) {
-          this._clearPrediction(false)
+          this._clearPrediction()
           return
         }
         this.recentlyPopped = []
@@ -1713,6 +1747,12 @@
         }
       }
 
+      // Text and the editor's simulated caret can arrive in separate frames.
+      if (indent === 0 && confirmed === this.pending.length &&
+          (liveCursor?.row !== a.row || liveCursor.col !== a.col + confirmed)) {
+        if (a.row !== oldRow) this._emitRender()
+        return
+      }
       if (confirmed > 0) {
         const sampleSentAt = this.pending[confirmed - 1].sentAt
         const rtt = Math.max(0, now - sampleSentAt)
@@ -1745,7 +1785,7 @@
 
         if (this.pending.length === 0) {
           const overflow = this.overflowChars.slice()
-          this._clearPrediction(false)
+          this._clearPrediction(a.row)
           if (overflow.length > 0) {
             this.suspended = true
             this.pendingDeletes = 0
@@ -1760,7 +1800,8 @@
           }
         } else {
           this._rearmWatchdog()
-          this._emitRender()
+          // Advance the acknowledgment boundary without repainting the local edit.
+          if (indent > 0 || a.row !== oldRow) this._emitRender()
         }
         return
       }
@@ -1776,7 +1817,7 @@
       // Masked secret echo (* or •) when plaintext was predicted: stop immediately
       // and enter cooldown on the very first keystroke so no further chars flash.
       if (MASK_CHARS.has(headActual) && !MASK_CHARS.has(headExpected) && !isCellMuted(headCell)) {
-        this._clearPrediction(false)
+        this._clearPrediction()
         this.suspended = false
         this.cooldownUntilMs = now + COOLDOWN_MS
         this.consecutiveMismatches = 0
@@ -1820,7 +1861,7 @@
       // If additional predicted characters were already sent behind the mismatched
       // head, keep them in the suspend barrier so new typing won't anchor behind them.
       const remainingTail = this.pending.slice(1)
-      this._clearPrediction(false)
+      this._clearPrediction()
       if (remainingTail.length > 0) {
         this.suspended = true
         this.pendingDeletes = 0

@@ -1,6 +1,7 @@
 package dev.reflex.phone.ui
 
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -188,24 +189,70 @@ object KeyDeckEncoder {
     private const val BACKSPACE = "\u007f"
     private const val CR = "\r"
 
+    private fun modifierParameter(mods: KeyDeckModifiers): Int =
+        1 + (if (mods.shift != ModMode.OFF) 1 else 0) +
+            (if (mods.option != ModMode.OFF) 2 else 0) +
+            (if (mods.control != ModMode.OFF) 4 else 0) +
+            (if (mods.command != ModMode.OFF) 8 else 0)
+
+    fun functionKey(n: Int): String = when (n) {
+        in 1..4 -> "${ESC}O${"PQRS"[n - 1]}"
+        in 5..12 -> "$ESC[${listOf(15, 17, 18, 19, 20, 21, 23, 24)[n - 5]}~"
+        else -> ""
+    }
+
+    fun hardwareNavigation(event: KeyEvent): String? {
+        val raw = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> "$ESC[A"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "$ESC[B"
+            KeyEvent.KEYCODE_DPAD_RIGHT -> "$ESC[C"
+            KeyEvent.KEYCODE_DPAD_LEFT -> "$ESC[D"
+            KeyEvent.KEYCODE_MOVE_HOME -> "$ESC[H"
+            KeyEvent.KEYCODE_MOVE_END -> "$ESC[F"
+            KeyEvent.KEYCODE_PAGE_UP -> "$ESC[5~"
+            KeyEvent.KEYCODE_PAGE_DOWN -> "$ESC[6~"
+            KeyEvent.KEYCODE_INSERT -> "$ESC[2~"
+            KeyEvent.KEYCODE_FORWARD_DEL -> "$ESC[3~"
+            in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> functionKey(event.keyCode - KeyEvent.KEYCODE_F1 + 1)
+            else -> return null
+        }
+        fun mode(active: Boolean) = if (active) ModMode.ONE_SHOT else ModMode.OFF
+        return encodeTerminalChar(raw, null, KeyDeckModifiers(
+            shift = mode(event.isShiftPressed), control = mode(event.isCtrlPressed),
+            option = mode(event.isAltPressed), command = mode(event.isMetaPressed),
+            fn = mode(event.isFunctionPressed),
+        ))
+    }
+
     fun encodeTerminalChar(raw: String, shiftedAlternate: String?, mods: KeyDeckModifiers): String {
-        if (mods.fn != ModMode.OFF) {
-            when (raw) {
-                "$ESC[A" -> return "$ESC[5~"
-                "$ESC[B" -> return "$ESC[6~"
-                "$ESC[C" -> return "$ESC[F"
-                "$ESC[D" -> return "$ESC[H"
+        val key = if (mods.fn == ModMode.OFF) raw else when (raw) {
+            "$ESC[A" -> "$ESC[5~"
+            "$ESC[B" -> "$ESC[6~"
+            "$ESC[C" -> "$ESC[F"
+            "$ESC[D" -> "$ESC[H"
+            else -> raw
+        }
+        if (key == TAB) return if (mods.shift != ModMode.OFF) "$ESC[Z" else TAB
+        if (key.startsWith(ESC) && key.length >= 3) {
+            // Preserve the existing single-modifier shell editing shortcuts.
+            val m = modifierParameter(mods)
+            if (m == 1) return key
+            if (m == 9 && (key == "$ESC[D" || key == "$ESC[A")) return "\u0001"
+            if (m == 9 && (key == "$ESC[C" || key == "$ESC[B")) return "\u0005"
+            if (m == 3 || m == 5) {
+                if (key == "$ESC[D") return "${ESC}b"
+                if (key == "$ESC[C") return "${ESC}f"
+            }
+            return when {
+                key.last() == '~' -> "${key.dropLast(1)};${m}~"
+                key.last() in "ABCDFHPQRS" -> "$ESC[1;$m${key.last()}"
+                else -> key
             }
         }
-        if (raw == TAB && mods.isShiftEffective) return "$ESC[Z"
-        if (raw == "$ESC[D" && mods.command != ModMode.OFF) return "\u0001"
-        if (raw == "$ESC[C" && mods.command != ModMode.OFF) return "\u0005"
-        if (raw == "$ESC[D" && (mods.option != ModMode.OFF || mods.control != ModMode.OFF)) return "${ESC}b"
-        if (raw == "$ESC[C" && (mods.option != ModMode.OFF || mods.control != ModMode.OFF)) return "${ESC}f"
 
         val activeCtrl = mods.control != ModMode.OFF
         val activeMeta = mods.option != ModMode.OFF || mods.command != ModMode.OFF
-        val activeShift = mods.isShiftEffective
+        val activeShift = (mods.shift != ModMode.OFF) xor (mods.caps != ModMode.OFF && raw.singleOrNull()?.isLetter() == true)
 
         var base = if (activeShift && shiftedAlternate != null && !activeCtrl) shiftedAlternate else raw
         if (activeCtrl && base.length == 1) {
@@ -228,7 +275,7 @@ object KeyDeckEncoder {
 
     fun encodeTerminalSpecial(action: String, mods: KeyDeckModifiers, kittyFlags: Int = 1): String = when (action) {
         "backspace" -> when {
-            mods.fn != ModMode.OFF -> "$ESC[3~"
+            mods.fn != ModMode.OFF -> encodeTerminalChar("$ESC[3~", null, mods)
             mods.command != ModMode.OFF -> "\u0015"
             mods.option != ModMode.OFF -> ESC + BACKSPACE
             else -> BACKSPACE
@@ -236,12 +283,7 @@ object KeyDeckEncoder {
         "return" -> {
             val hasMod = mods.shift != ModMode.OFF || mods.option != ModMode.OFF || mods.control != ModMode.OFF || mods.command != ModMode.OFF
             if (hasMod && (kittyFlags and 1) != 0) {
-                var mask = 1
-                if (mods.shift != ModMode.OFF) mask += 1
-                if (mods.option != ModMode.OFF) mask += 2
-                if (mods.control != ModMode.OFF) mask += 4
-                if (mods.command != ModMode.OFF) mask += 8
-                "$ESC[13;${mask}u"
+                "$ESC[13;${modifierParameter(mods)}u"
             } else if (hasMod) {
                 ESC + CR
             } else {
@@ -249,7 +291,7 @@ object KeyDeckEncoder {
             }
         }
         "esc" -> ESC
-        "tab" -> if (mods.isShiftEffective) "$ESC[Z" else TAB
+        "tab" -> encodeTerminalChar(TAB, null, mods)
         else -> ""
     }
 
@@ -360,7 +402,7 @@ object KeyDeckLayouts {
         listOf("~", "_", "+", "{", "}", "|", ":", "\"", "<", ">", "?").mapIndexed { i, ch ->
             KeySpec("s2-$i", ch, kind = KeyKind.ALPHA, output = ch)
         },
-        (1..10).map { n -> KeySpec("sf-$n", "F$n", kind = KeyKind.UTILITY, output = "\u001b[${n + 10}~") },
+        (1..10).map { n -> KeySpec("sf-$n", "F$n", kind = KeyKind.UTILITY, output = KeyDeckEncoder.functionKey(n)) },
         listOf(
             KeySpec("sf-11", "F11", kind = KeyKind.UTILITY, output = "\u001b[23~"),
             KeySpec("sf-12", "F12", kind = KeyKind.UTILITY, output = "\u001b[24~"),
@@ -379,7 +421,8 @@ object KeyDeckLayouts {
             KeySpec("s-ctrl", "^", weight = 1.0f, kind = KeyKind.MOD, modKey = ModKey.CONTROL),
             KeySpec("s-opt", "⌥", weight = 1.0f, kind = KeyKind.MOD, modKey = ModKey.OPTION),
             KeySpec("s-cmd", "⌘", weight = 1.1f, kind = KeyKind.MOD, modKey = ModKey.COMMAND),
-            KeySpec("s-space", "space", weight = 3.2f, kind = KeyKind.SPACE, output = " "),
+            KeySpec("s-shift", "⇧", kind = KeyKind.MOD, modKey = ModKey.SHIFT),
+            KeySpec("s-space", "space", weight = 2.2f, kind = KeyKind.SPACE, output = " "),
             KeySpec("s-ret", "return", weight = 1.8f, kind = KeyKind.RETURN, action = "return", output = "\r"),
         ),
     )
@@ -400,6 +443,16 @@ object KeyDeckLayouts {
         KeySpec("c-f11", "🔉", fnLabel = "F11", kind = KeyKind.MEDIA, action = "media_vol_down"),
         KeySpec("c-f12", "🔊", fnLabel = "F12", kind = KeyKind.MEDIA, action = "media_vol_up"),
     )
+
+    // A terminal cannot act on desktop media actions. Give it real function keys.
+    val terminalRow0 = clamshellRow0.mapIndexed { index, spec ->
+        spec.copy(
+            primary = requireNotNull(spec.fnLabel),
+            kind = KeyKind.UTILITY,
+            action = null,
+            output = if (index == 0) spec.output else KeyDeckEncoder.functionKey(index),
+        )
+    }
 
     val clamshellRow1 = listOf(
         KeySpec("c-grv", "`", "~", kind = KeyKind.DUAL),
@@ -734,6 +787,7 @@ fun ReflexKeyDeck(
             ) {
                 if (fullClamshell) {
                     ClamshellKeyRows(
+                        mode = mode,
                         mods = mods,
                         rowHeight = clamshellRowHeight,
                         hardwareUppercase = hardwareUppercaseClamshell,
@@ -798,6 +852,7 @@ fun ReflexKeyDeck(
                                             else -> "\u001b[B"
                                         }
                                         onEmitOutput(dir, KeyDeckEncoder.encodeTerminalChar(arrow, null, mods), false)
+                                        mods = KeyDeckTransitions.consume(mods)
                                     },
                                 )
                             }
@@ -822,6 +877,7 @@ fun ReflexKeyDeck(
 
 @Composable
 private fun ClamshellKeyRows(
+    mode: KeyDeckMode,
     mods: KeyDeckModifiers,
     rowHeight: Dp,
     hardwareUppercase: Boolean,
@@ -835,7 +891,8 @@ private fun ClamshellKeyRows(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(1.5.dp),
     ) {
-        KeyDeckLayouts.clamshellRow0.forEach { spec ->
+        val keys = if (mode == KeyDeckMode.TERMINAL) KeyDeckLayouts.terminalRow0 else KeyDeckLayouts.clamshellRow0
+        keys.forEach { spec ->
             KeyDeckKeycap(
                 spec = spec,
                 mods = mods,

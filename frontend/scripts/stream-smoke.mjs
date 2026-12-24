@@ -5,6 +5,25 @@ import {chromium} from 'playwright-core'
 
 const browser = await chromium.launch({executablePath: process.env.CHROME_PATH})
 try {
+  // Exercise the same touch targets used to select a Codex suggestion.
+  const terminal = await browser.newPage({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true})
+  terminal.setDefaultTimeout(3500)
+  await terminal.setContent('<meta name="viewport" content="width=device-width"><div id="deck"></div>')
+  await terminal.addStyleTag({content: await readFile(new URL('../../web/styles.css', import.meta.url), 'utf8')})
+  await terminal.addScriptTag({path: new URL('../../web/keyboard.js', import.meta.url).pathname})
+  await terminal.evaluate(() => {
+    window.sent = []
+    window.ReflexKeyboard.create(document.querySelector('#deck'), {
+      variant: 'compact', frontmostApp: 'terminal', onData: bytes => window.sent.push(bytes),
+    }).setLayer('symbols')
+  })
+  const key = symbol => terminal.locator('.rkbd-key .main').filter({hasText: symbol})
+  await key('⇧').tap()
+  await key('→').tap()
+  await key('→').tap()
+  assert.deepEqual(await terminal.evaluate(() => window.sent), ['\x1b[1;2C', '\x1b[C'])
+  await terminal.close()
+
   for (const [width, height] of [
     [360, 780],
     [412, 892],
@@ -43,7 +62,7 @@ try {
         #tools,#kbd{position:fixed}#kbd{opacity:0;pointer-events:none}</style>
         <div id="surface" tabindex="0"><canvas id="screen" style="width:100%;height:100%;position:absolute"></canvas></div>
         <textarea id="kbd"></textarea>
-        <div id="tools" class="mic"><button id="mic-btn" onclick="this.classList.toggle('on')"></button>
+        <div id="tools" class="mic"><button id="kb-btn"></button><button id="mic-btn" onclick="this.classList.toggle('on')"></button>
         <button id="tp-btn" onclick="this.classList.toggle('on')"></button></div>
         <script>
           window.received = []
@@ -91,17 +110,13 @@ try {
     await checkFit('#rx-trackpad-deck')
     await page.locator('#rx-tp-well').tap()
     assert.deepEqual(await page.evaluate(() => received), ['pointerdown', 'pointerup'])
-    for (const [selector, event] of [
-      ['#rx-tp-well', 'pointermove'],
-      ['#rx-scroll-wheel', 'wheel'],
-    ]) {
-      const r = await page.locator(selector).boundingBox()
-      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 3)
-      await page.mouse.down()
-      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 3 + 24, {steps: 3})
-      await page.mouse.up()
-      assert.equal(await page.evaluate(() => received.at(-1)), event)
-    }
+    assert.equal(await page.locator('#rx-scroll-wheel').count(), 0)
+    const pad = await page.locator('#rx-tp-well').boundingBox()
+    await page.mouse.move(pad.x + pad.width / 2, pad.y + pad.height / 3)
+    await page.mouse.down()
+    await page.mouse.move(pad.x + pad.width / 2, pad.y + pad.height / 3 + 24, {steps: 3})
+    await page.mouse.up()
+    assert.equal(await page.evaluate(() => received.at(-1)), 'pointermove')
     await page.locator('[data-tp-action=kbd]').tap()
     await page.locator('.rkbd-acc-btn.mic').waitFor()
     await checkFit('#rx-keydeck-host')
@@ -116,6 +131,32 @@ try {
     await page.locator('#surface').tap()
     await page.locator('#rx-hotbar-pill.busy').waitFor()
     await page.locator('#rx-hotbar-pill:not(.busy)').waitFor()
+    if (width === 360 || width === 744) {
+      // A remote text cursor normally opens the IME. The same tap with the
+      // deck visible must leave it closed, including after a resize.
+      await page.locator('#surface').tap()
+      await page.evaluate(() => {
+        const cursor = document.createElement('canvas')
+        cursor.width = 8
+        cursor.height = 20
+        const ctx = cursor.getContext('2d')
+        ctx.fillRect(0, 0, 8, 2)
+        ctx.fillRect(3, 0, 2, 20)
+        ctx.fillRect(0, 18, 8, 2)
+        surface.style.cursor = 'url("' + cursor.toDataURL() + '"), text'
+      })
+      await page.waitForFunction(() => document.activeElement === kbd)
+      await page.evaluate(() => window.__reflexOverlayApi.openKeyDeck())
+      await page.locator('#rx-keydeck-host').waitFor()
+      assert.equal(await page.locator('#kbd').isDisabled(), true)
+      await page.evaluate(() => window.dispatchEvent(new Event('resize')))
+      await page.locator('#surface').tap()
+      assert.equal(await page.locator('#kbd').isDisabled(), true)
+      assert.equal(await page.evaluate(() => document.activeElement === kbd), false)
+      await page.evaluate(() => document.getElementById('kb-btn').click())
+      assert.equal(await page.locator('#rx-keydeck-host').isVisible(), false)
+      assert.equal(await page.evaluate(() => document.activeElement === kbd), true)
+    }
     assert.deepEqual(errors, [])
     console.log('Stream controls passed', width, height)
     await page.close()

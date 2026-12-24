@@ -294,6 +294,50 @@ async fn mark_shell(core: &str, t: &Value) {
         .await;
     }
 }
+// A freshly listed pane may lack a label even when its process identifies
+// the session. Use the same evidence for the rail and for ownership checks.
+// Only the background poll may publish labels or reuse cached rollout IDs.
+async fn recover_local_session(t: &Value, a: &mut Value, publish_to: Option<&str>) {
+    if a["kind"] == "claude" && a["session"] == "" && !text(&a, "pane").contains('/') {
+        let pid = num(&t["foreground"]["pid"]);
+        let profile = text(&a, "profile");
+        if pid > 0 && (profile.is_empty() || simple(profile)) {
+            let home = env::var("HOME").unwrap_or_default();
+            let dir = if profile.is_empty() {
+                format!("{home}/.claude")
+            } else {
+                format!("{home}/.reflex/profiles/claude/{profile}/claude")
+            };
+            if let Ok(raw) = tokio::fs::read(format!("{dir}/sessions/{pid}.json")).await {
+                if let Ok(record) = serde_json::from_slice::<Value>(&raw) {
+                    let id = text(&record, "sessionId");
+                    a["session"] = json!(id);
+                    // Only the owning Mac can read Claude's PID record.
+                    // Share the identity with peers for the lifetime of
+                    // this direct agent, never a reusable shell.
+                    if let Some(core) =
+                        publish_to.filter(|_| t["keep"] == false && !id.is_empty() && simple(id))
+                    {
+                        let _ = rpc(
+                            core,
+                            "terminal.label",
+                            json!({"terminal":t["address"],"labels":{"reflex.session":id}}),
+                        )
+                        .await;
+                    }
+                }
+            }
+        }
+    }
+    if cfg!(target_os = "macos")
+        && a["kind"] == "codex"
+        && a["session"] == ""
+        && !text(&a, "pane").contains('/')
+    {
+        a["session"] = json!(rollout::recover(a, t, publish_to.is_some()).await)
+    }
+}
+
 /// Recheck ownership on the selected backend without collecting screens.
 pub(crate) async fn session_snapshot(core: &str, host: &str) -> Result<(Vec<Value>, bool)> {
     if use_legacy(core, host).await {
@@ -310,17 +354,20 @@ pub(crate) async fn session_snapshot(core: &str, host: &str) -> Result<(Vec<Valu
             ms.iter()
                 .any(|m| m["name"] == host && m["state"] == "connected")
         });
-    let owners = terminals
-        .iter()
-        .filter(|t| {
-            t["state"] != "finished"
-                && (!shell(t)
-                    || (!kind(t).is_empty()
-                        && text(&t["labels"], "reflex.shell").is_empty()
-                        && num(&t["foreground"]["pid"]) == 0))
-        })
-        .map(agent)
-        .collect();
+    let mut owners = Vec::new();
+    for t in terminals.iter().filter(|t| {
+        t["state"] != "finished"
+            && (!shell(t)
+                || (!kind(t).is_empty()
+                    && text(&t["labels"], "reflex.shell").is_empty()
+                    && num(&t["foreground"]["pid"]) == 0))
+    }) {
+        let mut a = agent(t);
+        if host.is_empty() {
+            recover_local_session(t, &mut a, None).await;
+        }
+        owners.push(a);
+    }
     Ok((owners, connected))
 }
 
@@ -339,43 +386,7 @@ pub async fn agents_with_children(core: &str) -> Result<(Vec<Value>, Vec<Value>)
                     mark_shell(core, t).await;
                     if text(t, "state") != "finished" && !shell(t) && !kind(t).is_empty() {
                         let mut a = agent(t);
-                        if a["kind"] == "claude"
-                            && a["session"] == ""
-                            && !text(&a, "pane").contains('/')
-                        {
-                            let pid = num(&t["foreground"]["pid"]);
-                            let profile = text(&a, "profile");
-                            if pid > 0 && (profile.is_empty() || simple(profile)) {
-                                let home = env::var("HOME").unwrap_or_default();
-                                let dir = if profile.is_empty() {
-                                    format!("{home}/.claude")
-                                } else {
-                                    format!("{home}/.reflex/profiles/claude/{profile}/claude")
-                                };
-                                if let Ok(raw) =
-                                    tokio::fs::read(format!("{dir}/sessions/{pid}.json")).await
-                                {
-                                    if let Ok(record) = serde_json::from_slice::<Value>(&raw) {
-                                        let id = text(&record, "sessionId");
-                                        a["session"] = json!(id);
-                                        // Only the owning Mac can read Claude's PID record.
-                                        // Share the identity with peers for the lifetime of
-                                        // this direct agent, never a reusable shell.
-                                        if t["keep"] == false && !id.is_empty() && simple(id) {
-                                            let _ = rpc(core, "terminal.label",
-                                                json!({"terminal":t["address"],"labels":{"reflex.session":id}})).await;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if cfg!(target_os = "macos")
-                            && a["kind"] == "codex"
-                            && a["session"] == ""
-                            && !text(&a, "pane").contains('/')
-                        {
-                            a["session"] = json!(rollout::recover(&a, t).await)
-                        }
+                        recover_local_session(t, &mut a, Some(core)).await;
                         out.push(a)
                     }
                 }

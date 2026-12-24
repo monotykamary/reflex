@@ -11,6 +11,9 @@ import dev.reflex.phone.ui.ReflexNativeCore
 import dev.reflex.phone.ui.TerminalThemes
 import dev.reflex.phone.ui.appendDesktopQueryParam
 import dev.reflex.phone.ui.groupProfileLimits
+import dev.reflex.phone.ui.profileText
+import dev.reflex.phone.ui.profileSpec
+import dev.reflex.phone.ui.profileTint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -20,6 +23,19 @@ import org.junit.Test
 import uniffi.reflex_client.TerminalSessionHandle
 
 class FeatureParityTest {
+
+    @Test
+    fun onlyProfileBracketsAndNameGetHarnessTint() {
+        for (dark in listOf(true, false)) {
+            val text = profileText("Start agy[tom] session", dark)
+            val span = text.spanStyles.single()
+            assertEquals("[tom]", text.text.substring(span.start, span.end))
+            assertEquals(profileTint("agy", dark), span.item.color)
+            assertTrue(profileText("agy", dark).spanStyles.isEmpty())
+            assertEquals("agy[tom]", profileSpec("agy", "tom"))
+            assertEquals("agy[tom]", profileSpec("agy[tom]", "tom"))
+        }
+    }
 
     @Test
     fun allEightTerminalThemesAndAutoResolveCleanly() {

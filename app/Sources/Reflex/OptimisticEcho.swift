@@ -140,6 +140,8 @@ final class OptimisticEchoEngine {
         let col: Int
         let ch: Character
         let at: Double
+        var seen = false
+        let prefix: String
     }
 
     private struct SuspendSnap {
@@ -218,7 +220,7 @@ final class OptimisticEchoEngine {
         self.cancelTimer = cancelTimer
     }
 
-    private var hasActiveSpan: Bool { anchor != nil && (!pending.isEmpty || !deletedCells.isEmpty) }
+    private var hasActiveSpan: Bool { anchor != nil }
     var hasPending: Bool { hasActiveSpan }
     var needsReconcile: Bool { hasActiveSpan || frozen || suspended || silentProbe != nil }
 
@@ -680,21 +682,21 @@ final class OptimisticEchoEngine {
         }
     }
 
-    private func clearPrediction(keepPopped: Bool = false) {
+    private func clearPrediction() {
         cancelTimers()
         let had = anchor != nil || !pending.isEmpty || !deletedCells.isEmpty
         anchor = nil
         pending.removeAll()
         deletedCells.removeAll()
         overflowChars.removeAll()
-        if !keepPopped { recentlyPopped.removeAll() }
+        recentlyPopped.removeAll()
         frozen = false
         lastProgressMs = 0
         if had { onRender(nil) }
     }
 
     func reset() {
-        clearPrediction(keepPopped: false)
+        clearPrediction()
         silentProbe = nil
         probePending = false
         suspended = false
@@ -876,7 +878,7 @@ final class OptimisticEchoEngine {
     private func rearmWatchdog() {
         cancelTimers()
         guard enabled, hasActiveSpan,
-              let oldest = deletedCells.first?.sentAt ?? pending.first?.sentAt else { return }
+              let oldest = deletedCells.first?.sentAt ?? pending.first?.sentAt ?? recentlyPopped.first?.at else { return }
         let now = nowMs()
         let progressBudget = min(Self.watchdogMaxMs, max(Self.watchdogMs, (3.0 * echoBudget()).rounded()))
         let progressBase = max(oldest, lastProgressMs > 0 ? lastProgressMs : oldest)
@@ -887,7 +889,7 @@ final class OptimisticEchoEngine {
             self.watchdogToken = nil
             if self.hasActiveSpan {
                 let alreadyMatched = self.screenMatchesPredicted(self.readScreen())
-                self.clearPrediction(keepPopped: false)
+                self.clearPrediction()
                 if !alreadyMatched {
                     self.cooldownUntilMs = self.nowMs() + Self.cooldownMs
                 }
@@ -926,7 +928,7 @@ final class OptimisticEchoEngine {
         lastInputMs = now
 
         if frozen {
-            clearPrediction(keepPopped: false)
+            clearPrediction()
         }
 
         // Optimistic Backspace: pops unconfirmed pending chars first, then
@@ -939,19 +941,17 @@ final class OptimisticEchoEngine {
             if !pending.isEmpty, let a = anchor {
                 let popped = pending.removeLast()
                 let editCol = a.col - deletedCells.count
-                recentlyPopped.append(PoppedChar(row: a.row, col: editCol + pending.count, ch: popped.ch, at: now))
+                // Even an empty edit owns the cells until the remote erase lands.
+                recentlyPopped.append(PoppedChar(row: a.row, col: editCol + pending.count, ch: popped.ch,
+                                                 at: now, prefix: String(pending.map(\.ch))))
                 prunePopped(now)
-                if pending.isEmpty && deletedCells.isEmpty {
-                    clearPrediction(keepPopped: true)
-                } else {
-                    rearmWatchdog()
-                    onRender(overlayState)
-                }
+                rearmWatchdog()
+                onRender(overlayState)
                 return
             }
 
             // Continuing an active optimistic-delete span backward toward minDeleteCol.
-            if let a = anchor, !deletedCells.isEmpty {
+            if let a = anchor {
                 let editCol = a.col - deletedCells.count
                 if editCol > a.minDeleteCol && deletedCells.count < Self.maxPending {
                     let screen = readScreen()
@@ -965,7 +965,7 @@ final class OptimisticEchoEngine {
                     return
                 }
                 let prevDeletes = deletedCells.count
-                clearPrediction(keepPopped: false)
+                clearPrediction()
                 enterSuspended()
                 pendingDeletes = min(Self.maxPending, prevDeletes + 1)
                 return
@@ -1021,7 +1021,7 @@ final class OptimisticEchoEngine {
                 freezeToken = scheduleTimer(freezeDelay) { [weak self] in
                     guard let self else { return }
                     self.freezeToken = nil
-                    if self.frozen { self.clearPrediction(keepPopped: false) }
+                    if self.frozen { self.clearPrediction() }
                 }
                 onRender(overlayState)
             } else {
@@ -1033,7 +1033,7 @@ final class OptimisticEchoEngine {
         guard let ch = Self.isSingleCellPrintable(text) else {
             silentProbe = nil
             probePending = false
-            clearPrediction(keepPopped: false)
+            clearPrediction()
             enterSuspended()
             return
         }
@@ -1215,6 +1215,35 @@ final class OptimisticEchoEngine {
         a.prefixBeforeCol = Self.slicePrefix(rowText, start: a.prefixStart, end: a.col)
     }
 
+    // A final-looking prefix can precede a longer echo and its backspaces.
+    // Retire an observed character only once the cursor retreats over it.
+    // Coalesced, indistinguishable edits settle via the matching watchdog.
+    private func waitingForErase(_ screen: EchoScreen, _ a: EchoAnchor, _ live: (row: Int, col: Int)?) -> Bool {
+        guard let live, live.row == a.row else { return true }
+        let start = a.col - deletedCells.count
+        let end = start + pending.count
+        // The cursor can retreat before the erase sequence clears the cells.
+        if recentlyPopped.contains(where: { p in
+            guard p.col >= live.col else { return false }
+            let cell = screen.cell(row: a.row, col: p.col)
+            return !cell.isBlank && !cell.isMuted && cell.ch == p.ch
+        }) { return true }
+        recentlyPopped.removeAll { $0.seen && live.col <= $0.col }
+        let desired = String(pending.map(\.ch))
+        var waiting = false
+        for i in recentlyPopped.indices {
+            let p = recentlyPopped[i]
+            if live.col > p.col && screen.cell(row: a.row, col: p.col).ch == p.ch {
+                recentlyPopped[i].seen = true
+                if live.col == p.col + 1 { waiting = true }
+            }
+            if p.col == end && live.col == end && p.prefix.hasSuffix(desired) && screenMatchesPredicted(screen) {
+                waiting = true
+            }
+        }
+        return waiting
+    }
+
     private func reconcileWithDeletes(
         _ screen: EchoScreen,
         liveCursor: (row: Int, col: Int)?,
@@ -1236,7 +1265,7 @@ final class OptimisticEchoEngine {
 
         if liveCursor.row != a.row {
             let remaining = Array(pending.prefix(Self.maxPending))
-            clearPrediction(keepPopped: false)
+            clearPrediction()
             if !remaining.isEmpty {
                 suspended = true
                 pendingDeletes = 0
@@ -1290,7 +1319,7 @@ final class OptimisticEchoEngine {
                         anchor = a
                         if pending.isEmpty {
                             let overflow = overflowChars
-                            clearPrediction(keepPopped: false)
+                            clearPrediction()
                             if !overflow.isEmpty {
                                 suspended = true
                                 pendingDeletes = 0
@@ -1305,7 +1334,7 @@ final class OptimisticEchoEngine {
                             }
                         } else {
                             rearmWatchdog()
-                            onRender(overlayState)
+                            if a.row != oldRow { onRender(overlayState) }
                         }
                         return
                     }
@@ -1333,7 +1362,7 @@ final class OptimisticEchoEngine {
                 a.col = liveCursor.col
                 if deletedCells.isEmpty {
                     if pending.isEmpty {
-                        clearPrediction(keepPopped: false)
+                        clearPrediction()
                         suspended = false
                         pendingDeletes = 0
                         untrackedChars.removeAll()
@@ -1344,17 +1373,18 @@ final class OptimisticEchoEngine {
                 }
                 anchor = a
                 rearmWatchdog()
-                onRender(overlayState)
+                if a.row != oldRow { onRender(overlayState) }
                 return
             }
         }
 
-        // 3. Cursor stayed at a.col (unrelated spinner tick or aliased coalesced retype).
-        if liveCursor.col == a.col {
+        // 3. A redraw may split cursor motion and erasure across frames.
+        if liveCursor.col >= editCol && liveCursor.col <= a.col {
             var steady = true
             for c in editCol..<a.col {
-                let ch = screen.cell(row: a.row, col: c).ch
-                if ch == origDeletedCh(c) { continue }
+                let cell = screen.cell(row: a.row, col: c)
+                let ch = cell.ch
+                if cell.isBlank || cell.isMuted || ch == origDeletedCh(c) { continue }
                 if recentlyPopped.contains(where: { $0.row == a.row && $0.col == c && $0.ch == ch }) { continue }
                 steady = false
                 break
@@ -1384,7 +1414,7 @@ final class OptimisticEchoEngine {
 
         // 5. Unexpected divergence: clear cleanly, preserving pending tail in suspend barrier.
         let remainingTail = Array(pending.prefix(Self.maxPending))
-        clearPrediction(keepPopped: false)
+        clearPrediction()
         if !remainingTail.isEmpty {
             suspended = true
             pendingDeletes = 0
@@ -1429,7 +1459,7 @@ final class OptimisticEchoEngine {
         }
 
         if frozen {
-            clearPrediction(keepPopped: false)
+            clearPrediction()
             tryReleaseSuspend(screen, now: now)
             return
         }
@@ -1440,7 +1470,7 @@ final class OptimisticEchoEngine {
         }
 
         guard let screen, !screen.isScrolledUp, !(screen.isAlternate && Self.looksLikePagerOrEditor(screen)) else {
-            clearPrediction(keepPopped: false)
+            clearPrediction()
             suspended = false
             pendingDeletes = 0
             untrackedChars.removeAll()
@@ -1455,7 +1485,7 @@ final class OptimisticEchoEngine {
               !Self.isSensitivePrompt(screen, row: a.row, col: a.col) else {
             let hadDeletes = !deletedCells.isEmpty
             let remaining = hadDeletes ? Array(pending.prefix(Self.maxPending)) : []
-            clearPrediction(keepPopped: false)
+            clearPrediction()
             if !remaining.isEmpty {
                 suspended = true
                 pendingDeletes = 0
@@ -1471,7 +1501,14 @@ final class OptimisticEchoEngine {
             return
         }
 
-        prunePopped(now)
+        if !recentlyPopped.isEmpty && waitingForErase(screen, a, liveCursor) {
+            if a.row != old.row { onRender(overlayState) }
+            return
+        }
+        if pending.isEmpty && deletedCells.isEmpty {
+            clearPrediction()
+            return
+        }
 
         if !deletedCells.isEmpty {
             reconcileWithDeletes(screen, liveCursor: liveCursor, now: now, oldRow: old.row)
@@ -1523,7 +1560,7 @@ final class OptimisticEchoEngine {
             // Resample bounds, placeholder and background at the real caret.
             guard let fresh = Self.findTypingAnchor(screen), fresh.row == a.row, fresh.col == liveCursor.col,
                   pending.count - confirmed <= fresh.maxLen else {
-                clearPrediction(keepPopped: false)
+                clearPrediction()
                 return
             }
             recentlyPopped.removeAll()
@@ -1535,6 +1572,11 @@ final class OptimisticEchoEngine {
             }
         }
 
+        // Text and the editor's simulated caret can arrive in separate frames.
+        if confirmed == pending.count && indent == 0 &&
+            (liveCursor?.row != a.row || liveCursor?.col != a.col + confirmed) {
+            return
+        }
         if confirmed > 0 {
             let sampleSentAt = pending[confirmed - 1].sentAt
             recordEcho(max(0, now - sampleSentAt), now: now)
@@ -1573,7 +1615,7 @@ final class OptimisticEchoEngine {
 
             if pending.isEmpty {
                 let overflow = overflowChars
-                clearPrediction(keepPopped: false)
+                clearPrediction()
                 if !overflow.isEmpty {
                     suspended = true
                     pendingDeletes = 0
@@ -1588,7 +1630,8 @@ final class OptimisticEchoEngine {
                 }
             } else {
                 rearmWatchdog()
-                onRender(overlayState)
+                // Advance the acknowledgment boundary without repainting the local edit.
+                if indent > 0 || a.row != old.row { onRender(overlayState) }
             }
             return
         }
@@ -1598,7 +1641,7 @@ final class OptimisticEchoEngine {
         let headExpected = pending[0].ch
 
         if Self.maskChars.contains(headCell.ch) && !Self.maskChars.contains(headExpected) && !headCell.isMuted {
-            clearPrediction(keepPopped: false)
+            clearPrediction()
             suspended = false
             untrackedChars.removeAll()
             suspendSnap = nil
@@ -1633,7 +1676,7 @@ final class OptimisticEchoEngine {
         // True mismatch: clear cleanly, preserving any trailing in-flight chars
         // in the suspend barrier so subsequent input won't anchor behind them.
         let remainingTail = Array(pending.dropFirst().prefix(Self.maxPending))
-        clearPrediction(keepPopped: false)
+        clearPrediction()
         if !remainingTail.isEmpty {
             suspended = true
             pendingDeletes = 0

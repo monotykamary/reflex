@@ -48,18 +48,15 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -79,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -98,12 +96,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
-
-private enum class FeedFilter(val label: String) {
-    ALL("All"),
-    ASKING("Needs you"),
-    UNREAD("Unread"),
-}
 
 private fun feedKindLabel(kind: String): String = when (kind.lowercase()) {
     "decision", "ask" -> "Decision"
@@ -151,19 +143,10 @@ private fun Modifier.reelAdaptiveBackdrop(kind: String, p: MeniscusPalette): Mod
         }
 }
 
-/**
- * Full-Bleed Instagram Reels Feed Screen matching Mac & Web (`renderReelChromeHtml` + `web/styles.css`) 1:1.
- * - Visual media posts sit edge-to-edge on `#08090C` cinema stage with multi-slide HorizontalPager & story bars.
- * - Text / decision / blocker / update posts fill the ENTIRE viewport with rich adaptive radial gradients + formatted Markdown.
- * - Top compact filter dropdown + top-right glass `[↑] [1/N] [↓] | [↻] | [Hide HUD]` capsule — zero collisions.
- * - Right-side vertical floating action rail (Media tools, Author Logo + Open pip, Comments + badge).
- * - Bottom gradient scrim with author line, kind pill, Markdown excerpt (`Read more`), fade-masked file/media chips,
- *   numbered `[1][2]` decision buttons, and inline `📎` image-attach + reply composer!
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FeedScreen(
     items: List<FeedItemModel>,
+    onBack: () -> Unit,
     bridge: ReflexCoreBridge,
     host: NativeHostActions,
     onPlayNativeVideo: (FeedItemModel) -> Unit,
@@ -171,8 +154,6 @@ fun FeedScreen(
 ) {
     val p = LocalMeniscus.current
     val scope = rememberCoroutineScope()
-    var filter by remember { mutableStateOf(FeedFilter.ALL) }
-    var showFilterMenu by remember { mutableStateOf(false) }
     var hudHidden by remember { mutableStateOf(false) }
     var muted by remember { mutableStateOf(true) }
     var repliesSheetPostId by remember { mutableStateOf<String?>(null) }
@@ -180,16 +161,8 @@ fun FeedScreen(
 
     val slideIndexByPost = remember { mutableStateMapOf<String, Int>() }
 
-    val filtered = remember(items, filter) {
-        when (filter) {
-            FeedFilter.ALL -> items
-            FeedFilter.ASKING -> items.filter { it.isActionableAsk }
-            FeedFilter.UNREAD -> items.filter { it.unread }
-        }
-    }
-
-    val pagerState = rememberPagerState(pageCount = { filtered.size.coerceAtLeast(1) })
-    val currentPost = filtered.getOrNull(pagerState.currentPage)
+    val pagerState = rememberPagerState(pageCount = { items.size })
+    val currentPost = items.getOrNull(pagerState.currentPage)
 
     LaunchedEffect(currentPost?.id) {
         currentPost?.let { post ->
@@ -203,7 +176,7 @@ fun FeedScreen(
             .background(if (currentPost?.visualMedia?.isNotEmpty() == true) Color(0xFF08090C) else p.canvasBg)
             .clipToBounds(),
     ) {
-        if (filtered.isEmpty()) {
+        if (items.isEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -215,7 +188,7 @@ fun FeedScreen(
                 Icon(Icons.Rounded.SmartDisplay, contentDescription = null, tint = p.inkDim, modifier = Modifier.size(44.dp))
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = if (items.isEmpty()) "No feed updates yet" else "No matching feed posts",
+                    text = "No feed updates yet",
                     color = p.ink,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
@@ -227,25 +200,14 @@ fun FeedScreen(
                     fontSize = 13.5.sp,
                     textAlign = TextAlign.Center,
                 )
-                if (filter != FeedFilter.ALL) {
-                    Spacer(Modifier.height(14.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(p.toneWorking)
-                            .clickable { filter = FeedFilter.ALL }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        Text("Show all posts", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
             }
         } else {
             VerticalPager(
                 state = pagerState,
+                key = { items[it].id },
                 modifier = Modifier.fillMaxSize(),
             ) { pageIdx ->
-                val post = filtered.getOrNull(pageIdx) ?: return@VerticalPager
+                val post = items.getOrNull(pageIdx) ?: return@VerticalPager
                 ReelSlidePage(
                     post = post,
                     bridge = bridge,
@@ -261,6 +223,7 @@ fun FeedScreen(
                         bridge.openFeedAuthor(post.id) { pane -> onOpenAgentTerminal(pane) }
                     },
                     onOpenReplies = { repliesSheetPostId = post.id },
+                    onDismissReplies = { repliesSheetPostId = null },
                 )
             }
         }
@@ -268,7 +231,7 @@ fun FeedScreen(
         // Leave the preview unobstructed while the comments sheet is up.
         if (repliesSheetPostId != null && currentPost?.id == repliesSheetPostId) return@Box
 
-        // Top overlay chrome (story progress bar + filter dropdown + compact glass nav/HUD pill)
+        // Story segments track media within the current post.
         val cinemaChrome = currentPost?.visualMedia?.isNotEmpty() == true
         val topInk = if (cinemaChrome) Color.White else p.ink
         val topGlassFill = if (cinemaChrome) Color(0xD9222328) else if (p.isDark) Color(0xEA222328) else Color(0xF5FFFFFF)
@@ -307,171 +270,37 @@ fun FeedScreen(
                 }
             }
 
-            // Top action bar: Filter dropdown (left) + Compact Nav/Refresh/HideHUD glass capsule (right)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                // Left: compact filter dropdown pill (hidden when HUD is hidden)
-                AnimatedVisibility(visible = !hudHidden, enter = fadeIn(), exit = fadeOut()) {
-                    Box {
-                        Row(
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clip(CircleShape).background(topGlassFill).border(1.dp, topGlassRim, CircleShape)
-                                .clickable { showFilterMenu = true }
-                                .padding(horizontal = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = filter.label,
-                                color = topInk,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Filter feed",
-                                tint = topInk.copy(alpha = 0.8f),
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showFilterMenu,
-                            onDismissRequest = { showFilterMenu = false },
-                        ) {
-                            val askCount = items.count { it.isActionableAsk }
-                            val unreadCount = items.count { it.unread }
-                            FeedFilter.entries.forEach { f ->
-                                val count = when (f) {
-                                    FeedFilter.ALL -> items.size
-                                    FeedFilter.ASKING -> askCount
-                                    FeedFilter.UNREAD -> unreadCount
-                                }
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "${f.label} ($count)",
-                                            fontWeight = if (filter == f) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (filter == f) p.toneWorking else p.ink,
-                                        )
-                                    },
-                                    onClick = {
-                                        showFilterMenu = false
-                                        filter = f
-                                        scope.launch { pagerState.scrollToPage(0) }
-                                    },
-                                )
-                            }
-                        }
+            val control = Modifier.clip(CircleShape).background(topGlassFill).border(1.dp, topGlassRim, CircleShape)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!hudHidden) {
+                    Box(Modifier.size(36.dp).then(control).clickable(onClick = onBack), contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = topInk, modifier = Modifier.size(18.dp))
                     }
                 }
-
-                if (hudHidden) {
-                    Spacer(Modifier.width(1.dp))
-                }
-
-                // Right: compact glass capsule [↑] [1/N] [↓] | [↻] | [Hide/Show HUD]
-                Row(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(CircleShape).background(topGlassFill).border(1.dp, topGlassRim, CircleShape)
-                        .padding(horizontal = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (!hudHidden) {
-                        if (filtered.size > 1) {
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .clickable(enabled = pagerState.currentPage > 0) {
-                                        scope.launch {
-                                            pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.Rounded.KeyboardArrowUp,
-                                    contentDescription = "Previous post",
-                                    tint = topInk.copy(alpha = if (pagerState.currentPage > 0) 0.95f else 0.35f),
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            }
+                Spacer(Modifier.weight(1f))
+                if (!hudHidden && items.size > 1) {
+                    Row(Modifier.height(36.dp).then(control)
+                        .clickable(enabled = pagerState.currentPage > 0, onClickLabel = "Scroll to top") {
+                            scope.launch { pagerState.animateScrollToPage(0) }
+                        }.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (pagerState.currentPage > 0) {
+                            Icon(Icons.Rounded.VerticalAlignTop, null, tint = topInk, modifier = Modifier.size(16.dp))
                         }
-                        Text(
-                            text = if (filtered.isEmpty()) "Feed" else "Post ${pagerState.currentPage + 1}/${filtered.size}",
-                            color = topInk,
-                            fontSize = 11.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                        if (filtered.size > 1) {
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .clickable(enabled = pagerState.currentPage < filtered.lastIndex) {
-                                        scope.launch {
-                                            pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(filtered.lastIndex))
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "Next post",
-                                    tint = topInk.copy(alpha = if (pagerState.currentPage < filtered.lastIndex) 0.95f else 0.35f),
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .clickable { bridge.refreshNow() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh feed", tint = topInk.copy(alpha = 0.85f), modifier = Modifier.size(14.5.dp))
-                        }
+                        Text("${pagerState.currentPage + 1}/${items.size}", color = topInk, fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold)
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .clickable { hudHidden = !hudHidden },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (hudHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                            contentDescription = if (hudHidden) "Show HUD" else "Hide HUD",
-                            tint = topInk.copy(alpha = 0.9f),
-                            modifier = Modifier.size(15.dp),
-                        )
+                }
+                if (items.isNotEmpty()) {
+                    Box(Modifier.size(36.dp).then(control).clickable { hudHidden = !hudHidden },
+                        contentAlignment = Alignment.Center) {
+                        Icon(if (hudHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            if (hudHidden) "Show HUD" else "Hide HUD", tint = topInk, modifier = Modifier.size(18.dp))
                     }
                 }
             }
         }
-    }
-
-    // Replies ModalBottomSheet
-    val sheetPost = remember(items, repliesSheetPostId) {
-        repliesSheetPostId?.let { id -> items.firstOrNull { it.id == id } }
-    }
-    if (sheetPost != null) {
-        FeedRepliesSheet(
-            post = sheetPost,
-            slideIndex = slideIndexByPost[sheetPost.id] ?: 0,
-            bridge = bridge,
-            host = host,
-            onDismiss = { repliesSheetPostId = null },
-        )
     }
 
     // Fullscreen pinch-to-zoom Media Lightbox
@@ -498,6 +327,7 @@ private fun ReelSlidePage(
     onOpenLightbox: (ImageBitmap, String) -> Unit,
     onOpenAuthor: () -> Unit,
     onOpenReplies: () -> Unit,
+    onDismissReplies: () -> Unit,
 ) {
     val p = LocalMeniscus.current
     val scope = rememberCoroutineScope()
@@ -510,9 +340,32 @@ private fun ReelSlidePage(
     val loadedBitmaps = remember(post.id) { mutableStateMapOf<String, ImageBitmap>() }
 
     var expandedCaption by remember(post.id) { mutableStateOf(false) }
-    var replyDraft by remember(post.id) { mutableStateOf("") }
-    var attachedImages by remember(post.id) { mutableStateOf<List<UploadedAttachment>>(emptyList()) }
-    var uploadingImage by remember(post.id) { mutableStateOf(false) }
+    val reply = remember(post.id) { FeedDraft() }
+    val attachImage: () -> Unit = {
+        host.onPickImageForUpload { name, dataUrl, preview ->
+            reply.uploading = true
+            scope.launch {
+                try {
+                    bridge.uploadImage(name, dataUrl)?.let { path ->
+                        reply.images += UploadedAttachment(path, name, preview)
+                    }
+                } finally {
+                    reply.uploading = false
+                }
+            }
+        }
+    }
+
+    if (preview) {
+        FeedRepliesSheet(
+            post = post,
+            slideIndex = carouselState.currentPage,
+            bridge = bridge,
+            reply = reply,
+            attachImage = attachImage,
+            onDismiss = onDismissReplies,
+        )
+    }
 
     LaunchedEffect(carouselState.currentPage, post.id) {
         onSlideIndexChanged(carouselState.currentPage)
@@ -537,14 +390,21 @@ private fun ReelSlidePage(
         // - Text-only posts: strict non-overlapping Column over full-bleed adaptive gradient backdrop
         //   so Markdown article NEVER collides with @author / choices / composer!
         if (hasVisuals) {
-            val previewHeight by androidx.compose.animation.core.animateFloatAsState(
-                if (preview) 0.37f else 1f,
+            val shrink by androidx.compose.animation.core.animateFloatAsState(
+                if (preview) 1f else 0f,
                 animationSpec = androidx.compose.animation.core.tween(340),
                 label = "Comment media preview",
             )
+            val frame = RoundedCornerShape(16.dp * shrink)
             HorizontalPager(
                 state = carouselState,
-                modifier = Modifier.fillMaxWidth().fillMaxHeight(previewHeight),
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .fillMaxWidth(1f - 0.42f * shrink)
+                    .fillMaxHeight(1f - 0.65f * shrink)
+                    .padding(top = 12.dp * shrink, bottom = 4.dp * shrink)
+                    .shadow(12.dp * shrink, frame)
+                    .clip(frame)
+                    .border(1.dp, Color.White.copy(alpha = 0.14f * shrink), frame),
             ) { slideIdx ->
                 val slide = visuals[slideIdx]
                 ReelVisualSlide(
@@ -619,16 +479,11 @@ private fun ReelSlidePage(
                         loadedBitmaps = loadedBitmaps,
                         expandedCaption = expandedCaption,
                         onToggleExpandedCaption = { expandedCaption = !expandedCaption },
-                        replyDraft = replyDraft,
-                        onReplyDraftChange = { replyDraft = it },
-                        attachedImages = attachedImages,
-                        onAttachedImagesChange = { attachedImages = it },
-                        uploadingImage = uploadingImage,
-                        onUploadingImageChange = { uploadingImage = it },
+                        reply = reply,
                         muted = muted,
                         onToggleMute = onToggleMute,
                         bridge = bridge,
-                        host = host,
+                        attachImage = attachImage,
                         onPlayVideo = onPlayVideo,
                         onOpenLightbox = onOpenLightbox,
                         onOpenAuthor = onOpenAuthor,
@@ -656,16 +511,11 @@ private fun ReelSlidePage(
                     loadedBitmaps = loadedBitmaps,
                     expandedCaption = expandedCaption,
                     onToggleExpandedCaption = { expandedCaption = !expandedCaption },
-                    replyDraft = replyDraft,
-                    onReplyDraftChange = { replyDraft = it },
-                    attachedImages = attachedImages,
-                    onAttachedImagesChange = { attachedImages = it },
-                    uploadingImage = uploadingImage,
-                    onUploadingImageChange = { uploadingImage = it },
+                    reply = reply,
                     muted = muted,
                     onToggleMute = onToggleMute,
                     bridge = bridge,
-                    host = host,
+                    attachImage = attachImage,
                     onPlayVideo = onPlayVideo,
                     onOpenLightbox = onOpenLightbox,
                     onOpenAuthor = onOpenAuthor,
@@ -674,6 +524,12 @@ private fun ReelSlidePage(
             }
         }
     }
+}
+
+private class FeedDraft {
+    var text by mutableStateOf("")
+    var images by mutableStateOf<List<UploadedAttachment>>(emptyList())
+    var uploading by mutableStateOf(false)
 }
 
 @Composable
@@ -687,23 +543,20 @@ private fun ReelBottomChrome(
     loadedBitmaps: Map<String, ImageBitmap>,
     expandedCaption: Boolean,
     onToggleExpandedCaption: () -> Unit,
-    replyDraft: String,
-    onReplyDraftChange: (String) -> Unit,
-    attachedImages: List<UploadedAttachment>,
-    onAttachedImagesChange: (List<UploadedAttachment>) -> Unit,
-    uploadingImage: Boolean,
-    onUploadingImageChange: (Boolean) -> Unit,
+    reply: FeedDraft,
     muted: Boolean,
     onToggleMute: () -> Unit,
     bridge: ReflexCoreBridge,
-    host: NativeHostActions,
+    attachImage: () -> Unit,
     onPlayVideo: () -> Unit,
     onOpenLightbox: (ImageBitmap, String) -> Unit,
     onOpenAuthor: () -> Unit,
     onOpenReplies: () -> Unit,
 ) {
     val p = LocalMeniscus.current
-    val scope = rememberCoroutineScope()
+    val replyDraft = reply.text
+    val attachedImages = reply.images
+    val uploadingImage = reply.uploading
     val fgInk = if (cinemaMode) Color.White else p.ink
     val fgMuted = if (cinemaMode) Color.White.copy(alpha = 0.72f) else p.inkMuted
     val codeBg = if (cinemaMode) Color.White.copy(alpha = 0.14f) else p.surfaceElevated
@@ -752,7 +605,7 @@ private fun ReelBottomChrome(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "@${post.author}",
+                        text = profileText("@${post.author}", if (cinemaMode) true else p.isDark),
                         color = fgInk,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
@@ -762,9 +615,9 @@ private fun ReelBottomChrome(
                     )
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(CircleShape)
                             .background(kindTone.copy(alpha = if (cinemaMode) 0.28f else 0.16f))
-                            .border(0.6.dp, kindTone.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                            .border(0.6.dp, kindTone.copy(alpha = 0.55f), CircleShape)
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                     ) {
                         Text(
@@ -864,10 +717,10 @@ private fun ReelBottomChrome(
                             }
                             Row(
                                 modifier = Modifier
-                                    .height(26.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .height(24.dp)
+                                    .clip(CircleShape)
                                     .background(chipBg)
-                                    .border(0.6.dp, chipRim, RoundedCornerShape(8.dp))
+                                    .border(0.6.dp, chipRim, CircleShape)
                                     .clickable {
                                         if (slide.kind == "video") onPlayVideo()
                                         else loadedBitmaps[slide.path]?.let { onOpenLightbox(it, slideName) }
@@ -881,6 +734,7 @@ private fun ReelBottomChrome(
                                     text = slideName,
                                     color = fgInk,
                                     fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.widthIn(max = 165.dp),
@@ -899,10 +753,10 @@ private fun ReelBottomChrome(
                         post.docFiles.forEach { doc ->
                             Row(
                                 modifier = Modifier
-                                    .height(26.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .height(24.dp)
+                                    .clip(CircleShape)
                                     .background(chipBg)
-                                    .border(0.6.dp, chipRim, RoundedCornerShape(8.dp))
+                                    .border(0.6.dp, chipRim, CircleShape)
                                     .padding(horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -912,6 +766,7 @@ private fun ReelBottomChrome(
                                     text = doc.displayPath.ifBlank { doc.path.substringAfterLast('/') },
                                     color = fgInk,
                                     fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
                                     maxLines = 1,
                                 )
                             }
@@ -975,9 +830,9 @@ private fun ReelBottomChrome(
                 if (activeSlide != null && (activeSlide.kind == "image" || activeSlide.kind == "video" || activeSlide.kind == "audio")) {
                     Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(CircleShape)
                             .background(railFill)
-                            .border(0.75.dp, railRim, RoundedCornerShape(999.dp))
+                            .border(0.75.dp, railRim, CircleShape)
                             .padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1123,7 +978,7 @@ private fun ReelBottomChrome(
                                 .size(18.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.75f))
-                                .clickable { onAttachedImagesChange(attachedImages.filterIndexed { i, _ -> i != idx }) },
+                                .clickable { reply.images = attachedImages.filterIndexed { i, _ -> i != idx } },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(11.dp))
@@ -1145,7 +1000,7 @@ private fun ReelBottomChrome(
         val pillRim = if (cinemaMode) Color.White.copy(alpha = 0.22f) else p.line
 
         fun submitInlineReply() {
-            if (replyDraft.isBlank() && attachedImages.isEmpty()) return
+            if (uploadingImage || (replyDraft.isBlank() && attachedImages.isEmpty())) return
             bridge.replyFeed(
                 id = post.id,
                 text = replyDraft,
@@ -1155,17 +1010,17 @@ private fun ReelBottomChrome(
                 mediaIndex = if (activeSlide != null) slideIndex + 1 else null,
                 mediaCount = if (activeSlide != null) visuals.size else null,
             )
-            onReplyDraftChange("")
-            onAttachedImagesChange(emptyList())
+            reply.text = ""
+            reply.images = emptyList()
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(44.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .clip(CircleShape)
                 .background(pillFill)
-                .border(0.75.dp, pillRim, RoundedCornerShape(999.dp))
+                .border(0.75.dp, pillRim, CircleShape)
                 .padding(start = 6.dp, end = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1174,18 +1029,7 @@ private fun ReelBottomChrome(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(CircleShape)
-                    .clickable(enabled = !uploadingImage) {
-                        host.onPickImageForUpload { name, dataUrl, preview ->
-                            onUploadingImageChange(true)
-                            scope.launch {
-                                val uploaded = bridge.uploadImage(name, dataUrl)
-                                onUploadingImageChange(false)
-                                if (uploaded != null) {
-                                    onAttachedImagesChange(attachedImages + UploadedAttachment(uploaded, name, preview))
-                                }
-                            }
-                        }
-                    },
+                    .clickable(enabled = !uploadingImage, onClick = attachImage),
                 contentAlignment = Alignment.Center,
             ) {
                 if (uploadingImage) {
@@ -1201,7 +1045,7 @@ private fun ReelBottomChrome(
                 }
                 BasicTextField(
                     value = replyDraft,
-                    onValueChange = onReplyDraftChange,
+                    onValueChange = { reply.text = it },
                     singleLine = true,
                     textStyle = TextStyle(color = fgInk, fontSize = 13.5.sp),
                     cursorBrush = SolidColor(p.toneWorking),
@@ -1211,7 +1055,7 @@ private fun ReelBottomChrome(
                 )
             }
 
-            val canSend = replyDraft.isNotBlank() || attachedImages.isNotEmpty()
+            val canSend = !uploadingImage && (replyDraft.isNotBlank() || attachedImages.isNotEmpty())
             Box(
                 modifier = Modifier
                     .size(34.dp)
@@ -1451,19 +1295,21 @@ private fun FullscreenImageLightbox(
 @Composable
 private fun FeedRepliesSheet(
     slideIndex: Int,
+    reply: FeedDraft,
     post: FeedItemModel,
     bridge: ReflexCoreBridge,
-    host: NativeHostActions,
+    attachImage: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val p = LocalMeniscus.current
     val slide = post.visualMedia.getOrNull(slideIndex)
-    val scope = rememberCoroutineScope()
-    var draft by remember { mutableStateOf("") }
-    var attached by remember { mutableStateOf<List<UploadedAttachment>>(emptyList()) }
-    var uploading by remember { mutableStateOf(false) }
+    val draft = reply.text
+    val attached = reply.images
+    val uploading = reply.uploading
 
     ModalBottomSheet(
+        sheetMaxWidth = androidx.compose.ui.unit.Dp.Unspecified,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         onDismissRequest = onDismiss,
         containerColor = if (p.isDark) Color(0xFF191A1E) else Color.White,
@@ -1474,7 +1320,7 @@ private fun FeedRepliesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(if (post.visualMedia.isEmpty()) 0.72f else 0.60f)
+                .fillMaxHeight(if (post.visualMedia.isEmpty()) 0.72f else 0.63f)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1500,7 +1346,7 @@ private fun FeedRepliesSheet(
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.ChatBubbleOutline, null, tint = p.inkDim, modifier = Modifier.size(32.dp))
                         Text("No comments yet", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Add a note, follow-up, or reference image below.", color = p.inkMuted,
+                        Text("Add a follow-up note or attach an image below.", color = p.inkMuted,
                             fontSize = 13.sp, textAlign = TextAlign.Center)
                     }
                 } else {
@@ -1517,7 +1363,7 @@ private fun FeedRepliesSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(r.authorLabel, color = p.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(profileText(r.authorLabel, p.isDark), color = p.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                                 Text(r.timeAgo, color = p.inkMuted, fontSize = 11.sp)
                             }
                             if (r.text.isNotBlank()) {
@@ -1558,7 +1404,7 @@ private fun FeedRepliesSheet(
                                     .size(16.dp)
                                     .clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.75f))
-                                    .clickable { attached = attached.filterIndexed { i, _ -> i != idx } },
+                                    .clickable { reply.images = attached.filterIndexed { i, _ -> i != idx } },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(10.dp))
@@ -1570,8 +1416,8 @@ private fun FeedRepliesSheet(
 
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(p.line))
             Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                    .background(p.surfaceElevated).border(1.dp, p.line, RoundedCornerShape(24.dp))
+                modifier = Modifier.fillMaxWidth().clip(CircleShape)
+                    .background(p.surfaceElevated).border(1.dp, p.line, CircleShape)
                     .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1582,7 +1428,7 @@ private fun FeedRepliesSheet(
                             "Comment on ${slideIndex + 1}/${post.visualMedia.size} · ${slide.displayPath.ifBlank { slide.path.substringAfterLast('/') }}…"
                         Text(hint, color = p.inkMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    BasicTextField(value = draft, onValueChange = { draft = it }, maxLines = 4,
+                    BasicTextField(value = draft, onValueChange = { reply.text = it }, maxLines = 4,
                         textStyle = TextStyle(color = p.ink, fontSize = 14.sp), cursorBrush = SolidColor(p.toneWorking),
                         modifier = Modifier.fillMaxWidth())
                 }
@@ -1591,16 +1437,7 @@ private fun FeedRepliesSheet(
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(p.surfaceElevated)
-                        .clickable(enabled = !uploading) {
-                            host.onPickImageForUpload { name, dataUrl, preview ->
-                                uploading = true
-                                scope.launch {
-                                    val path = bridge.uploadImage(name, dataUrl)
-                                    uploading = false
-                                    if (path != null) attached = attached + UploadedAttachment(path, name, preview)
-                                }
-                            }
-                        },
+                        .clickable(enabled = !uploading, onClick = attachImage),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (uploading) CircularProgressIndicator(color = p.toneWorking, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
@@ -1616,8 +1453,8 @@ private fun FeedRepliesSheet(
                             bridge.replyFeed(post.id, draft, images = attached.map { it.path },
                                 mediaPath = slide?.path, mediaDisplayPath = slide?.displayPath,
                                 mediaIndex = slide?.let { slideIndex + 1 }, mediaCount = slide?.let { post.visualMedia.size })
-                            draft = ""
-                            attached = emptyList()
+                            reply.text = ""
+                            reply.images = emptyList()
                         },
                     contentAlignment = Alignment.Center,
                 ) {

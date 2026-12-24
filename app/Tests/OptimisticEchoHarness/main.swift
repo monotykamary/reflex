@@ -575,7 +575,7 @@ do {
     h.screen.put(20, 0, "h")
     h.screen.put(20, 1, " ", isInverse: true)
     h.engine.onOutputApplied()
-    check(h.renders.last??.row == 20 && h.renders.last??.text == "i", "pi editor grows up around the pinned cursor")
+    check(h.renders.last??.row == 20 && h.renders.last??.text == "hi", "pi editor grows up around the pinned cursor")
 }
 
 for hidden in [false, true] {
@@ -603,7 +603,7 @@ for hidden in [false, true] {
             check(h.renders.last??.col == 2 && h.renders.last??.text == "xy", "indent repaints without consuming input")
         }
         redraw("  x", 3)
-        check(h.renders.last??.col == 3 && h.renders.last??.text == "y", "indent plus partial echo")
+        check(h.renders.last??.text == (combined ? "y" : "xy"), "indent plus partial echo")
         redraw("  xy", 4)
         check(h.engine.overlayState == nil, "indented echo drains")
     }
@@ -964,6 +964,75 @@ do {
     m.screen.cursorX = 7
     m.engine.handleInput("\u{7f}")
     check(m.engine.overlayState == nil, "mid-line text to right blocks optimistic delete")
+}
+
+// Keep the local edit visible across intermediate harness redraws, including
+// a prefix that looks final before the terminal has processed Backspace.
+for (input, frames) in [
+    ("hello\u{7f}\u{7f}p", ["h", "hel", "hello", "hell", "hel", "help"]),
+    ("hello\u{7f}\u{7f}", ["h", "hel", "hello", "hell", "hel"]),
+    ("a\u{7f}", ["", "a", ""]),
+    ("a\u{7f}a", ["a", "", "a"])
+] {
+    let h = Harness()
+    h.screen.isAlternate = true
+    h.screen.cursorHidden = true
+    h.screen.put(15, 0, String(repeating: "─", count: 60))
+    h.screen.put(17, 0, String(repeating: "─", count: 60))
+    func paint(_ text: String) {
+        h.screen.clearRow(16)
+        h.screen.put(16, 0, "❯ " + text)
+        h.screen.put(16, text.count + 2, " ", isInverse: true)
+    }
+    paint("")
+    for ch in input { h.engine.handleInput(String(ch)) }
+    let count = h.renders.count
+    check(h.renders.last??.col == 2 && h.renders.last??.text == frames.last && h.renders.last??.showCaret == true,
+          "last local edit owns the editor")
+    h.advance(650)
+    for frame in frames.dropLast() {
+        paint(frame)
+        h.engine.onOutputApplied()
+        check(h.renders.count == count, "no intermediate paint for \(input.debugDescription) at \(frame)")
+    }
+    paint(frames.last!)
+    h.engine.onOutputApplied()
+    check(h.renders.last! == nil && !h.engine.needsReconcile, "release when editor catches up")
+}
+
+// The terminal may update the cursor separately from the cells it erases.
+do {
+    let h = Harness()
+    h.screen.put(5, 0, "❯ ab")
+    h.screen.cursorY = 5
+    h.screen.cursorX = 4
+    h.engine.handleInput("\u{7f}")
+    h.engine.handleInput("\u{7f}")
+    let count = h.renders.count
+    h.advance(100)
+    h.screen.cursorX = 3
+    h.engine.onOutputApplied()
+    h.screen.put(5, 2, "  ")
+    h.engine.onOutputApplied()
+    check(h.renders.count == count, "split erases stay covered")
+    h.screen.cursorX = 2
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "cursor and erase settle together")
+
+    h.engine.handleInput("x")
+    h.screen.put(5, 2, "x")
+    h.engine.onOutputApplied()
+    check(h.renders.last??.text == "x", "text without cursor still covered")
+    h.screen.cursorX = 3
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "caret catches up")
+
+    h.engine.handleInput("y")
+    h.engine.handleInput("\u{7f}")
+    h.advance(2500)
+    check(!h.engine.needsReconcile, "coalesced empty edit expires")
+    h.engine.handleInput("z")
+    check(h.renders.last??.text == "z", "matching empty edit avoids cooldown")
 }
 
 print(fails == 0 ? "OptimisticEcho: all checks passed" : "OptimisticEcho: \(fails) check(s) failed")

@@ -4486,6 +4486,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function renderSessionDock() {
     const dock = $('sdock')
+    // Keep xterm editable for physical keyboards but suppress its native IME
+    // while Code Keys owns touch input.
+    const input = $('termMount')?.querySelector('textarea')
+    if (input) {
+      if (oskOpen) {
+        input.inputMode = 'none'
+        if (document.activeElement === input) input.blur()
+      } else if (input.inputMode === 'none') {
+        input.removeAttribute('inputmode')
+      }
+    }
     const barBtn = $('sKbdBtn')
     const menuBtn = $('sKbdToggle')
     oskCtrl?.destroy()

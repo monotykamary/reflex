@@ -55,7 +55,7 @@ async fn find(pid: u64, dir: &str) -> Option<String> {
     }
     unique(&listing, root.to_str()?)
 }
-pub(super) async fn recover(agent: &Value, t: &Value) -> String {
+pub(super) async fn recover(agent: &Value, t: &Value, allow_cached: bool) -> String {
     let pid = num(&t["foreground"]["pid"]);
     let profile = text(agent, "profile");
     if pid == 0 || (!profile.is_empty() && !simple(profile)) {
@@ -68,7 +68,7 @@ pub(super) async fn recover(agent: &Value, t: &Value) -> String {
         format!("{home}/.reflex/profiles/codex/{profile}/codex")
     };
     let key = json!([dir, pid, t["created_ms"], agent["status"]]).to_string();
-    {
+    if allow_cached {
         let mut cache = CACHE.lock().unwrap();
         cache.retain(|_, (expiry, _)| *expiry > Instant::now());
         if let Some((_, id)) = cache.get(&key) {

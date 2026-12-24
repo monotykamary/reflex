@@ -123,12 +123,18 @@ function buildTerminalEditingOutput(key: string, mods: Mods) {
 function buildCharOutput(glyph: Glyph | string, mods: Mods = {}) {
   const out = typeof glyph === 'string' ? glyph : glyph.output
   const shiftedOut = typeof glyph === 'string' ? undefined : glyph.shiftedOutput
-  if (isOn(mods.function) && FUNCTION_ARROW_REMAP[out]) {
-    return FUNCTION_ARROW_REMAP[out]
-  }
-  const arrowKey = ARROW_NAME_BY_OUTPUT[out]
-  if (arrowKey) {
-    return buildTerminalEditingOutput(arrowKey, mods) ?? out
+  const nav = isOn(mods.function) ? FUNCTION_ARROW_REMAP[out] ?? out : out
+  if (/^\x1b(?:\[[ABCDHF]|O[PQRS]|\[\d+~)$/.test(nav)) {
+    const modifier = modifierParameter(mods)
+    if (modifier === 1) return nav
+    const arrow = ARROW_NAME_BY_OUTPUT[nav]
+    if (arrow && [3, 5, 9].includes(modifier)) {
+      const editing = buildTerminalEditingOutput(arrow, mods)
+      if (editing) return editing
+    }
+    return nav.endsWith('~')
+      ? nav.slice(0, -1) + ';' + modifier + '~'
+      : ESC + '[1;' + modifier + nav.slice(-1)
   }
   if (out === TAB && isOn(mods.shift)) {
     return ESC + '[Z'
@@ -163,13 +169,13 @@ function buildCharOutput(glyph: Glyph | string, mods: Mods = {}) {
   return activeMeta ? ESC + base : base
 }
 
-function buildKittyEnterSequence(mods: Mods) {
+function modifierParameter(mods: Mods) {
   let modifier = 1
   if (isOn(mods.shift)) modifier += 1
   if (isOn(mods.alternate)) modifier += 2
   if (isOn(mods.control)) modifier += 4
   if (isOn(mods.command)) modifier += 8
-  return `${ESC}[13;${modifier}u`
+  return modifier
 }
 
 function buildSpecialOutput(
@@ -178,14 +184,14 @@ function buildSpecialOutput(
   opts: {kittyKeyboardFlags?: number; backspaceSequence?: string; fnOutput?: string} = {},
 ) {
   if (action === 'backspace') {
-    if (isOn(mods.function)) return ESC + '[3~'
+    if (isOn(mods.function)) return buildCharOutput(ESC + '[3~', mods)
     const editing = buildTerminalEditingOutput('Backspace', mods)
     if (editing !== null) return editing
     if (isOn(mods.alternate)) return ESC + BACKSPACE
     return opts.backspaceSequence ?? BACKSPACE
   }
   if (action === 'forward-delete') {
-    return ESC + '[3~'
+    return buildCharOutput(ESC + '[3~', mods)
   }
   if (action === 'escape') {
     return ESC
@@ -196,7 +202,7 @@ function buildSpecialOutput(
   if (action === 'enter') {
     const hasMod = isOn(mods.shift) || isOn(mods.alternate) || isOn(mods.control) || isOn(mods.command)
     if (hasMod && ((opts.kittyKeyboardFlags ?? 0) & 1) !== 0) {
-      return buildKittyEnterSequence(mods)
+      return `${ESC}[13;${modifierParameter(mods)}u`
     }
     if (isOn(mods.shift) || isOn(mods.alternate) || isOn(mods.command)) {
       return ESC + CR
@@ -204,7 +210,7 @@ function buildSpecialOutput(
     return CR
   }
   if (action.startsWith('media-') && isOn(mods.function) && opts.fnOutput) {
-    return opts.fnOutput
+    return buildCharOutput(opts.fnOutput, mods)
   }
   return ''
 }

@@ -831,13 +831,13 @@ fun BiometricUnlockCard(
 }
 
 // ---------------------------------------------------------------------------
-// 5. Dedicated Trackpad + 350ms Drag Lock + Machined Cover Scroll Wheel
+// 5. Dedicated Trackpad + 350ms Drag Lock
 // ---------------------------------------------------------------------------
 
 @Composable
 fun NimvoTrackpadDeck(
     dragLocked: Boolean,
-    showCoverScrollWheel: Boolean,
+    showCoverDock: Boolean,
     micPassthroughLive: Boolean,
     leftHanded: Boolean = false,
     onPointerEvent: (RemotePointerEvent) -> Unit,
@@ -854,7 +854,6 @@ fun NimvoTrackpadDeck(
     val scope = rememberCoroutineScope()
 
     var touchPos by remember { mutableStateOf<Offset?>(null) }
-    var scrollRippleY by remember { mutableFloatStateOf(-1f) }
 
     Column(
         modifier = modifier
@@ -863,7 +862,7 @@ fun NimvoTrackpadDeck(
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Trackpad (+ optional right-edge machined scroll wheel in Cover posture)
+        // Trackpad
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1006,7 +1005,7 @@ fun NimvoTrackpadDeck(
                 }
 
                 // Portrait bottom-corner thumb buttons (when not Cover dock)
-                if (!showCoverScrollWheel) {
+                if (!showCoverDock) {
                     val kbdAlign = if (leftHanded) Alignment.BottomEnd else Alignment.BottomStart
                     val micAlign = if (leftHanded) Alignment.BottomStart else Alignment.BottomEnd
 
@@ -1045,48 +1044,10 @@ fun NimvoTrackpadDeck(
                 }
             }
 
-            // Machined Right-Edge Vertical Scroll Wheel (Cover Screen Posture §6.1)
-            if (showCoverScrollWheel) {
-                Box(
-                    modifier = Modifier
-                        .width(34.dp)
-                        .fillMaxHeight()
-                        .recessedKeywell(14.dp)
-                        .pointerInput(Unit) {
-                            detectVerticalDragGestures(
-                                onDragEnd = { scrollRippleY = -1f },
-                                onDragCancel = { scrollRippleY = -1f },
-                            ) { change, dragAmount ->
-                                scrollRippleY = change.position.y
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                onPointerEvent(RemotePointerEvent.Scroll(0f, dragAmount / 60f))
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize().padding(vertical = 12.dp)) {
-                        val grooves = 16
-                        val step = size.height / grooves
-                        for (i in 0..grooves) {
-                            val y = i * step
-                            val dist = if (scrollRippleY >= 0f) abs(y - scrollRippleY) else 999f
-                            val lit = dist < 32f
-                            drawLine(
-                                color = if (lit) p.toneWorking else p.ink.copy(alpha = 0.22f),
-                                start = Offset(size.width * 0.24f, y),
-                                end = Offset(size.width * 0.76f, y),
-                                strokeWidth = if (lit) 2.dp.toPx() else 1.2.dp.toPx(),
-                                cap = StrokeCap.Round,
-                            )
-                        }
-                    }
-                    Text("↕", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
         }
 
         // Cover Posture 3-Part Bottom Dock: Box centering keeps the 44dp Mic dead-center over the gesture bar
-        if (showCoverScrollWheel) {
+        if (showCoverDock) {
             Box(
                 modifier = Modifier.fillMaxWidth().height(44.dp),
             ) {

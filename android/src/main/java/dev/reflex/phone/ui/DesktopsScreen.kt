@@ -955,13 +955,33 @@ internal fun appendDesktopQueryParam(baseUrl: String, key: String, value: String
     return "$pathPart?${pairs.joinToString("&")}$fragment"
 }
 
+private fun Modifier.streamControlSurface() = clip(CircleShape)
+    .background(Color(0xD9222328))
+    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+
 private const val DEFENSIVE_HIDE_FAKE_CHROME_JS = """
 (() => {
   if (document.getElementById('rx-android-clean-style')) return;
   const st = document.createElement('style');
   st.id = 'rx-android-clean-style';
-  st.textContent = '#rx-edge-mag, #rx-status-hud { display: none !important; visibility: hidden !important; pointer-events: none !important; }';
+  st.textContent = '#rx-edge-mag, #rx-status-hud, #rx-scroll-wheel { display: none !important; visibility: hidden !important; pointer-events: none !important; }';
   (document.head || document.documentElement).appendChild(st);
+
+  // Older Mac viewers can refocus the hidden input on a delayed I-beam update.
+  const syncKeyboard = () => {
+    if (!document.body.classList.contains('reflex-keydeck-open')) return;
+    const input = document.getElementById('kbd');
+    if (!input) return;
+    if (document.activeElement === input) input.blur();
+    input.setAttribute('inputmode', 'none');
+    input.readOnly = true;
+    input.disabled = true;
+  };
+  new MutationObserver(syncKeyboard).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  document.addEventListener('focus', e => {
+    if (e.target.id === 'kbd') syncKeyboard();
+  }, true);
+  syncKeyboard();
 })();
 """
 
@@ -1153,7 +1173,7 @@ fun EmbeddedDesktopViewer(
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .meniscusGlass(RoundedCornerShape(999.dp), fill = Color(0xCC14161E), elevation = 10.dp)
+                    .streamControlSurface()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1227,12 +1247,7 @@ fun EmbeddedDesktopViewer(
         ) {
             Row(
                 modifier = Modifier
-                    .meniscusGlass(
-                        shape = RoundedCornerShape(999.dp),
-                        fill = Color(0xC812141B),
-                        borderColor = Color.White.copy(alpha = 0.22f),
-                        elevation = 10.dp,
-                    )
+                    .streamControlSurface()
                     .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

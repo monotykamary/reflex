@@ -7,6 +7,10 @@ import android.view.WindowInsetsController
 import android.webkit.WebChromeClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -184,11 +188,13 @@ fun ReflexWorkspaceApp(
     host: NativeHostActions,
 ) {
     var activeTab by remember { mutableStateOf(ReflexTab.AGENTS) }
+    var returnTab by remember { mutableStateOf(ReflexTab.AGENTS) }
     var openTerminalPane by remember { mutableStateOf<String?>(null) }
     var showNewSessionSheet by remember { mutableStateOf(false) }
     var newSheetInitialTab by remember { mutableStateOf("spawn") }
     var newSheetPresetHarness by remember { mutableStateOf<String?>(null) }
 
+    BackHandler(enabled = activeTab == ReflexTab.FEED) { activeTab = returnTab }
     val ws by bridge.workspace.collectAsState()
     val terminal by bridge.terminal.collectAsState()
     val feed by bridge.feed.collectAsState()
@@ -208,6 +214,7 @@ fun ReflexWorkspaceApp(
             openTerminalPane = null
             bridge.detachTerminal()
             bridge.closeActiveDesktop()
+            if (activeTab != ReflexTab.FEED) returnTab = activeTab
             activeTab = ReflexTab.FEED
         }
     }
@@ -316,6 +323,7 @@ fun ReflexWorkspaceApp(
 
                                 ReflexTab.FEED -> FeedScreen(
                                     items = feed,
+                                    onBack = { activeTab = returnTab },
                                     bridge = bridge,
                                     host = host,
                                     onPlayNativeVideo = { host.onPlayNativeFeedVideo(it) },
@@ -352,6 +360,7 @@ fun ReflexWorkspaceApp(
                             unreadFeedCount = unreadFeedCount,
                             anyDesktopRunning = anyDesktopRunning,
                             onSelect = { tab ->
+                                if (activeTab != ReflexTab.FEED) returnTab = activeTab
                                 activeTab = tab
                                 if (tab == ReflexTab.PROFILES && ws.profiles.isEmpty() && !ws.profilesLoading) {
                                     bridge.fetchProfiles()
@@ -464,13 +473,7 @@ private fun ProfilePill(
     modifier: Modifier = Modifier,
 ) {
     val p = LocalMeniscus.current
-    val base = harness.lowercase().substringBefore('[').trim()
-    val tint = when (base) {
-        "claude" -> if (p.isDark) Color(0xFFD97757) else Color(0xFFB55233)
-        "agy" -> if (p.isDark) Color(0xFF6BA4FF) else Color(0xFF2E6CE6)
-        "codex" -> if (p.isDark) Color(0xFF8B88FF) else Color(0xFF5A54D6)
-        else -> p.inkMuted
-    }
+    val tint = profileTint(harness, p.isDark)
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
@@ -481,7 +484,7 @@ private fun ProfilePill(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(Icons.Rounded.Person, contentDescription = null, tint = tint, modifier = Modifier.size(10.5.dp))
-        Text(profile, color = tint, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text("[$profile]", color = tint, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -1364,8 +1367,8 @@ private fun AgentsScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = listOfNotNull(s.harness.takeIf { it.isNotBlank() }, s.folder.takeIf { it.isNotBlank() }, s.why.takeIf { it.isNotBlank() })
-                                            .joinToString(" · "),
+                                        text = profileText(listOfNotNull(profileSpec(s.harness, s.profile), s.folder.takeIf { it.isNotBlank() }, s.why.takeIf { it.isNotBlank() })
+                                            .joinToString(" · "), p.isDark),
                                         color = p.inkMuted,
                                         fontSize = 11.5.sp,
                                         maxLines = 1,
@@ -1438,7 +1441,7 @@ private fun FilterChipPill(
             )
         }
         Text(
-            text = label,
+            text = profileText(label, if (active) !p.isDark else p.isDark),
             color = fg,
             fontSize = 12.5.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
@@ -1576,7 +1579,7 @@ private fun AgentHierarchyRow(
                         .horizontalScroll(titleScroll),
                 ) {
                     Text(
-                        text = agent.displayTitle,
+                        text = profileText(agent.displayTitle, p.isDark),
                         color = p.ink,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -2091,7 +2094,7 @@ private fun NewOrResumeSessionSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Start $selectedHarness session",
+                        text = profileText("Start $selectedHarness session", true),
                         color = if (canStart) Color.White else p.inkDim,
                         fontSize = 14.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -2156,7 +2159,7 @@ private fun NewOrResumeSessionSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(s.title.ifBlank { s.folder.ifBlank { s.harness } }, color = p.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    text = listOfNotNull(s.harness.takeIf { it.isNotBlank() }, s.profile, s.folder.takeIf { it.isNotBlank() }, if (s.ageHours > 0) "${s.ageHours}h ago" else null).joinToString(" · "),
+                                    text = profileText(listOfNotNull(profileSpec(s.harness, s.profile), s.folder.takeIf { it.isNotBlank() }, if (s.ageHours > 0) "${s.ageHours}h ago" else null).joinToString(" · "), p.isDark),
                                     color = p.inkMuted,
                                     fontSize = 11.5.sp,
                                     maxLines = 1,
@@ -2183,7 +2186,7 @@ private fun NewOrResumeSessionSheet(
                                 HarnessLogoTile(harness = s.harness, size = 26.dp)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(s.title.ifBlank { s.folder.ifBlank { s.name } }, color = p.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${s.harness} · ${s.folder}", color = p.inkMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(profileText("${profileSpec(s.harness, s.profile)} · ${s.folder}", p.isDark), color = p.inkMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Resume", tint = p.toneWorking, modifier = Modifier.size(16.dp))
                             }
@@ -2231,9 +2234,23 @@ private fun SessionTerminalOverlay(
         }
     }
 
+    val terminalFocus = remember { FocusRequester() }
+    val systemKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(paneId, keyDeckVisible) {
+        terminalFocus.requestFocus()
+        if (keyDeckVisible) systemKeyboard?.hide()
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .focusRequester(terminalFocus)
+            .onPreviewKeyEvent { event ->
+                val key = event.nativeKeyEvent
+                val bytes = KeyDeckEncoder.hardwareNavigation(key) ?: return@onPreviewKeyEvent false
+                if (key.action == android.view.KeyEvent.ACTION_DOWN) bridge.sendTerminalInput(bytes)
+                true
+            }
+            .focusable()
             .background(p.canvasBg),
     ) {
         // Solid Top Header Bar (STRICTLY separate from terminal canvas)
@@ -2270,7 +2287,7 @@ private fun SessionTerminalOverlay(
                     ) {
                         HarnessLogoTile(harness = harness, size = 19.dp, cornerRadius = 5.dp)
                         Text(
-                            text = title,
+                            text = profileText(title, p.isDark),
                             color = p.ink,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -2305,14 +2322,14 @@ private fun SessionTerminalOverlay(
                                 text = {
                                     Column {
                                         Text(
-                                            text = a.displayTitle,
+                                            text = profileText(a.displayTitle, p.isDark),
                                             fontWeight = if (a.id == paneId) FontWeight.Bold else FontWeight.Medium,
                                             color = if (a.id == paneId) p.toneWorking else p.ink,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = listOfNotNull(a.baseHarness, a.repo.takeIf { it.isNotBlank() }, a.remoteHost).joinToString(" · "),
+                                            text = profileText(listOfNotNull(profileSpec(a.harness, a.profile), a.repo.takeIf { it.isNotBlank() }, a.remoteHost).joinToString(" · "), p.isDark),
                                             fontSize = 11.sp,
                                             color = p.inkMuted,
                                             maxLines = 1,
@@ -2474,6 +2491,7 @@ private fun SessionTerminalOverlay(
             onScrollOffsetChanged = { offset -> bridge.setTerminalScrollOffset(offset) },
             onTakeOwnership = { bridge.takeTerminalOwnership() },
             onTapFocus = {
+                terminalFocus.requestFocus()
                 if (!terminal.connected && !terminal.connecting) {
                     bridge.selectAgentPane(paneId)
                 }

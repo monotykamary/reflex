@@ -273,7 +273,7 @@ test('delayed backspace-to-empty retype (a⌫b) suppresses late pre-backspace ec
   // Type 'a', immediately backspace to empty, then type 'b'.
   h.echo.onInput('a')
   h.echo.onInput('\x7f')
-  expect(h.echo.getOverlayState()).toBeNull()
+  expect(h.echo.getOverlayState()).toMatchObject({text: '', clearCols: 2})
   h.echo.onInput('b')
   expect(h.echo.getOverlayState()?.text).toBe('b')
 
@@ -482,7 +482,7 @@ test('pi-style editor grows upward with the insertion point pinned at column zer
   screen.put(20, 0, 'h')
   screen.put(20, 1, ' ', {isInverse: true})
   echo.onOutputApplied()
-  expect(renders.at(-1)).toMatchObject({row: 20, col: 1, text: 'i'})
+  expect(renders.at(-1)).toMatchObject({row: 20, col: 0, text: 'hi'})
 })
 
 test('soft wrap invalidates the old span even if its prefix survived one row above', () => {
@@ -530,7 +530,7 @@ test('late editor indentation moves pending text with or without a partial echo'
         expect(renders.at(-1)).toMatchObject({col: 2, text: 'xy'})
       }
       redraw('  x')
-      expect(renders.at(-1)).toMatchObject({col: 3, text: 'y'})
+      expect(renders.at(-1)).toMatchObject(combined ? {col: 3, text: 'y'} : {col: 2, text: 'xy'})
       redraw('  xy')
       expect(echo.getOverlayState()).toBeNull()
     }
@@ -863,4 +863,71 @@ test('prompt wall protects prompt prefix, cross-pending backspace absorbs popped
   m.screen.cursorX = 7
   m.echo.onInput('\x7f')
   expect(m.echo.getOverlayState()).toBeNull()
+})
+
+test('editor keeps the last local paint through delayed typing and erases, including empty', () => {
+  for (const [input, frames] of [
+    ['hello\x7f\x7fp', ['h', 'hel', 'hello', 'hell', 'hel', 'help']],
+    ['hello\x7f\x7f', ['h', 'hel', 'hello', 'hell', 'hel']],
+    ['a\x7f', ['', 'a', '']],
+    ['a\x7fa', ['a', '', 'a']],
+  ] as const) {
+    const {echo, screen, renders, advance} = makeHarness()
+    screen.isAlternate = screen.cursorHidden = true
+    screen.put(15, 0, '─'.repeat(60))
+    screen.put(17, 0, '─'.repeat(60))
+    function paint(text: string) {
+      screen.clearRow(16)
+      screen.put(16, 0, '❯ ' + text)
+      screen.put(16, 2 + text.length, ' ', {isInverse: true})
+    }
+    paint('')
+    for (const ch of input) echo.onInput(ch)
+    const count = renders.length
+    expect(renders.at(-1)).toMatchObject({col: 2, text: frames.at(-1), showCaret: true})
+    advance(650)
+    for (const frame of frames.slice(0, -1)) {
+      paint(frame)
+      echo.onOutputApplied()
+      expect(renders.length).toBe(count)
+    }
+    paint(frames.at(-1)!)
+    echo.onOutputApplied()
+    expect(renders.at(-1)).toBeNull()
+    expect(echo.needsReconcile()).toBe(false)
+  }
+})
+
+test('split cursor and cell writes never uncover a stale editor frame', () => {
+  const {echo, screen, renders, advance} = makeHarness()
+  screen.put(5, 0, '❯ ab')
+  screen.cursorY = 5
+  screen.cursorX = 4
+  echo.onInput('\x7f')
+  echo.onInput('\x7f')
+  const count = renders.length
+  advance(100)
+  screen.cursorX = 3
+  echo.onOutputApplied()
+  screen.put(5, 2, '  ')
+  echo.onOutputApplied()
+  expect(renders.length).toBe(count)
+  screen.cursorX = 2
+  echo.onOutputApplied()
+  expect(renders.at(-1)).toBeNull()
+
+  echo.onInput('x')
+  screen.put(5, 2, 'x')
+  echo.onOutputApplied()
+  expect(renders.at(-1)?.text).toBe('x')
+  screen.cursorX = 3
+  echo.onOutputApplied()
+  expect(renders.at(-1)).toBeNull()
+
+  echo.onInput('y')
+  echo.onInput('\x7f')
+  advance(2500)
+  expect(echo.needsReconcile()).toBe(false)
+  echo.onInput('z')
+  expect(renders.at(-1)?.text).toBe('z')
 })

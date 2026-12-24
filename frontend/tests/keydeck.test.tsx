@@ -406,6 +406,7 @@ test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (
     api.setPointerMode('trackpad')
     expect(doc.body.classList.contains('reflex-trackpad-deck-open')).toBe(true)
 
+    expect(doc.getElementById('rx-scroll-wheel')).toBeNull()
     const pad = asEl(doc.getElementById('rx-tp-well'))
     drag(pad, 0, 0)
     expect(mouseEvents).toEqual(['down', 'up', 'down', 'up'])
@@ -422,4 +423,13 @@ test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (
     api.openPeek(false)
     expect(doc.getElementById('rx-peek-sheet')?.classList.contains('open')).toBe(true)
   })
+})
+
+test('modified navigation keeps shift and combines it with other modifiers', () => {
+  for (const end of 'ABCDHF') {
+    expect(buildCharOutput('\x1b[' + end, {shift: 'oneShot'})).toBe('\x1b[1;2' + end)
+  }
+  expect(buildCharOutput('\x1b[C', {shift: 'oneShot', control: 'oneShot'})).toBe('\x1b[1;6C')
+  expect(buildCharOutput('\x1b[A', {shift: 'oneShot', function: 'oneShot'})).toBe('\x1b[5;2~')
+  expect(buildCharOutput('\x1b[C', {alternate: 'oneShot'})).toBe('\x1bf')
 })

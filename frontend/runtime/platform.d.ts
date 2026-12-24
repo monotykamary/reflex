@@ -128,7 +128,7 @@ interface EchoScreen {
 }
 interface EchoOptions {
   readScreen?(): EchoScreen | null
-  onRender?(state: {row: number; col: number; text: string; clearCols: number; bgHex: string | null} | null): void
+  onRender?(state: {row: number; col: number; text: string; clearCols: number; bgHex: string | null} | null, matchedRow?: number): void
   enabled?: boolean
   isRemote?: boolean
   now?(): number

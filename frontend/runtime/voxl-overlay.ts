@@ -895,19 +895,6 @@
       transition: opacity 120ms ease-out, transform 120ms ease-out;
     }
     .rx-pad-halo.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-    .rx-scroll-wheel {
-      width: 34px;
-      flex: none;
-      border-radius: 14px;
-      background: rgba(14, 15, 20, 0.56);
-      border: 1px solid var(--rx-deck-well-rim);
-      background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 7px, rgba(255, 255, 255, 0.14) 7px, rgba(255, 255, 255, 0.14) 8.5px);
-      display: grid;
-      place-items: center;
-      color: rgba(244, 245, 248, 0.64);
-      font-size: 13px;
-      touch-action: none;
-    }
     /* Keep the desktop sharp. Blur only the floating controls. */
     #rx-quick, .rx-capsule {
       color-scheme: light dark;
@@ -1304,6 +1291,10 @@
     if (surface) obs.observe(surface, {attributes: true, attributeFilter: ['style']})
   }
 
+  // The iOS stream view supplies its own input surface outside this document.
+  const nativeInput = '__reflexNativeHost' in window && window.__reflexNativeHost === true
+  const usesDeck = () => holdBarOpen || nativeInput
+  const guardInput = () => usesDeck() || isMobileOS || isTouchPosture()
   let origKbdFocus = null
 
   function lockMobileKbd(kbd) {
@@ -1320,6 +1311,12 @@
   }
 
   function setTouchSoftKeyboard(open, manual = false) {
+    if (open && usesDeck()) {
+      // A delayed cursor update must never replace the deck. An explicit
+      // keyboard button press switches input methods instead of stacking them.
+      if (!manual || nativeInput) return
+      setHoldBar(false)
+    }
     const kbd = document.getElementById('kbd') as HTMLInputElement
     if (!kbd) return
     clearTimeout(pendingKbdCloseTimer)
@@ -1345,12 +1342,13 @@
     } else {
       sawSoftKbdShrink = false
       delete kbd.dataset.soft
-      if (isMobileOS || isTouchPosture()) {
+      if (guardInput()) {
         lockMobileKbd(kbd)
         focusVoxlInput()
       } else {
         kbd.disabled = false
         kbd.readOnly = false
+        kbd.removeAttribute('aria-hidden')
         kbd.removeAttribute('inputmode')
         if (document.activeElement === kbd) {
           try {
@@ -1373,25 +1371,25 @@
     if (!origKbdFocus && typeof kbd.focus === 'function') {
       origKbdFocus = kbd.focus.bind(kbd)
       kbd.focus = (opts) => {
-        if ((isMobileOS || isTouchPosture()) && !softKbdWanted) return
+        if (guardInput() && !softKbdWanted) return
         return origKbdFocus(opts)
       }
     }
-    if ((isMobileOS || isTouchPosture()) && !softKbdWanted) {
+    if (guardInput() && !softKbdWanted) {
       lockMobileKbd(kbd)
     }
     kbd.addEventListener('focus', () => {
-      if ((isMobileOS || isTouchPosture()) && !softKbdWanted) {
+      if (guardInput() && !softKbdWanted) {
         lockMobileKbd(kbd)
         setTimeout(() => {
-          if ((isMobileOS || isTouchPosture()) && !softKbdWanted && document.activeElement === kbd) {
+          if (guardInput() && !softKbdWanted && document.activeElement === kbd) {
             lockMobileKbd(kbd)
           }
         }, 0)
       }
     })
     kbd.addEventListener('blur', () => {
-      if (isMobileOS || isTouchPosture()) {
+      if (guardInput()) {
         softKbdWanted = false
         manualSoftKbd = false
         sawSoftKbdShrink = false
@@ -1612,7 +1610,7 @@
     // On mobile OSes (including Android Desktop Mode), focus #surface (plain div,
     // tabindex=0) instead of #kbd so physical keyboards work immediately without
     // opening the Android virtual keyboard or leaving focus stuck on #tools buttons.
-    if (isMobileOS || isTouchPosture()) {
+    if (guardInput()) {
       if (softKbdWanted) return
       if (surface) {
         try {
@@ -2025,7 +2023,7 @@
         setPointerMode('direct-touch')
         closeRemotePopovers()
       })
-      addRow('Dedicated Trackpad deck', 'Split pad + scroll wheel', pointerMode === 'trackpad', () => {
+      addRow('Dedicated Trackpad deck', 'Tap to click · hold to drag', pointerMode === 'trackpad', () => {
         setPointerMode('trackpad')
         closeRemotePopovers()
       })
@@ -2242,7 +2240,7 @@
         <div class="rx-tp-hint">Tap to click · Hold to drag · Pinch for Quick Open</div>
         <div class="rx-pad-halo" id="rx-pad-halo"></div>
       </div>
-      <div class="rx-scroll-wheel" id="rx-scroll-wheel" aria-label="Vertical scroll wheel">↕</div>
+
     </div>
     <div class="rx-tp-dock">
       <button type="button" class="rx-tp-thumb" data-tp-action="kbd" aria-label="Open KeyDeck">
@@ -2713,29 +2711,6 @@
   const surfaceForTrackpad = document.getElementById('surface')
   if (surfaceForTrackpad) attachDragAndTrackpad(surfaceForTrackpad, false)
 
-  const scrollWheel = trackpadDeck.querySelector('#rx-scroll-wheel') as HTMLElement
-  scrollWheel?.addEventListener('lostpointercapture', () => { wheelLastY = 0 })
-  let wheelLastY = 0
-  scrollWheel?.addEventListener('pointerdown', (e) => {
-    e.stopPropagation()
-    wheelLastY = e.clientY
-    try {
-      scrollWheel.setPointerCapture(e.pointerId)
-    } catch {}
-  })
-  scrollWheel?.addEventListener('pointermove', (e) => {
-    if (!wheelLastY) return
-    const dy = e.clientY - wheelLastY
-    wheelLastY = e.clientY
-    const surface = document.getElementById('surface')
-    if (surface && Math.abs(dy) > 0.5) {
-      surface.dispatchEvent(new WheelEvent('wheel', {...cursorPoint(), deltaY: dy * 3.5, bubbles: true, cancelable: true}))
-    }
-  })
-  scrollWheel?.addEventListener('pointerup', () => {
-    wheelLastY = 0
-  })
-
   hotbarEl.addEventListener('click', (e) => {
     e.stopPropagation()
     const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-hb]')
@@ -2899,6 +2874,8 @@
   function openKeyDeck(startDictationAfter = false) {
     closeRemotePopovers()
     holdBarOpen = true
+    pendingTextTapUntil = 0
+    setTouchSoftKeyboard(false)
     if (pointerMode === 'trackpad') pointerMode = 'screen-trackpad'
     if (dragLockActive) releaseDragLock()
     trackpadDeckOpen = false
@@ -2935,7 +2912,7 @@
     keyDeckCtrl?.cancelDictation()
     releaseAllHeld()
     keyDeckCtrl?.resetModifiers()
-    syncHotbarVisuals()
+    syncPostureTools()
     if (toolEls.holdBtn) toolEls.holdBtn.classList.toggle('on', false)
     if (inIframe) {
       window.parent.postMessage({type: 'reflex:holdbar', open: false}, location.origin)
@@ -4026,7 +4003,7 @@
   function handleDeskTouchTap(now) {
     if (now - lastTouchTapHandledAt < 50) return
     lastTouchTapHandledAt = now
-    if (manualSoftKbd || isReadOnlyDesk()) return
+    if (usesDeck() || manualSoftKbd || isReadOnlyDesk()) return
     const recentPhysical = hasRecentPhysicalKey()
     if (recentPhysical) {
       pendingTextTapUntil = 0
@@ -4176,11 +4153,12 @@
       // NEVER unlock #kbd on mobile OSes (including Android Desktop Mode!) unless the
       // user explicitly opened the virtual keyboard — otherwise clicking in Desktop Mode
       // triggers Android's IME popup and text-input cursor.
-      if (isMobileOS || !desktopLike) {
+      if (usesDeck() || isMobileOS || !desktopLike) {
         if (!softKbdWanted) lockMobileKbd(kbd)
       } else {
         kbd.disabled = false
         kbd.readOnly = false
+        kbd.removeAttribute('aria-hidden')
         kbd.removeAttribute('inputmode')
       }
     }

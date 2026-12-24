@@ -76,7 +76,7 @@ enum Sessions {
         if let sid = startingId {
             Store.shared.updateStarting(sid, dispatchId: d.id)
         }
-        watchStart(d.id, cwd: p.cwd, open: open, startingId: startingId)
+        watchStart(d.id, cwd: p.cwd, open: open, startingId: startingId, session: how == "fork" ? "" : p.id)
         return d
     }
 
@@ -119,7 +119,7 @@ enum Sessions {
             Store.shared.updateStarting(startId, dispatchId: d.id)
             // Recovery may reuse this exact pane. Only retire a different
             // stopped terminal after dispatch has actually succeeded.
-            watchStart(d.id, cwd: s.place, open: true, startingId: startId, replacing: s.pane)
+            watchStart(d.id, cwd: s.place, open: true, startingId: startId, replacing: s.pane, session: s.session)
         } catch {
             Store.shared.endStarting(startId)
             Store.shared.unleave(s.pane)
@@ -166,15 +166,23 @@ enum Sessions {
         }
     }
 
-    /// A new session's pane is known once it has started ("started rx1-42 in
-    /// w7:p1", "resumed … in w7:p1"): open its terminal then. Gives up quietly
-    /// after half a minute.
+    /// Native reflexd returns the pane directly. Older receipts named it
+    /// at the end of a sentence, e.g. "resumed … in w7:p1".
+    static func launchedPane(_ receipt: ReceiptInfo) -> String? {
+        guard receipt.ok else { return nil }
+        let detail = receipt.detail
+        let start = detail.range(of: " in ", options: .backwards)?.upperBound ?? detail.startIndex
+        let pane = detail[start...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pane.isEmpty, !pane.contains(where: \.isWhitespace) else { return nil }
+        return pane
+    }
+
     /// A session being started (or brought back) for you. Its terminal opens
     /// as soon as its pane exists when you asked to watch (⌘⏎) — or, either
     /// way, the moment it stops to ask you something before it can take your
     /// request (Claude's "Do you trust this folder?"): your request waits on
     /// that answer. Watches as long as reflexd waits (about ten minutes).
-    @MainActor static func watchStart(_ id: Int, cwd: String, open: Bool, startingId: UUID? = nil, replacing: String? = nil) {
+    @MainActor static func watchStart(_ id: Int, cwd: String, open: Bool, startingId: UUID? = nil, replacing: String? = nil, session: String = "") {
         let before = Set(Store.shared.state.agents.map(\.pane))
         // A folder on another Mac starts there: its agent is that Mac's.
         let want = place(Place.machine(cwd), Place.path(cwd))
@@ -189,7 +197,10 @@ enum Sessions {
                 try? await Task.sleep(for: .milliseconds(500))
                 await Store.shared.refresh()
                 let s = Store.shared.state
-                if let a = s.agents.first(where: { !before.contains($0.pane) && place($0.machine, $0.cwd) == want }) {
+                if let a = s.agents.first(where: {
+                    !before.contains($0.pane) && place($0.machine, $0.cwd) == want &&
+                    (session.isEmpty || Store.sameSession($0.session, session))
+                }) {
                     if let sid = startingId { Store.shared.endStarting(sid) }
                     if !shown, open || a.status == "blocked" {
                         AppDelegate.current?.showPane(a.pane)
@@ -199,8 +210,7 @@ enum Sessions {
                 guard let r = s.receipts.first(where: { $0.id == id }) else { continue }
                 // Started: if it was never seen as a new pane (another folder
                 // spelling), the receipt still names it.
-                if r.ok, let range = r.detail.range(of: " in ", options: .backwards) {
-                    let pane = String(r.detail[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                if let pane = launchedPane(r) {
                     if let replacing, pane != replacing, !pane.isEmpty {
                         retired = await Client.local.close(replacing)
                     }

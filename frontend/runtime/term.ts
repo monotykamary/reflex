@@ -386,6 +386,7 @@
     declare _cursorHidden: boolean
     declare _hasOutput: boolean
     declare _echoEl: HTMLElement
+    declare _cancelEchoHandoff?: () => void
     declare _echo: EchoController
     declare pane: string
     declare ws: WebSocket
@@ -704,7 +705,7 @@
         enabled: this.optimisticEchoEnabled,
         isRemote: this.isRemoteHost,
         readScreen: () => this._readEchoScreen(),
-        onRender: (state) => this._renderEchoOverlay(state),
+        onRender: (state, matchedRow) => this._renderEchoOverlay(state, matchedRow),
       })
     }
 
@@ -786,7 +787,24 @@
       }
     }
 
-    _renderEchoOverlay(state) {
+    _renderEchoOverlay(state, matchedRow?: number) {
+      this._cancelEchoHandoff?.()
+      // xterm's write callback signals parsing, which can precede the paint.
+      // A new keystroke cancels this release before it can hide a newer edit.
+      if (matchedRow != null && this.term.onRender && this._echoEl && !this._echoEl.hidden) {
+        const release = () => this._renderEchoOverlay(null)
+        const subscription = this.term.onRender(({start, end}) => {
+          if (start <= matchedRow && matchedRow <= end) release()
+        })
+        const timeout = setTimeout(release, 100) // hidden or paused renderer
+        this._cancelEchoHandoff = () => {
+          clearTimeout(timeout)
+          subscription.dispose()
+          this._cancelEchoHandoff = undefined
+        }
+        this.term.refresh(matchedRow, matchedRow)
+        return
+      }
       const el = this._echoEl
       if (!el) return
       // The phone keyboard leaves xterm unfocused. Its outline can peek above
@@ -2035,6 +2053,7 @@
       this._destroyed = true
       this._battery?.removeEventListener('chargingchange', this._powerChanged)
       this._battery?.removeEventListener('levelchange', this._powerChanged)
+      this._cancelEchoHandoff?.()
       this._echo?.dispose()
       this._echo = null
       if (this._echoEl && typeof this._echoEl.remove === 'function') this._echoEl.remove()

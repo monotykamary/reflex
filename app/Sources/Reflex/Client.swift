@@ -264,8 +264,7 @@ final class Store: ObservableObject {
                 }
                 if let r = next.receipts.first(where: { $0.id == did }) {
                     if !r.ok { continue }
-                    if let range = r.detail.range(of: " in ", options: .backwards) {
-                        let pane = String(r.detail[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    if let pane = Sessions.launchedPane(r) {
                         if next.agents.contains(where: { $0.pane == pane }) { continue }
                     }
                     if let settled = s.settledAt {
