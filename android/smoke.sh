@@ -37,19 +37,40 @@ adb shell input keyevent 82
 adb install -g build/outputs/apk/debug/*.apk
 adb shell am start -W dev.reflex.phone/.MainActivity
 tap() {
-    adb shell uiautomator dump /sdcard/reflex.xml >/dev/null
-    adb exec-out cat /sdcard/reflex.xml > captures/"$1".xml
-    adb exec-out screencap -p > captures/"$1".png
-    read -r x y < <(python3 - "$1" "$2" <<'PY'
+    local attempt x y kind
+    for attempt in {1..6}; do
+        adb shell uiautomator dump /sdcard/reflex.xml >/dev/null
+        adb exec-out cat /sdcard/reflex.xml > captures/"$1".xml
+        read -r kind x y < <(python3 - "$1" "$2" <<'PY'
 import sys,re,xml.etree.ElementTree as ET
-nodes=ET.parse('captures/'+sys.argv[1]+'.xml').iter('node')
-node=next(n for n in nodes if sys.argv[2] in (n.get('text'),n.get('content-desc')))
-l,t,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
-print((l+r)//2,(t+b)//2)
+nodes=list(ET.parse('captures/'+sys.argv[1]+'.xml').iter('node'))
+# Slow CI boots can put the launcher ANR above the already running app.
+# Only handle that specific system dialog. Never dismiss a Reflex failure.
+launcher=any(n.get('resource-id')=='android:id/alertTitle' and
+             n.get('text')=="Pixel Launcher isn't responding" for n in nodes)
+if launcher:
+    node=next((n for n in nodes if n.get('resource-id')=='android:id/aerr_close'),None)
+else:
+    node=next((n for n in nodes if sys.argv[2] in (n.get('text'),n.get('content-desc'))),None)
+if node is None:
+    print('wait')
+else:
+    l,t,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
+    print('launcher' if launcher else 'target',(l+r)//2,(t+b)//2)
 PY
 )
-    adb shell input tap "$x" "$y"
-    sleep 1
+        if [[ $kind == wait ]]; then sleep 2; continue; fi
+        adb exec-out screencap -p > captures/"$1".png
+        if [[ $kind == launcher ]]; then
+            mv "captures/$1.png" "captures/$1-launcher-$attempt.png"
+            mv "captures/$1.xml" "captures/$1-launcher-$attempt.xml"
+        fi
+        adb shell input tap "$x" "$y"
+        sleep 1
+        if [[ $kind == target ]]; then return 0; fi
+    done
+    echo "Missing '$2' on $1 after $attempt attempts" >&2
+    return 1
 }
 sleep 6
 tap pair 'Scan QR code'
