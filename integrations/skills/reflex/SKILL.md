@@ -12,12 +12,17 @@ to read and reply. For advanced commands see `reflex --help-all`.
 # Parent terminal
 reflex run --bg --name review "${REFLEX_HARNESS_PROFILE:-claude}" "Review the diff and post findings"
 reflex feed --children                  # browse current child posts without marking them read
-reflex feed                             # consume unread updates
+reflex feed                             # read updates (pop-on-read by default)
 reflex feed reply POST_ID "Please add the regression test"
 
 # Child terminal
 reflex post "Review complete" --for parent --body "Two findings in the parser"
 ```
+
+Use `reflex feed subscribe --lazy` to wait for turn hooks and
+`reflex feed subscribe --tag handoff --eager` for immediate handoffs.
+Subscribed posts stay unread until `reflex feed ack POST_ID` after handling.
+See [feed delivery](references/feed.md#agent-subscriptions) for digest and silent modes.
 
 Post findings and questions explicitly. Exits and usage stops stay quiet.
 Reply on an existing thread, or send a new message to a child with

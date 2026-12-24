@@ -30,6 +30,7 @@ mod posts;
 mod push;
 mod ranking;
 mod recipients;
+mod subscriptions;
 mod transcripts;
 pub(crate) use transcripts::locate;
 
@@ -332,13 +333,26 @@ impl Feed {
         let out = match op {
             "feed" => {
                 let result = st.snapshot(q, path.is_empty());
-                if !yes(q, "peek") && !pane.is_empty() && !list(&result, "items").is_empty() {
+                if !yes(q, "peek") && !pane.is_empty() {
+                    let mut changed = false;
                     for p in list(&result, "items") {
-                        st.mark_delivery(s(p, "id"), pane, "read");
+                        if p["ackRequired"] != true {
+                            st.mark_delivery(s(p, "id"), pane, "read");
+                            changed = true;
+                        }
                     }
-                    self.save(&mut st).await?;
+                    if changed {
+                        self.save(&mut st).await?;
+                    }
                 }
                 return Ok(result);
+            }
+            "subscribe" | "unsubscribe" | "subscriptions" if path.is_empty() => {
+                let result = st.subscriptions(pane, q);
+                if op == "subscriptions" || result["ok"] != true {
+                    return Ok(result);
+                }
+                result
             }
             "hint" => return Ok(st.hint(pane)),
             "profile" => {
@@ -369,12 +383,17 @@ impl Feed {
                     Err(e) => return Ok(fail(&e.to_string())),
                 };
                 if let Some(c) = child {
-                    drop(st);
-                    let addr = match self.address_child(&c).await {
-                        Ok(v) => v,
-                        Err(e) => return Ok(fail(&e.to_string())),
+                    let addr = if let Some(addr) = st.deferred_child(&c, q) {
+                        addr
+                    } else {
+                        drop(st);
+                        let addr = match self.address_child(&c).await {
+                            Ok(v) => v,
+                            Err(e) => return Ok(fail(&e.to_string())),
+                        };
+                        st = self.state.lock().await;
+                        addr
                     };
-                    st = self.state.lock().await;
                     let mut q = q.clone();
                     q["_parent"] = Value::Null;
                     q["_child"] = json!(addr);
@@ -413,12 +432,31 @@ impl Feed {
                     let (pane, resumed) = self.ensure_session(&post, true, "", "").await?;
                     return Ok(json!({"ok":true,"post":post,"pane":pane,"resumed":resumed}));
                 }
+                if op == "ack" && path.is_empty() {
+                    let id = s(q, "id");
+                    if pane.is_empty() {
+                        return Ok(fail("agent pane required"));
+                    }
+                    if st.delivery(id, pane) != "read" {
+                        if st.unread(&st.posts()[idx], pane).is_none() {
+                            return Ok(fail("post is not in this inbox"));
+                        }
+                        st.mark_delivery(id, pane, "read");
+                        self.save(&mut st).await?;
+                    }
+                    return Ok(json!({"ok":true,"id":id,"pane":pane}));
+                }
                 if op == "show" {
                     let id = s(q, "id");
                     if path.is_empty()
                         && !pane.is_empty()
                         && st.unread(&st.posts()[idx], pane).is_some()
                     {
+                        if st.subscription(pane, &st.posts()[idx]).is_some() {
+                            let mut post = st.posts()[idx].clone();
+                            post["ackRequired"] = json!(true);
+                            return Ok(json!({"ok":true,"post":post}));
+                        }
                         st.mark_delivery(id, pane, "read");
                         self.save(&mut st).await?;
                     }
@@ -479,7 +517,7 @@ impl Feed {
             }
         };
         self.save(&mut st).await?;
-        if matches!(op, "post" | "sync") && out["ok"] == true {
+        if matches!(op, "post" | "sync" | "subscribe" | "unsubscribe") && out["ok"] == true {
             self.changed.notify_one();
         }
         Ok(out)
@@ -517,10 +555,12 @@ impl State {
         };
         if scope == "agent" || cli && !pane.is_empty() && scope.is_empty() {
             let mut items = self.items(pane);
-            let total = items.len();
             if yes(q, "urgentOnly") || yes(q, "urgent") {
                 items.retain(|p| p["urgency"] == "urgent")
             }
+            let offset = (number(q, "offset") as usize).min(items.len());
+            items.drain(..offset);
+            let total = items.len();
             items.truncate(limit);
             return json!({"ok":true,"pane":pane,"items":items,"remaining":total.saturating_sub(items.len())});
         }

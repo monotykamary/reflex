@@ -78,6 +78,9 @@ fn post(p: &Value, full: bool) {
         text("kind").to_uppercase(),
         text("title")
     );
+    if p["ackRequired"] == true {
+        println!("  After handling, run `reflex feed ack {}`", text("id"));
+    }
     let mut meta = vec![first(p, &["author", "authorName"]), text("project").into()];
     if !text("machine").is_empty() {
         meta.push(format!("@{}", text("machine")))
@@ -255,6 +258,24 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
             }
             ("resolve", "--note") => q["note"] = json!(val()?),
             ("dismiss", "--less") => q["lessLikeThis"] = json!(true),
+            ("subscribe" | "unsubscribe", "--project" | "--tag" | "--from") => {
+                ensure!(q["scope"].is_null(), "choose one subscription selector");
+                q["scope"] = json!(&a[2..]);
+                q["key"] = json!(val()?.trim());
+            }
+            ("subscribe", "--eager" | "--lazy" | "--silent" | "--digest") => {
+                ensure!(q["mode"].is_null(), "choose one delivery mode");
+                q["mode"] = json!(&a[2..]);
+                if a == "--digest" {
+                    let seconds = val()?.parse::<u64>()?;
+                    ensure!(
+                        (1..=86400).contains(&seconds),
+                        "digest interval must be 1–86400 seconds"
+                    );
+                    q["seconds"] = json!(seconds);
+                }
+            }
+            ("feed", "--offset") => q["offset"] = json!(val()?.parse::<u64>()?),
             ("feed", "--peek") => q["peek"] = json!(true),
             ("feed", "--closed") => q["includeClosed"] = json!(true),
             ("feed", "--urgent") => q["urgentOnly"] = json!(true),
@@ -288,7 +309,17 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
     }
     if matches!(
         op,
-        "post" | "show" | "reply" | "profile" | "resolve" | "hint" | "feed"
+        "post"
+            | "show"
+            | "reply"
+            | "profile"
+            | "resolve"
+            | "hint"
+            | "feed"
+            | "ack"
+            | "subscribe"
+            | "unsubscribe"
+            | "subscriptions"
     ) {
         q["pane"] = json!(pane)
     }
@@ -299,6 +330,20 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
                 q["title"] != "" || q["body"] != "",
                 "provide a title or --body"
             )
+        }
+        "subscribe" | "unsubscribe" | "subscriptions" => {
+            ensure!(pos.is_empty(), "unexpected subscription argument");
+            ensure!(
+                op != "subscribe" || q["mode"].is_string(),
+                "choose --eager, --lazy, --digest SECONDS or --silent"
+            );
+            if q["scope"].is_null() {
+                q["scope"] = json!("all");
+            }
+        }
+        "ack" => {
+            ensure!(pos.len() == 1, "provide one post ID");
+            q["id"] = json!(pos[0]);
         }
         "show" | "open" | "reply" | "dismiss" | "resolve" | "snooze" => {
             q["id"] = json!(pos.first().context("post ID required")?);
@@ -359,6 +404,26 @@ pub fn run(args: &[String]) -> Result<()> {
                 first(p, &["kind"]),
                 first(p, &["title"])
             )
+        }
+        "ack" => println!("acknowledged {id}"),
+        "subscribe" | "unsubscribe" | "subscriptions" => {
+            let rules = array(&r, "subscriptions");
+            if rules.is_empty() {
+                println!("{pane} uses default delivery and pop-on-read.");
+            }
+            for rule in rules {
+                let interval = if rule["mode"] == "digest" {
+                    format!(" every {}s", rule["seconds"])
+                } else {
+                    String::new()
+                };
+                println!(
+                    "{pane}  {} {}  {}{interval}",
+                    first(rule, &["scope"]),
+                    first(rule, &["key"]),
+                    first(rule, &["mode"])
+                );
+            }
         }
         "show" => post(&r["post"], true),
         "open" => println!(
@@ -425,7 +490,7 @@ pub fn run(args: &[String]) -> Result<()> {
                 post(p, false)
             }
             if let Some(n) = r["remaining"].as_u64().filter(|n| *n > 0) {
-                println!("\n({n} more unread in feed — run `reflex feed` again)")
+                println!("\n({n} more unread in feed — acknowledge handled items or use --peek --offset N)")
             }
         }
     }
@@ -439,6 +504,35 @@ mod tests {
             .unwrap()
             .unwrap()
             .0
+    }
+    #[test]
+    fn subscriptions() {
+        let q = request(&[
+            "feed",
+            "subscribe",
+            "--pane",
+            "t1",
+            "--tag",
+            "build",
+            "--digest",
+            "60",
+        ]);
+        assert_eq!(
+            q,
+            json!({"op":"subscribe","pane":"t1","scope":"tag","key":"build","mode":"digest","seconds":60})
+        );
+        assert_eq!(request(&["feed", "subscribe", "--lazy"])["mode"], "lazy");
+        assert_eq!(
+            request(&["feed", "ack", "f1", "--pane", "t2"])["pane"],
+            "t2"
+        );
+        for args in [
+            ["--lazy", "--silent"],
+            ["--digest", "0"],
+            ["--digest", "86401"],
+        ] {
+            assert!(parse(&["feed", "subscribe", args[0], args[1]].map(String::from)).is_err());
+        }
     }
     #[test]
     fn arguments() {

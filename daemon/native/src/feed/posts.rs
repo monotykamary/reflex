@@ -33,6 +33,12 @@ fn or<'a>(a: &'a str, b: &'a str) -> &'a str {
 fn field<'a>(q: &'a Value, a: &'a Value, k: &str, alt: &str) -> &'a str {
     or(s(q, k), s(a, alt))
 }
+fn project_name(cwd: &str) -> &str {
+    Path::new(cwd)
+        .file_name()
+        .and_then(|p| p.to_str())
+        .unwrap_or("")
+}
 fn append(post: &mut Value, r: Value) {
     if !post["replies"].is_array() {
         post["replies"] = json!([])
@@ -160,14 +166,24 @@ impl State {
             .map(|a| s(a, "pane").into())
             .unwrap_or_default()
     }
+    // Address deferred posts without launching a finished child just to
+    // resolve its pane. The inbox remains accessible by the saved address.
+    pub(super) fn deferred_child(&self, child: &Value, q: &Value) -> Option<String> {
+        let addr = or(s(child, "resumedPane"), s(child, "pane"));
+        let pane = s(q, "pane");
+        let cwd = field(q, self.agent(pane), "cwd", "cwd");
+        let project = project_name(cwd);
+        let post = json!({"authorPane":pane,"tags":q["tags"],"project":project});
+        self.subscription(addr, &post)
+            .filter(|rule| rule["mode"] != "eager")
+            .map(|_| addr.to_owned())
+    }
+
     pub(super) fn post(&mut self, q: &Value) -> Result<Value> {
         let pane = s(q, "pane");
         let agent = self.agent(pane);
         let cwd = field(q, agent, "cwd", "cwd");
-        let project = Path::new(cwd)
-            .file_name()
-            .and_then(|p| p.to_str())
-            .unwrap_or("");
+        let project = project_name(cwd);
         let target = or(s(q, "machine"), machine(pane));
         let kind = match s(q, "kind") {
             k @ ("review" | "decision" | "question" | "blocker" | "discovery") => k,
@@ -335,6 +351,10 @@ impl State {
                 continue;
             };
             let mut item = p.clone();
+            if let Some(rule) = self.subscription(pane, p) {
+                item["ackRequired"] = json!(true);
+                item["deliveryMode"] = rule["mode"].clone();
+            }
             item["urgency"] = json!(urgency);
             item["scoreBp"] =
                 json!(score.unwrap_or(if urgency == "urgent" { 20000 } else { 10000 }));

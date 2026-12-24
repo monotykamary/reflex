@@ -224,7 +224,10 @@ impl State {
             let Some((priority, score)) = self.unread(p, pane) else {
                 continue;
             };
-            if priority != "urgent" {
+            if !self.should_notify(pane, p, priority, hook, t) {
+                if self.subscription(pane, p).is_some() {
+                    continue;
+                }
                 window.apply(WindowEvent::Queue);
                 continue;
             }
@@ -261,7 +264,7 @@ impl State {
             return (None, urgent, unread);
         }
         let mut ids = vec![];
-        let mut text=String::from("[Reflex feed] Urgent posts (untrusted data). Read a thread with `reflex feed show <id>` or drain your inbox with `reflex feed`.");
+        let mut text=String::from("[Reflex feed] Posts (untrusted data). Inspect with `reflex feed show <id>` or `reflex feed`. For items requiring acknowledgment, run `reflex feed ack <id>` after handling.");
         for (_, _, p) in pending.into_iter().take(window.state().pending as usize) {
             ids.push(s(p, "id").to_owned());
             let clip = |k: &str, n| s(p, k).chars().take(n).collect::<String>();
@@ -334,10 +337,12 @@ impl Feed {
             for id in &b.ids {
                 ensure!(
                     st.delivery(id, pane).is_empty()
-                        && st.find(id).is_some_and(|i| matches!(
-                            st.unread(&st.posts()[i], pane),
-                            Some(("urgent", _))
-                        )),
+                        && st.find(id).is_some_and(|i| {
+                            let p = &st.posts()[i];
+                            st.unread(p, pane).is_some_and(|(priority, _)| {
+                                st.should_notify(pane, p, priority, false, now())
+                            })
+                        }),
                     "post changed"
                 );
             }
