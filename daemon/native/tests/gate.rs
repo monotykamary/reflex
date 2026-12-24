@@ -16,19 +16,15 @@ use tokio::{
 };
 
 const AGY_SCREENSHOT: &str = "\
-Xcode 27.3 (10.43 GB, Swift 6.4 + iOS 27.3 / iPhone Duo SDK) is now downloading on mini via App Store
-(reflex cua clicked Redownload and verified Loading), CUA is cleanly released, and caffeinate is
-keeping mini awake. Cancelled the Instabox Mac retry cron so we don't pay $12 unnecessarily while mini
-installs the newer iOS 27.3 SDK.
+The sample app is building on the test machine.
+Checking the build while the other tasks finish.
 
-Checking mini's Xcode install in 3 minutes while all 4 Neon XHigh builders finish up.
-
-○ Thought for 1m 5s (Initial approach assumed manual state machine verification was necessary, but inc...)
-● Ran (ssh -F /Users/monotykamary/.ssh/config mini 'ls -ld /Applications/Xcode.app 2>&1 || true...) failed
+○ Thought for 1m 5s (Checking build state...)
+● Ran (ssh -F /Users/example/.ssh/config test-host 'ls -ld /Applications/Example.app') failed
 ● Messaged 1 subagent
 ... 10 more actions (2 reads, 8 commands: 2 failed) ...
-○ Ran 3 commands (reflex cua --on mini... · ovnfs land option-a-... · reflex post \"Milesto...)
-○ Running (reflex cua --on mini --session xcode-setup snapshot --pid 85242 --wind...) (ctrl+o to expand)
+○ Ran 3 commands (git status · git diff · git log)
+○ Running (checking the sample build...) (ctrl+o to expand)
 
 Command
 ────────────────────────────────────────────────────────────────────────────────────────────────────

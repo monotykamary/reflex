@@ -24,3 +24,18 @@ android/local.properties
 android/src/main/jniLibs/
 core/build/
 web/phone-worker.js
+
+# Local signing credentials and distribution output
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+*.provisionprofile
+*.xcarchive/
+*.ipa
+*.pass
+.env.*
+!.env.example
+waitlist-admin-token

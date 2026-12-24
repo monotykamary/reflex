@@ -514,7 +514,7 @@ final class ReflexiOSTests: XCTestCase {
         XCTAssertEqual(ProfileLimitGrouper.tokenLife(expiresMs: nowMs + 180 * 60_000, nowMs: nowMs), "token 3h left")
 
         XCTAssertEqual(
-            FeedMediaSanitizer.safeBasename("/Users/monotykamary/VCS/linkme/si-jit-12.png"),
+            FeedMediaSanitizer.safeBasename("/Users/example/Projects/demo/si-jit-12.png"),
             "si-jit-12.png"
         )
     }
