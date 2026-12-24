@@ -965,7 +965,6 @@ private struct AgentTreeRow: View {
 
     private var agent: AgentInfo { node.agent }
     private var baseKind: String { HarnessIdentity.baseKind(agent.kind) }
-    private var profile: String { HarnessIdentity.profileName(for: agent) }
     private var titleText: String {
         if !agent.title.isEmpty { return agent.title }
         return "\(baseKind.isEmpty ? agent.name : baseKind) · \(agent.folder)"
@@ -999,7 +998,7 @@ private struct AgentTreeRow: View {
             // Real harness PNG badge in rounded-8pt tile
             HarnessLogoBadge(kind: agent.kind, size: 28)
 
-            // Title + profile pill + machine pill (scrollable with edge fade for long titles) / Subtitle
+            // Title + machine pill (scrollable with edge fade for long titles) / Subtitle
             VStack(alignment: .leading, spacing: 2.5) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -1009,9 +1008,6 @@ private struct AgentTreeRow: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
 
-                        if !profile.isEmpty {
-                            ProfileBadgePill(kind: agent.kind, profile: profile)
-                        }
 
                         if agent.remote {
                             MachineBadgePill(machine: agent.machine)

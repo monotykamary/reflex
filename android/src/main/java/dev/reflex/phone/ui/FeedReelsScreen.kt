@@ -383,12 +383,6 @@ private fun ReelSlidePage(
         onSlideIndexChanged(carouselState.currentPage)
     }
 
-    val fgInk = if (cinemaMode) Color.White else p.ink
-    val fgMuted = if (cinemaMode) Color.White.copy(alpha = 0.72f) else p.inkMuted
-    val codeBg = if (cinemaMode) Color.White.copy(alpha = 0.14f) else p.surfaceElevated
-    val codeFg = if (cinemaMode) Color(0xFFE6ECFF) else p.ink
-    val kindTone = feedKindTone(post.kind, p)
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -397,10 +391,6 @@ private fun ReelSlidePage(
                 else Modifier.reelAdaptiveBackdrop(post.kind, p),
             ),
     ) {
-        // STAGE LAYER + CHROME:
-        // - Visual media posts: full-bleed cinema stage behind bottom gradient scrim + right rail
-        // - Text-only posts: strict non-overlapping Column over full-bleed adaptive gradient backdrop
-        //   so Markdown article NEVER collides with @author / choices / composer!
         if (hasVisuals) {
             val shrink by androidx.compose.animation.core.animateFloatAsState(
                 if (preview) 1f else 0f,
@@ -435,90 +425,20 @@ private fun ReelSlidePage(
             }
         }
 
-        // For text-only posts, lay out Markdown + bottom controls in a strict Column (ZERO overlap!)
-        if (!hasVisuals) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = if (hudHidden) 16.dp else 56.dp),
-            ) {
-                // Scrollable Markdown article occupying all remaining vertical space cleanly above footer
-                val mdScroll = rememberScrollState()
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clipToBounds()
-                        .verticalFadeEdges(mdScroll, edgeHeight = 24.dp)
-                        .verticalScroll(mdScroll)
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (post.title.isNotBlank()) {
-                        Text(
-                            text = post.title,
-                            color = p.ink,
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 27.sp,
-                            letterSpacing = (-0.3).sp,
-                        )
-                    }
-                    if (post.summary.isNotBlank()) {
-                        ReflexMarkdownText(
-                            markdown = post.summary,
-                            textColor = p.ink.copy(alpha = 0.92f),
-                            mutedColor = p.inkMuted,
-                            codeBg = if (p.isDark) Color(0xFF1A1D26) else Color(0xFFE7E9F1),
-                            codeFg = p.ink,
-                            linkColor = p.toneWorking,
-                            fontSize = 14.5.sp,
-                            lineHeight = 21.5.sp,
-                        )
-                    }
-                }
-
-                // Bottom footer cleanly below the Markdown scroll area (zero text collision!)
-                AnimatedVisibility(
-                    visible = !hudHidden,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                ) {
-                    ReelBottomChrome(
-                        post = post,
-                        hasVisuals = false,
-                        cinemaMode = false,
-                        visuals = visuals,
-                        activeSlide = activeSlide,
-                        slideIndex = carouselState.currentPage,
-                        loadedBitmaps = loadedBitmaps,
-                        expandedCaption = expandedCaption,
-                        onToggleExpandedCaption = { expandedCaption = !expandedCaption },
-                        reply = reply,
-                        muted = muted,
-                        onToggleMute = onToggleMute,
-                        bridge = bridge,
-                        attachImage = attachImage,
-                        onPlayVideo = onPlayVideo,
-                        onOpenLightbox = onOpenLightbox,
-                        onOpenAuthor = onOpenAuthor,
-                        onOpenReplies = onOpenReplies,
-                    )
-                }
-            }
-        } else {
-            // Visual media posts: overlay bottom gradient scrim + right rail cleanly over full-bleed stage
+        // Both formats share the bottom-aligned author, caption, choices and composer.
+        if (!preview) {
             AnimatedVisibility(
                 visible = !hudHidden,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .padding(top = 64.dp)
                     .fillMaxWidth(),
             ) {
                 ReelBottomChrome(
                     post = post,
-                    hasVisuals = true,
+                    hasVisuals = hasVisuals,
                     cinemaMode = cinemaMode,
                     visuals = visuals,
                     activeSlide = activeSlide,
@@ -607,12 +527,12 @@ private fun ReelBottomChrome(
     ) {
         // Row holding Bottom-Left Copy/Options AND Bottom-Right Floating Vertical Action Rail
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Row(
@@ -620,9 +540,9 @@ private fun ReelBottomChrome(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = profileText("@${post.author}", if (cinemaMode) true else p.isDark),
+                        text = profileText("@${post.author}", cinemaMode || p.isDark),
                         color = fgInk,
-                        fontSize = 14.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -663,50 +583,41 @@ private fun ReelBottomChrome(
                     Text(subMeta, color = fgMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
-                if (hasVisuals) {
-                    if (post.title.isNotBlank()) {
+                val fullCopy = !hasVisuals || expandedCaption
+                if (post.title.isNotBlank()) {
+                    Text(
+                        text = post.title,
+                        color = fgInk,
+                        fontSize = 13.sp,
+                        lineHeight = 18.7.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = if (fullCopy) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (post.summary.isNotBlank()) {
+                    ReflexMarkdownText(
+                        markdown = post.summary,
+                        textColor = fgInk.copy(alpha = 0.90f),
+                        mutedColor = fgMuted,
+                        codeBg = codeBg,
+                        codeFg = codeFg,
+                        linkColor = if (cinemaMode) Color(0xFF8AB4FF) else p.toneWorking,
+                        fontSize = 13.sp,
+                        lineHeight = 19.25.sp,
+                        compact = !fullCopy,
+                        maxCompactLines = 4,
+                    )
+                    if (hasVisuals && (post.summary.length > 90 || '\n' in post.summary)) {
                         Text(
-                            text = post.title,
-                            color = fgInk,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = if (expandedCaption) 6 else 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (post.summary.isNotBlank()) {
-                        Box(
+                            text = if (expandedCaption) "Show less" else "Read more",
+                            color = fgMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .then(
-                                    if (expandedCaption) Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())
-                                    else Modifier,
-                                ),
-                        ) {
-                            ReflexMarkdownText(
-                                markdown = post.summary,
-                                textColor = fgInk.copy(alpha = 0.90f),
-                                mutedColor = fgMuted,
-                                codeBg = codeBg,
-                                codeFg = codeFg,
-                                linkColor = if (cinemaMode) Color(0xFF8AB4FF) else p.toneWorking,
-                                fontSize = 13.sp,
-                                lineHeight = 18.5.sp,
-                                compact = !expandedCaption,
-                                maxCompactLines = 3,
-                            )
-                        }
-                        if (post.summary.length > 90 || '\n' in post.summary) {
-                            Text(
-                                text = if (expandedCaption) "Show less" else "Read more",
-                                color = fgMuted,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clickable { onToggleExpandedCaption() }
-                                    .padding(vertical = 2.dp),
-                            )
-                        }
+                                .clickable { onToggleExpandedCaption() }
+                                .padding(vertical = 2.dp),
+                        )
                     }
                 }
 
@@ -1301,7 +1212,7 @@ private fun FeedRepliesSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(if (post.visualMedia.isEmpty()) 0.72f else 0.63f)
+                .fillMaxHeight(if (post.visualMedia.isEmpty()) 0.74f else 0.63f)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1323,41 +1234,54 @@ private fun FeedRepliesSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (post.replies.isEmpty()) {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                    Column(Modifier.fillMaxWidth().padding(vertical = 42.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.ChatBubbleOutline, null, tint = p.inkDim, modifier = Modifier.size(32.dp))
                         Text("No comments yet", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Add a follow-up note or attach an image below.", color = p.inkMuted,
+                        Text("Add a note, follow-up, or reference image below.", color = p.inkMuted,
                             fontSize = 13.sp, textAlign = TextAlign.Center)
                     }
                 } else {
                     post.replies.forEach { r ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(p.surfaceElevated)
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(profileText(r.authorLabel, p.isDark), color = p.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                                Text(r.timeAgo, color = p.inkMuted, fontSize = 11.sp)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val user = r.author == "user"
+                            val tint = if (user) p.toneWorking else p.inkMuted
+                            Box(Modifier.size(32.dp).background(tint.copy(alpha = 0.16f), CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                Text(if (user) "Y" else r.authorLabel.take(1).uppercase(),
+                                    color = tint, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
-                            if (r.text.isNotBlank()) {
-                                ReflexMarkdownText(
-                                    markdown = r.text,
-                                    textColor = p.ink.copy(alpha = 0.92f),
-                                    mutedColor = p.inkMuted,
-                                    codeBg = p.surfaceCard,
-                                    codeFg = p.ink,
-                                    linkColor = p.toneWorking,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 19.sp,
-                                )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(profileText(r.authorLabel, p.isDark), color = p.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(r.timeAgo, color = p.inkMuted, fontSize = 11.sp)
+                                }
+                                if (r.text.isNotBlank()) {
+                                    ReflexMarkdownText(
+                                        markdown = r.text,
+                                        textColor = p.ink.copy(alpha = 0.92f),
+                                        mutedColor = p.inkMuted,
+                                        codeBg = p.surfaceCard,
+                                        codeFg = p.ink,
+                                        linkColor = p.toneWorking,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 19.sp,
+                                    )
+                                }
+                                r.images.forEach { path ->
+                                    var bitmap by remember(path, post.machineName) { mutableStateOf<ImageBitmap?>(null) }
+                                    LaunchedEffect(path, post.machineName) {
+                                        bitmap = bridge.loadMediaBitmap(path, post.machineName)
+                                    }
+                                    bitmap?.let {
+                                        Image(bitmap = it, contentDescription = "Comment attachment",
+                                            modifier = Modifier.heightIn(max = 160.dp).clip(RoundedCornerShape(10.dp)))
+                                    }
+                                }
                             }
                         }
                     }
@@ -1396,55 +1320,62 @@ private fun FeedRepliesSheet(
             }
 
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(p.line))
-            Row(
-                modifier = Modifier.fillMaxWidth().clip(CircleShape)
-                    .background(p.surfaceElevated).border(1.dp, p.line, CircleShape)
-                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Box(Modifier.weight(1f)) {
-                    if (draft.isEmpty()) {
-                        val hint = if (slide == null) "Add a comment…" else
-                            "Comment on ${slideIndex + 1}/${post.visualMedia.size} · ${slide.displayPath.ifBlank { slide.path.substringAfterLast('/') }}…"
-                        Text(hint, color = p.inkMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(30.dp).background(p.toneWorking.copy(alpha = 0.18f), CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Text("Y", color = p.toneWorking, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    modifier = Modifier.weight(1f).clip(CircleShape)
+                        .background(p.surfaceElevated).border(1.dp, p.line, CircleShape)
+                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        if (draft.isEmpty()) {
+                            val hint = if (slide == null) "Add a comment for ${post.author}…" else
+                                "Comment on ${slideIndex + 1}/${post.visualMedia.size} · ${slide.displayPath.ifBlank { slide.path.substringAfterLast('/') }}…"
+                            Text(hint, color = p.inkMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        BasicTextField(value = draft, onValueChange = { reply.text = it }, maxLines = 4,
+                            textStyle = TextStyle(color = p.ink, fontSize = 14.sp), cursorBrush = SolidColor(p.toneWorking),
+                            modifier = Modifier.fillMaxWidth())
                     }
-                    BasicTextField(value = draft, onValueChange = { reply.text = it }, maxLines = 4,
-                        textStyle = TextStyle(color = p.ink, fontSize = 14.sp), cursorBrush = SolidColor(p.toneWorking),
-                        modifier = Modifier.fillMaxWidth())
-                }
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(p.surfaceElevated)
-                        .clickable(enabled = !uploading, onClick = attachImage),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (uploading) CircularProgressIndicator(color = p.toneWorking, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                    else Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Attach image", tint = p.inkMuted, modifier = Modifier.size(19.dp))
-                }
-                val canSend = !uploading && (draft.isNotBlank() || attached.isNotEmpty())
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (canSend) p.toneWorking else p.surfaceElevated)
-                        .clickable(enabled = canSend) {
-                            bridge.replyFeed(post.id, draft, images = attached.map { it.path },
-                                mediaPath = slide?.path, mediaDisplayPath = slide?.displayPath,
-                                mediaIndex = slide?.let { slideIndex + 1 }, mediaCount = slide?.let { post.visualMedia.size })
-                            reply.text = ""
-                            reply.images = emptyList()
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowUpward,
-                        contentDescription = "Send",
-                        tint = if (canSend) Color.White else p.inkDim,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(p.surfaceElevated)
+                            .clickable(enabled = !uploading, onClick = attachImage),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (uploading) CircularProgressIndicator(color = p.toneWorking, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        else Icon(Icons.Rounded.Image, contentDescription = "Attach image", tint = p.inkMuted, modifier = Modifier.size(19.dp))
+                    }
+                    val canSend = !uploading && (draft.isNotBlank() || attached.isNotEmpty())
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(if (canSend) p.toneWorking else p.surfaceElevated)
+                            .clickable(enabled = canSend) {
+                                bridge.replyFeed(post.id, draft, images = attached.map { it.path },
+                                    mediaPath = slide?.path, mediaDisplayPath = slide?.displayPath,
+                                    mediaIndex = slide?.let { slideIndex + 1 }, mediaCount = slide?.let { post.visualMedia.size })
+                                reply.text = ""
+                                reply.images = emptyList()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowUpward,
+                            contentDescription = "Send",
+                            tint = if (canSend) Color.White else p.inkDim,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }

@@ -87,7 +87,10 @@ public struct FeedReelsScreen: View {
     @State private var commentJump: CommentJumpRequest? = nil
     @FocusState private var inlineReplyFocusedPostId: String?
 
-    public init(store: ReflexMobileStore, onOpenAgentPane: @escaping (String) -> Void) {
+    private let returnTab: MobileTab
+
+    public init(store: ReflexMobileStore, returnTab: MobileTab = .agents, onOpenAgentPane: @escaping (String) -> Void) {
+        self.returnTab = returnTab
         self.store = store
         self.onOpenAgentPane = onOpenAgentPane
     }
@@ -149,8 +152,7 @@ public struct FeedReelsScreen: View {
             let stageW = isWideDuo ? duoReelW : fullW
             let stageH = isWideDuo ? duoStageH : fullH
             let topInset: CGFloat = isWideDuo ? 0 : safeTop
-            // On compact phones / Cover 5.4", clear the floating 5-tab Liquid Glass bottom capsule bar.
-            let bottomClearance: CGFloat = isWideDuo ? 0 : (safeBottom + 66)
+            let bottomClearance: CGFloat = isWideDuo ? 0 : safeBottom
 
             ZStack {
                 if isWideDuo {
@@ -231,6 +233,7 @@ public struct FeedReelsScreen: View {
             ) {
                 if let post = commentsPost {
                     MobileInstagramCommentsSheet(
+                        store: store,
                         post: post,
                         nowMs: nowMs,
                         activeSlideIndex: slideIndices[post.id] ?? 0,
@@ -241,8 +244,8 @@ public struct FeedReelsScreen: View {
                             commentsOpenPostId = nil
                             requestJump(for: post, reply: rep)
                         },
-                        onSend: { text in
-                            submitReply(post: post, text: text, choiceKey: nil, resolve: false, attachActiveMedia: true, images: [])
+                        onSend: { text, images in
+                            submitReply(post: post, text: text, choiceKey: nil, resolve: false, attachActiveMedia: true, images: images)
                         },
                         onClose: {
                             commentsOpenPostId = nil
@@ -351,6 +354,16 @@ public struct FeedReelsScreen: View {
         let storyOffset: CGFloat = activePostHasStoryBar ? 20 : 8
         return HStack(spacing: 8) {
             if !hudHidden {
+                Button {
+                    store.selectedTab = returnTab
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(onDark ? Color.white : Color.primary)
+                        .frame(width: 36, height: 36)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .accessibilityLabel("Back from feed")
                 Button {
                     guard currentIndex > 0 else { return }
                     MeniscusHaptics.shared.keyTap()
@@ -500,6 +513,7 @@ public struct FeedReelsScreen: View {
     private func duoSideCommentsDrawer(post: FeedPostInfo) -> some View {
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         return MobileInstagramCommentsSheet(
+            store: store,
             post: post,
             nowMs: nowMs,
             activeSlideIndex: slideIndices[post.id] ?? 0,
@@ -509,8 +523,8 @@ public struct FeedReelsScreen: View {
             onJumpToReply: { rep in
                 requestJump(for: post, reply: rep)
             },
-            onSend: { text in
-                submitReply(post: post, text: text, choiceKey: nil, resolve: false, attachActiveMedia: true)
+            onSend: { text, images in
+                submitReply(post: post, text: text, choiceKey: nil, resolve: false, attachActiveMedia: true, images: images)
             },
             onClose: {
                 withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
@@ -768,7 +782,8 @@ private struct MobileFeedReelCard: View {
     @State private var sentBanner: String? = nil
     @State private var sentBannerTask: Task<Void, Never>? = nil
     @State private var pickedReplyPhoto: PhotosPickerItem? = nil
-    @State private var attachedReplyImage: (thumb: UIImage, dataURI: String)? = nil
+    @State private var attachedReplyImage: ReplyPhoto?
+    @State private var photoFailed = false
 
     private var hasMedia: Bool { !post.visualMedia.isEmpty }
 
@@ -958,7 +973,7 @@ private struct MobileFeedReelCard: View {
                 Spacer(minLength: hasMedia ? (topInset + 74) : (topInset + 56))
                 bottomOverlay
             }
-            .opacity(hudHidden || (hasMedia && previewHeight != nil) ? 0 : 1)
+            .opacity(hudHidden || previewHeight != nil ? 0 : 1)
             .allowsHitTesting(!hudHidden && previewHeight == nil)
 
             // Layer 3: Bottom-Edge Hairline Playback Scrubber (2pt -> 5pt on drag)
@@ -1531,7 +1546,7 @@ private struct MobileFeedReelCard: View {
 
     private var inlineReplyCapsule: some View {
         let trimmed = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let canSend = !trimmed.isEmpty || attachedReplyImage != nil
+        let canSend = pickedReplyPhoto == nil && (!trimmed.isEmpty || attachedReplyImage != nil)
 
         return VStack(alignment: .leading, spacing: 6) {
             if let attached = attachedReplyImage {
@@ -1622,18 +1637,14 @@ private struct MobileFeedReelCard: View {
                 )
             )
         }
-        .onChange(of: pickedReplyPhoto) { _, item in
-            guard let item else { return }
-            Task {
-                defer { pickedReplyPhoto = nil }
-                if let data = try? await item.loadTransferable(type: Data.self),
-                   let ui = UIImage(data: data),
-                   let jpeg = ui.jpegData(compressionQuality: 0.72) {
-                    let uri = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
-                    attachedReplyImage = (thumb: ui, dataURI: uri)
-                }
-            }
+        .task(id: pickedReplyPhoto) {
+            guard let item = pickedReplyPhoto else { return }
+            let photo = await ReplyPhoto.load(item, store: store)
+            guard !Task.isCancelled else { return }
+            if let photo { attachedReplyImage = photo } else { photoFailed = true }
+            pickedReplyPhoto = nil
         }
+        .alert("Couldn’t attach image", isPresented: $photoFailed) { Button("OK") {} }
     }
 
     private func beginCommentAnchor() {
@@ -1643,8 +1654,8 @@ private struct MobileFeedReelCard: View {
 
     private func sendInlineDraft() {
         let trimmed = currentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let imgs = attachedReplyImage.map { [$0.dataURI] } ?? []
-        guard !trimmed.isEmpty || !imgs.isEmpty else { return }
+        let imgs = attachedReplyImage.map { [$0.path] } ?? []
+        guard pickedReplyPhoto == nil, !trimmed.isEmpty || !imgs.isEmpty else { return }
         if draftTimes.slides[activeSlideKey]?.pinned != true {
             beginCommentAnchor()
         }
@@ -1678,7 +1689,29 @@ private struct MobileFeedReelCard: View {
 
 // MARK: - Instagram-Style Comments Sheet & Unfolded Drawer Content
 
+private struct ReplyPhoto {
+    let thumb: UIImage
+    let path: String
+
+    private struct Upload: Decodable { let ok: Bool; let path: String }
+
+    @MainActor
+    static func load(_ item: PhotosPickerItem, store: ReflexMobileStore) async -> ReplyPhoto? {
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let image = UIImage(data: data),
+              let jpeg = image.jpegData(compressionQuality: 0.72) else { return nil }
+        if store.isDemoMode { return ReplyPhoto(thumb: image, path: "demo://photo.jpg") }
+        guard let url = URL(string: store.serverURLString), !Task.isCancelled else { return nil }
+        let client = ReflexAPIClient(base: url, token: store.serverToken)
+        let payload = ["name": "comment.jpg", "dataUrl": "data:image/jpeg;base64,\(jpeg.base64EncodedString())"]
+        guard let upload = try? await client.post("/api/upload", payload, as: Upload.self),
+              upload.ok, !upload.path.isEmpty else { return nil }
+        return ReplyPhoto(thumb: image, path: upload.path)
+    }
+}
+
 private struct MobileInstagramCommentsSheet: View {
+    let store: ReflexMobileStore
     let post: FeedPostInfo
     let nowMs: Int
     let activeSlideIndex: Int
@@ -1686,7 +1719,10 @@ private struct MobileInstagramCommentsSheet: View {
     let draftTimes: MobileDraftTimes
     let activeSlideKey: String
     let onJumpToReply: (FeedReplyInfo) -> Void
-    let onSend: (String) -> Void
+    let onSend: (String, [String]) -> Void
+    @State private var pickedPhoto: PhotosPickerItem?
+    @State private var attachment: ReplyPhoto?
+    @State private var photoFailed = false
     let onClose: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -1752,7 +1788,7 @@ private struct MobileInstagramCommentsSheet: View {
                             Text("No comments yet")
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundStyle(.primary)
-                            Text("Add a note, follow-up, or timestamped feedback below.")
+                            Text("Add a note, follow-up, or reference image below.")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
@@ -1802,7 +1838,20 @@ private struct MobileInstagramCommentsSheet: View {
                         .focused($composerFocused)
                         .onSubmit { sendIfReady() }
 
-                    let canSend = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    if let photo = attachment {
+                        Button { attachment = nil } label: {
+                            Image(uiImage: photo.thumb).resizable().scaledToFill()
+                                .frame(width: 26, height: 26).clipShape(Circle())
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .accessibilityLabel("Remove attached image")
+                    } else {
+                        PhotosPicker(selection: $pickedPhoto, matching: .images) {
+                            Image(systemName: "photo.fill").foregroundStyle(.secondary)
+                        }
+                        .accessibilityLabel("Attach image")
+                    }
+                    let canSend = pickedPhoto == nil && (attachment != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button(action: sendIfReady) {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 24))
@@ -1826,6 +1875,15 @@ private struct MobileInstagramCommentsSheet: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
         }
+        .task(id: pickedPhoto) {
+            guard let item = pickedPhoto else { return }
+            let photo = await ReplyPhoto.load(item, store: store)
+            guard !Task.isCancelled else { return }
+            attachment = photo
+            photoFailed = photo == nil
+            pickedPhoto = nil
+        }
+        .alert("Couldn’t attach image", isPresented: $photoFailed) { Button("OK") {} }
     }
 
     private func commentRow(_ reply: FeedReplyInfo) -> some View {
@@ -1901,6 +1959,13 @@ private struct MobileInstagramCommentsSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                ForEach(reply.images ?? [], id: \.self) { path in
+                    MobileImageCanvas(media: FeedMediaInfo(path: path, displayPath: "", kind: "image",
+                        machine: post.machine, mime: "image/jpeg"), store: store, preview: true)
+                        .frame(height: 150)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+
                 Button("Reply") {
                     composerFocused = true
                 }
@@ -1915,8 +1980,9 @@ private struct MobileInstagramCommentsSheet: View {
 
     private func sendIfReady() {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        onSend(trimmed)
+        guard pickedPhoto == nil, !trimmed.isEmpty || attachment != nil else { return }
+        onSend(trimmed, attachment.map { [$0.path] } ?? [])
+        attachment = nil
         draft = ""
     }
 }

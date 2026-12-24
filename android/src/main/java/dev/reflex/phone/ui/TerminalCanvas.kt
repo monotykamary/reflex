@@ -91,9 +91,10 @@ data class TerminalThemeSpec(
         idx in 0..15 -> ansi16.getOrElse(idx) { foreground }
         idx in 16..231 -> {
             val n = idx - 16
-            val r = (n / 36) * 51
-            val g = ((n / 6) % 6) * 51
-            val b = (n % 6) * 51
+            fun channel(x: Int) = if (x == 0) 0 else 55 + 40 * x
+            val r = channel(n / 36)
+            val g = channel((n / 6) % 6)
+            val b = channel(n % 6)
             Color(r, g, b)
         }
         else -> {
@@ -199,6 +200,28 @@ object TerminalThemes {
 // render as razor-sharp vector glyphs BEFORE Android's system/emoji fallback.
 // ---------------------------------------------------------------------------
 
+private val prompt = Regex("""^[│┃║▎▌]?\s*[❯›>](\s|$)""")
+private val menu = Regex("""^[│┃║▎▌]?\s*[❯>▸•›]\s*\d+[.)]\s|(?i)press (any key|enter)""")
+
+internal fun TerminalGridSnapshot.isEditorRow(row: Int): Boolean {
+    if (scrollOffset != 0 || inReplay || row !in lines.indices) return false
+    fun text(i: Int) = lines[i].spans.joinToString("") { it.text }.trim()
+    fun rule(i: Int) = text(i).count { it in "─━═" } >= 4
+    fun near(i: Int) = row == i || (row == i + 1 && text(row).isEmpty())
+    val start = (lines.size - 18).coerceAtLeast(0)
+    for (i in lines.lastIndex downTo start) {
+        val line = text(i)
+        if (!prompt.containsMatchIn(line) || menu.containsMatchIn(line)) continue
+        val top = (i - 1 downTo start).firstOrNull(::rule)
+        val bottom = (i + 1..lines.lastIndex).firstOrNull(::rule)
+        if (top != null && bottom != null && bottom - top <= 12 &&
+            (top..bottom).none { menu.containsMatchIn(text(it)) }) return row in top..bottom
+        return near(i) || (cursorVisible && cursorRow in i..i + 4 && row in i..cursorRow)
+    }
+    return !alternateScreen && cursorVisible && cursorRow in lines.indices &&
+        !menu.containsMatchIn(text(cursorRow)) && near(cursorRow)
+}
+
 private object TerminalFontCache {
     data class Typefaces(val regular: Typeface, val bold: Typeface)
 
@@ -214,7 +237,7 @@ private object TerminalFontCache {
                 val geistReg = Font.Builder(assets, "fonts/geist_mono.ttf")
                     .setWeight(FontStyle.FONT_WEIGHT_NORMAL)
                     .setSlant(FontStyle.FONT_SLANT_UPRIGHT)
-                    .setFontVariationSettings("'wght' 450")
+                    .setFontVariationSettings("'wght' 400")
                     .build()
                 val geistBold = Font.Builder(assets, "fonts/geist_mono.ttf")
                     .setWeight(FontStyle.FONT_WEIGHT_BOLD)
@@ -279,7 +302,7 @@ fun copyVisibleScreenText(snapshot: TerminalGridSnapshot): String =
  * - Exact cell-coordinate `echoOverlay` rendering + backspace `clearCols` erasure
  * - All 8 Terminal Themes (+ Auto) with live ANSI-16 recoloring
  * - `scaleObserver` smooth horizontal fit for Mac-sized PTYs + floating `Mac · cols×rows · Fit to phone` pill
- * - Real 2000-line Rust scrollback (`setScrollOffset`) + `↓ Live` jump pill
+ * - Real 5000-line Rust scrollback (`setScrollOffset`) + `↓ Live` jump pill
  * - Clickable `TerminalUrlMatch` links + pinch-to-zoom font size + long-press line copy
  */
 @Composable
@@ -291,6 +314,7 @@ fun ReflexTerminalCanvas(
     modifier: Modifier = Modifier,
     onFontSizeChanged: (Float) -> Unit = {},
     onGridSizeChanged: (cols: Int, rows: Int) -> Unit = { _, _ -> },
+    onScrollRows: (Int) -> Unit = {},
     onScrollOffsetChanged: (Int) -> Unit = {},
     onTakeOwnership: () -> Unit = {},
     onTapFocus: () -> Unit = {},
@@ -338,12 +362,12 @@ fun ReflexTerminalCanvas(
     }
 
     val textPaint = remember(typefaces) {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             typeface = typefaces.regular
         }
     }
     val boldPaint = remember(typefaces) {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             typeface = typefaces.bold
         }
     }
@@ -357,8 +381,8 @@ fun ReflexTerminalCanvas(
             .clipToBounds()
             .background(bgColor),
     ) {
-        val padH = 10.dp
-        val padV = 8.dp
+        val padH = 4.dp
+        val padV = 4.dp
         val padHPx = with(density) { padH.toPx() }
         val padVPx = with(density) { padV.toPx() }
         val availW = with(density) { (maxWidth - padH * 2).toPx().coerceAtLeast(100f) }
@@ -369,16 +393,13 @@ fun ReflexTerminalCanvas(
             textPaint.textSize = baseFontPx
             textPaint.measureText("M").coerceAtLeast(5f)
         }
-        val baseLineH = (baseFontPx * 1.36f).coerceAtLeast(12f)
-        val fittedCols = floor(availW / baseCharW).toInt().coerceIn(28, 220)
+        val baseLineH = (baseFontPx * 1.24f * 1.15f).coerceAtLeast(12f)
+        val fittedCols = floor(availW / baseCharW).toInt().coerceIn(24, 240)
         val fittedRows = floor(availH / baseLineH).toInt().coerceIn(8, 120)
 
-        val isObservingWiderMac = !snapshot.inReplay &&
-            snapshot.observingOther &&
-            !snapshot.owns &&
-            snapshot.cols > fittedCols
-        val scaleFactor = if (isObservingWiderMac && scaleObserver) {
-            min(1f, availW / (snapshot.cols.coerceAtLeast(1) * baseCharW)).coerceIn(0.45f, 1f)
+        val isObservingWiderMac = snapshot.observingOther && !snapshot.owns && snapshot.cols > fittedCols
+        val scaleFactor = if (scaleObserver || !isObservingWiderMac) {
+            min(1f, availW / (snapshot.cols.coerceAtLeast(1) * baseCharW))
         } else {
             1f
         }
@@ -395,15 +416,20 @@ fun ReflexTerminalCanvas(
             else panXOffsetPx = panXOffsetPx.coerceIn(0f, maxPanX)
         }
 
-        LaunchedEffect(fittedCols, fittedRows) {
+        LaunchedEffect(snapshot.paneId, snapshot.connected, snapshot.owns, snapshot.inReplay, fittedCols, fittedRows) {
             delay(160)
             onGridSizeChanged(fittedCols, fittedRows)
         }
 
+        // Geometry and snapshot changes must not cancel an in-progress gesture.
+        val liveGrid by androidx.compose.runtime.rememberUpdatedState(snapshot)
+        val tapFocus by androidx.compose.runtime.rememberUpdatedState(onTapFocus)
+        val dragLineHeight by androidx.compose.runtime.rememberUpdatedState(effectiveLineH)
+        val dragLimit by androidx.compose.runtime.rememberUpdatedState(maxPanX)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(snapshot.scrollOffset, snapshot.scrollbackLen, maxPanX, effectiveLineH) {
+                .pointerInput(snapshot.paneId) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         if (zoom != 1f) {
                             val next = (localFontSp * zoom).coerceIn(8.5f, 22f)
@@ -413,30 +439,26 @@ fun ReflexTerminalCanvas(
                                 onFontSizeChanged(next)
                             }
                         }
-                        if (maxPanX > 0f && pan.x != 0f) {
-                            panXOffsetPx = (panXOffsetPx - pan.x).coerceIn(0f, maxPanX)
+                        if (dragLimit > 0f && pan.x != 0f) {
+                            panXOffsetPx = (panXOffsetPx - pan.x).coerceIn(0f, dragLimit)
                         }
-                        if (pan.y != 0f && !snapshot.alternateScreen) {
+                        if (pan.y != 0f && zoom == 1f) {
                             scrollRemainderPx += pan.y
-                            val rowDelta = (scrollRemainderPx / effectiveLineH).toInt()
-                            if (rowDelta != 0) {
-                                scrollRemainderPx -= rowDelta * effectiveLineH
-                                val nextScroll = (snapshot.scrollOffset + rowDelta)
-                                    .coerceIn(0, snapshot.scrollbackLen.coerceAtLeast(0))
-                                if (nextScroll != snapshot.scrollOffset) {
-                                    onScrollOffsetChanged(nextScroll)
-                                }
+                            val rows = (scrollRemainderPx / dragLineHeight).toInt()
+                            if (rows != 0) {
+                                scrollRemainderPx -= rows * dragLineHeight
+                                onScrollRows(rows)
                             }
                         }
                     }
                 }
-                .pointerInput(snapshot.lines, snapshot.urls, effectiveCharW, effectiveLineH, panXOffsetPx) {
+                .pointerInput(snapshot.paneId, effectiveCharW, effectiveLineH, panXOffsetPx) {
                     detectTapGestures(
                         onTap = { offset ->
                             selectedLineIdx = null
                             val tappedRow = floor((offset.y - padVPx) / effectiveLineH).toInt()
                             val tappedCol = floor((offset.x - padHPx + panXOffsetPx) / effectiveCharW).toInt()
-                            val matchedUrl = snapshot.urls.firstOrNull { u ->
+                            val matchedUrl = liveGrid.urls.firstOrNull { u ->
                                 u.row == tappedRow && tappedCol in u.startCol until u.endCol
                             }
                             if (matchedUrl != null) {
@@ -446,14 +468,14 @@ fun ReflexTerminalCanvas(
                                             .addCategory(Intent.CATEGORY_BROWSABLE),
                                     )
                                 }
-                            } else {
-                                onTapFocus()
+                            } else if (!liveGrid.connected || liveGrid.isEditorRow(tappedRow)) {
+                                tapFocus()
                             }
                         },
                         onLongPress = { offset ->
                             view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                             val idx = floor((offset.y - padVPx) / effectiveLineH).toInt()
-                            if (idx in snapshot.lines.indices) {
+                            if (idx in liveGrid.lines.indices) {
                                 selectedLineIdx = idx
                             }
                         },
@@ -486,7 +508,7 @@ fun ReflexTerminalCanvas(
                     boldPaint.textSize = renderFontPx
                     val fm = textPaint.fontMetrics
                     val lineHeight = effectiveLineH
-                    val charWidth = textPaint.measureText("M").coerceAtLeast(1f)
+                    val charWidth = effectiveCharW
 
                     val echo = snapshot.echoOverlay?.takeIf { !it.suppressed }
                     val urlsByRow = snapshot.urls.groupBy { it.row }
@@ -494,7 +516,7 @@ fun ReflexTerminalCanvas(
                     snapshot.lines.forEachIndexed { idx, line ->
                         val topY = idx * lineHeight
                         if (topY + lineHeight < 0f || topY > size.height + lineHeight) return@forEachIndexed
-                        val baseline = topY - fm.ascent
+                        val baseline = topY + (lineHeight - fm.ascent - fm.descent) / 2f
 
                         if (selectedLineIdx == idx) {
                             drawRect(
@@ -524,7 +546,7 @@ fun ReflexTerminalCanvas(
                                 drawRect(
                                     color = resolvedBg,
                                     topLeft = Offset(x, topY),
-                                    size = Size(cellSpanWidth.coerceAtLeast(paint.measureText(span.text)), lineHeight),
+                                    size = Size(cellSpanWidth, lineHeight),
                                 )
                             }
                             drawIntoCanvas { canvas ->

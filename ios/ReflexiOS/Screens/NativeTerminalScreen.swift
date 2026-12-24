@@ -177,11 +177,13 @@ public final class MobileTerminalController: ObservableObject {
         rustSession.setScrollOffset(offset)
         let snap = rustSession.snapshot()
         scrollOffset = snap.scrollOffset
+        urls = snap.urls
         echoOverlay = snap.echoOverlay
     }
 
     public func sendBytes(_ text: String) {
         guard !text.isEmpty else { return }
+        if scrollOffset > 0 { terminalView?.scrollDown(lines: scrollOffset) }
         let now = RustLiveTerminalSession.nowMs()
 
         if isDemoMode {
@@ -228,10 +230,40 @@ public final class MobileTerminalController: ObservableObject {
     public func refreshMeasuredCellSize() {
         if let tv = terminalView {
             let measured = tv.measuredCellSize()
-            if measured.width > 1 && measured.height > 1 {
+            if measured.width > 1 && measured.height > 1 && measured != cellSize {
                 cellSize = measured
             }
         }
+    }
+
+    func isEditor(at point: CGPoint) -> Bool {
+        guard connected, scrollOffset == 0, let view = terminalView else { return false }
+        let term = view.getTerminal()
+        let row = Int(floor(point.y / cellSize.height))
+        guard (0..<term.rows).contains(row) else { return false }
+        func text(_ i: Int) -> String {
+            (term.getLine(row: i)?.translateToString(trimRight: true) ?? "")
+                .trimmingCharacters(in: .whitespaces)
+        }
+        func menu(_ i: Int) -> Bool {
+            text(i).range(of: #"^[│┃║▎▌]?\s*[❯>▸•›]\s*\d+[.)]\s|press (any key|enter)"#,
+                          options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        func rule(_ i: Int) -> Bool { text(i).filter { "─━═".contains($0) }.count >= 4 }
+        func near(_ i: Int) -> Bool { row == i || (row == i + 1 && text(row).isEmpty) }
+        let start = max(0, term.rows - 18)
+        let cursor = term.getCursorLocation().y
+        for i in (start..<term.rows).reversed() {
+            guard text(i).range(of: #"^[│┃║▎▌]?\s*[❯›>](\s|$)"#, options: .regularExpression) != nil,
+                  !menu(i) else { continue }
+            if let top = (start..<i).last(where: rule),
+               let bottom = ((i + 1)..<term.rows).first(where: rule),
+               bottom - top <= 12, !(top...bottom).contains(where: menu) {
+                return (top...bottom).contains(row)
+            }
+            return near(i) || (cursor >= i && cursor <= i + 4 && row >= i && row <= cursor)
+        }
+        return !term.isCurrentBufferAlternate && !menu(cursor) && near(cursor)
     }
 
     public func urlAt(point: CGPoint) -> URL? {
@@ -392,7 +424,8 @@ public struct NativeTerminalScreen: View {
     public var onSelectAgent: ((AgentInfo) -> Void)?
 
     @StateObject private var controller = MobileTerminalController()
-    @State private var showKeyDeck = true
+    @FocusState private var terminalFocused: Bool
+    @State private var showKeyDeck = false
     @State private var showSwitcher = false
     @State private var toastText: String? = nil
     @State private var toastTask: Task<Void, Never>? = nil
@@ -436,7 +469,7 @@ public struct NativeTerminalScreen: View {
             VStack(spacing: 0) {
                 terminalHeader
 
-                if isClamshell {
+                if isClamshell && showKeyDeck {
                     let dead = max(MeniscusMetrics.hingeCreaseDeadZone, geo.hingeCreaseHeight)
                     let topH = max(120, geo.clamshellTopHeight - 48)
                     let bottomH = max(180, size.height - topH - 48 - dead)
@@ -454,7 +487,8 @@ public struct NativeTerminalScreen: View {
                         state: keyDeck,
                         speech: speech,
                         availableHeight: bottomH,
-                        onOutput: handleTerminalKeyDeck
+                        onOutput: handleTerminalKeyDeck,
+                        onToggleTrackpad: { showKeyDeck = false }
                     )
                     .frame(height: bottomH, alignment: .bottom)
                 } else {
@@ -473,36 +507,41 @@ public struct NativeTerminalScreen: View {
                             }
                         )
                         .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else {
-                        HStack {
-                            Spacer()
-                            Button {
-                                withAnimation(Motion.pick(Motion.enter, reduce: reduce)) { showKeyDeck = true }
-                            } label: {
-                                Label("KeyDeck", systemImage: "keyboard")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 36)
-                                    .meniscusGlassCapsule(interactive: true)
-                            }
-                            .buttonStyle(Pressable())
-                            .padding(.trailing, 14)
-                            .padding(.bottom, 10)
-                        }
                     }
                 }
             }
             .background(Color(hex: activeTheme.background).ignoresSafeArea())
         }
-        .sheet(isPresented: $showSwitcher) {
+        .focusable()
+        .focused($terminalFocused)
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+            let key: String
+            switch press.key {
+            case .leftArrow: key = "ArrowLeft"
+            case .rightArrow: key = "ArrowRight"
+            case .upArrow: key = "ArrowUp"
+            default: key = "ArrowDown"
+            }
+            var mods = ModifierState()
+            if press.modifiers.contains(.shift) { mods.tap(.shift) }
+            if press.modifiers.contains(.control) { mods.tap(.control) }
+            if press.modifiers.contains(.option) { mods.tap(.option) }
+            if press.modifiers.contains(.command) { mods.tap(.command) }
+            controller.sendBytes(TerminalKeyEncoder.encode(key: key, mods: mods))
+            return .handled
+        }
+        .sheet(isPresented: $showSwitcher, onDismiss: { terminalFocused = true }) {
             sessionSwitcherSheet
         }
         .onAppear {
             ReflexTerminalFonts.registerBundledFontsIfNeeded()
+            terminalFocused = true
             keyDeck.frontmostApp = .claudeTerminal
             controller.attach(pane: agent.pane, store: store)
         }
         .onChange(of: agent.pane) { _, newPane in
+            showKeyDeck = false
             controller.attach(pane: newPane, store: store)
         }
         .onChange(of: store.optimisticEchoEnabled) { _, enabled in
@@ -580,25 +619,23 @@ public struct NativeTerminalScreen: View {
             }
             .buttonStyle(.plain)
 
-            if !isClamshell {
-                Button {
-                    MeniscusHaptics.shared.keyTap()
-                    withAnimation(Motion.pick(Motion.swap, reduce: reduce)) {
-                        showKeyDeck.toggle()
-                    }
-                } label: {
-                    Image(systemName: showKeyDeck ? "keyboard.chevron.compact.down" : "keyboard")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(showKeyDeck ? Tone.working : fg.opacity(0.84))
-                        .frame(width: 30, height: 30)
-                        .background(
-                            (showKeyDeck ? Tone.working.opacity(0.16) : fg.opacity(0.06)),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
+            Button {
+                MeniscusHaptics.shared.keyTap()
+                withAnimation(Motion.pick(Motion.swap, reduce: reduce)) {
+                    showKeyDeck.toggle()
                 }
-                .buttonStyle(Pressable())
-                .accessibilityLabel(showKeyDeck ? "Hide KeyDeck" : "Show KeyDeck")
+            } label: {
+                Image(systemName: showKeyDeck ? "keyboard.chevron.compact.down" : "keyboard")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(showKeyDeck ? Tone.working : fg.opacity(0.84))
+                    .frame(width: 30, height: 30)
+                    .background(
+                        (showKeyDeck ? Tone.working.opacity(0.16) : fg.opacity(0.06)),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
             }
+            .buttonStyle(Pressable())
+            .accessibilityLabel(showKeyDeck ? "Hide KeyDeck" : "Show KeyDeck")
 
             Menu {
                 Menu("Theme") {
@@ -711,7 +748,7 @@ public struct NativeTerminalScreen: View {
             let baseCellH = max(10.0, controller.cellSize.height)
             let macContentWidth = CGFloat(ptyCols) * baseCellW
             let macContentHeight = CGFloat(ptyRows) * baseCellH
-            let needsMacFit = isObservingMac && macContentWidth > geo.size.width + 4
+            let needsMacFit = isObservingMac && macContentWidth > geo.size.width
 
             ZStack(alignment: .topLeading) {
                 if needsMacFit && store.scaleObserver {
@@ -817,6 +854,8 @@ public struct NativeTerminalScreen: View {
             if let url = controller.urlAt(point: location) {
                 MeniscusHaptics.shared.keyTap()
                 UIApplication.shared.open(url)
+            } else if !showKeyDeck && controller.isEditor(at: location) {
+                withAnimation(Motion.pick(Motion.enter, reduce: reduce)) { showKeyDeck = true }
             }
         }
     }
@@ -1034,11 +1073,12 @@ private struct SwiftTermUIViewRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> ReflexTerminalUIView {
         let tv = ReflexTerminalUIView(frame: .zero)
+        tv.changeScrollback(5000)
         tv.terminalDelegate = context.coordinator
         tv.inputAccessoryView = nil
         applyTheme(theme, fontSize: fontSize, to: tv)
         controller.terminalView = tv
-        controller.refreshMeasuredCellSize()
+        Task { @MainActor in controller.refreshMeasuredCellSize() }
         return tv
     }
 
@@ -1098,8 +1138,11 @@ private struct SwiftTermUIViewRepresentable: UIViewRepresentable {
 
         func scrolled(source: TerminalView, position: Double) {
             Task { @MainActor in
-                let offset = UInt32(max(0, Int(((1.0 - position) * 200.0).rounded())))
-                controller.setScrollOffset(position >= 0.999 ? 0 : offset)
+                guard let view = controller.terminalView, source === view else { return }
+                let term = view.getTerminal()
+                let total = Int((view.contentSize.height / view.measuredCellSize().height).rounded())
+                let offset = max(0, total - term.rows - term.getTopVisibleRow())
+                if offset != controller.scrollOffset { controller.setScrollOffset(UInt32(offset)) }
             }
         }
 

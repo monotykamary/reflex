@@ -1,3 +1,7 @@
+import dev.reflex.phone.ui.AnsiSpan
+import dev.reflex.phone.ui.TerminalGridSnapshot
+import dev.reflex.phone.ui.TerminalLine
+import dev.reflex.phone.ui.isEditorRow
 import dev.reflex.phone.ui.KeyDeckEncoder
 import dev.reflex.phone.ui.KeyDeckLayouts
 import dev.reflex.phone.ui.KeyDeckModifiers
@@ -10,6 +14,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyDeckTest {
+    @Test
+    fun onlyLiveEditorTapsOpenKeys() {
+        val lines = listOf("transcript", "──────", "› Ask", "", "──────", "status")
+            .mapIndexed { i, text -> TerminalLine(i, listOf(AnsiSpan(text))) }
+        val grid = TerminalGridSnapshot(lines = lines, cursorRow = 2)
+        assertTrue(grid.isEditorRow(3))
+        assertFalse(grid.isEditorRow(0))
+        assertFalse(grid.isEditorRow(5))
+        assertFalse(grid.copy(scrollOffset = 1).isEditorRow(2))
+        assertFalse(grid.copy(inReplay = true).isEditorRow(2))
+    }
+
+    @Test
+    fun savedStepsEmitTerminalInput() {
+        fun step(key: String, vararg mods: ModKey) = KeyDeckEncoder.shortcutBytes(key, mods.toSet())
+        assertEquals("\u001b[1;2D", step("←", ModKey.SHIFT))
+        assertEquals("\u0003ls\r", step("C", ModKey.CONTROL) + step("L") + step("S") + step("return"))
+        assertEquals("\u001b[Z", step("tab", ModKey.SHIFT))
+        assertEquals("\u001b[24~", step("F12"))
+        assertEquals("!", step("1", ModKey.SHIFT))
+    }
+
     @Test
     fun terminalTopRowSendsKeysInsteadOfDesktopActionNames() {
         val keys = KeyDeckLayouts.terminalRow0

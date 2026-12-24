@@ -23,7 +23,7 @@ public struct ShortcutBuilderSheet: View {
     }
 
     @State private var category: KeyCategory = .abc
-    @State private var activeMods: Set<ModifierKind> = [.command]
+    @State private var activeMods: Set<ModifierKind> = []
     @State private var selectedKey: (key: String, code: String, display: String) = ("l", "KeyL", "L")
     @State private var priorSteps: [ShortcutStep] = []
     @State private var customLabel: String = ""
@@ -32,6 +32,7 @@ public struct ShortcutBuilderSheet: View {
     public init(state: KeyDeckState, mode: KeyDeckMode, onTry: @escaping (CustomShortcut) -> Void) {
         self.state = state
         self.mode = mode
+        _activeMods = State(initialValue: mode == .terminal ? [] : [.command])
         self.onTry = onTry
     }
 
@@ -136,6 +137,7 @@ public struct ShortcutBuilderSheet: View {
                             Button {
                                 MeniscusHaptics.shared.keyTap()
                                 priorSteps.append(currentStep)
+                                activeMods.removeAll()
                             } label: {
                                 Label("Add a step", systemImage: "plus.circle.fill")
                                     .font(.system(size: 12.5, weight: .semibold))

@@ -51,7 +51,28 @@ final class Mobile: XCTestCase {
     let close = app.buttons["Close comments"]
     XCTAssertTrue(close.waitForExistence(timeout: 4))
 
+    XCTAssertTrue(app.buttons["Attach image"].firstMatch.exists)
     close.tap()
+    app.buttons["Back from feed"].tap()
+    XCTAssertTrue(app.buttons["Feed"].firstMatch.waitForExistence(timeout: 4))
+  }
+
+  func testTerminalKeyboard() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--demo", "--demo-screen=terminal", "--demo-posture=portrait"]
+    app.launch()
+    let show = app.buttons["Show KeyDeck"]
+    XCTAssertTrue(show.waitForExistence(timeout: 8))
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+    XCTAssertTrue(show.exists)
+    show.tap()
+    let hide = app.buttons["Hide KeyDeck"]
+    XCTAssertTrue(hide.waitForExistence(timeout: 4))
+    hide.tap()
+    XCTAssertTrue(show.waitForExistence(timeout: 4))
+    show.tap()
+    XCTAssertTrue(hide.waitForExistence(timeout: 4))
   }
   func testControls() throws {
     guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone only") }

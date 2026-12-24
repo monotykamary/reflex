@@ -52,6 +52,17 @@ final class ReflexiOSTests: XCTestCase {
 
     // MARK: - Terminal KeyDeck ANSI / Kitty Encoding
 
+    @MainActor
+    func testSavedTerminalShortcutBytes() throws {
+        let deck = KeyDeckState()
+        let preset = try XCTUnwrap(KeyDeckShortcutPresets.terminal.first { $0.id == "term-shift-left" })
+        let shortcut = CustomShortcut(label: "Queue", steps: preset.steps + [ShortcutStep(key: "Enter", code: "Enter")])
+        let saved = try JSONEncoder().encode(shortcut)
+        var events: [KeyDeckOutputEvent] = []
+        deck.runShortcut(try JSONDecoder().decode(CustomShortcut.self, from: saved), mode: .terminal) { events.append($0) }
+        XCTAssertEqual(events, [.terminalBytes("\u{1B}[1;2D"), .terminalBytes("\r")])
+    }
+
     func testTerminalEncoderControlAndKittySequences() {
         var ctrl = ModifierState()
         ctrl.tap(.control)
@@ -59,6 +70,8 @@ final class ReflexiOSTests: XCTestCase {
 
         var shift = ModifierState()
         shift.tap(.shift)
+        XCTAssertEqual(TerminalKeyEncoder.encode(key: "ArrowLeft", mods: shift), "\u{1B}[1;2D")
+        XCTAssertEqual(TerminalKeyEncoder.encode(key: "F19", mods: shift), "\u{1B}[33;2~")
         XCTAssertEqual(TerminalKeyEncoder.encode(key: "Enter", mods: shift, kittyProtocol: true), "\u{1B}[13;2u")
         XCTAssertEqual(TerminalKeyEncoder.encode(key: "Tab", mods: shift), "\u{1B}[Z")
 
@@ -378,7 +391,7 @@ final class ReflexiOSTests: XCTestCase {
 
         // Real working top-strip presets (zero fake pinned app dock buttons)
         let termLabels = KeyDeckShortcutPresets.terminal.map(\.displayLabel)
-        XCTAssertEqual(termLabels, ["Esc", "⇧Tab", "⌃C", "⌃D", "/clear", "git status"])
+        XCTAssertEqual(termLabels, ["Esc", "⇧←", "⇧Tab", "⌃C", "⌃D", "/clear", "git status"])
         let deskLabels = KeyDeckShortcutPresets.desktop.map(\.displayLabel)
         XCTAssertEqual(deskLabels, ["⌘Space", "⌘Tab", "⌘C", "⌘V", "⌘Z", "⌃↑"])
     }

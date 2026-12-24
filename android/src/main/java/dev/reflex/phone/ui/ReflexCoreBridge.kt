@@ -591,6 +591,7 @@ interface ReflexCoreBridge {
     fun resizeTerminal(cols: Int, rows: Int)
     fun takeTerminalOwnership()
     fun releaseTerminalOwnership()
+    fun scrollTerminalRows(rows: Int)
     fun setTerminalScrollOffset(offset: Int)
     fun setOptimisticEchoEnabled(enabled: Boolean)
     fun sendTerminalInput(bytes: String, displayEcho: String = "")
@@ -661,6 +662,7 @@ object DefaultMacApps {
         badgeColor = Color(0xFF5C8CFF),
         shortcuts = listOf(
             ShortcutSpec("cl-esc", "Esc", "Esc", listOf("\u001b")),
+            ShortcutSpec("shift-left", "⇧←", "⇧←", listOf("\u001b[1;2D")),
             ShortcutSpec("cl-shifttab", "⇧Tab", "⇧Tab", listOf("\u001b[Z")),
             ShortcutSpec("cl-ctrlc", "⌃C", "⌃C", listOf("\u0003")),
             ShortcutSpec("cl-ctrld", "⌃D", "⌃D", listOf("\u0004")),
@@ -679,7 +681,7 @@ object DefaultMacApps {
 // Production ReflexCoreBridge: 100% Live Server Data + Live Rust UniFFI Core
 // ---------------------------------------------------------------------------
 
-class DefaultReflexCoreBridge : ReflexCoreBridge {
+class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferences? = null) : ReflexCoreBridge {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -724,6 +726,7 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
 
     private val _workspace = MutableStateFlow(
         WorkspaceSnapshot(
+            customShortcuts = loadShortcuts(),
             rustCoreActive = rust != null,
             rustCoreVersion = rust?.version,
             rustTokenVersion = rust?.tokenVersion,
@@ -1387,6 +1390,19 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         }
     }
 
+    override fun scrollTerminalRows(rows: Int) {
+        val grid = _terminal.value
+        if (!grid.connected || grid.inReplay || rows == 0) return
+        if (grid.alternateScreen || grid.scrollbackLen == 0) {
+            termWs?.send(JSONObject().put("type", "scroll")
+                .put("direction", if (rows > 0) "up" else "down")
+                .put("lines", kotlin.math.abs(rows).coerceAtMost(8)).toString())
+        } else {
+            val next = (grid.scrollOffset + rows).coerceIn(0, grid.scrollbackLen)
+            if (next != grid.scrollOffset) setTerminalScrollOffset(next)
+        }
+    }
+
     override fun setTerminalScrollOffset(offset: Int) {
         val clamped = offset.coerceAtLeast(0)
         val snap = synchronized(rustLock) {
@@ -1537,6 +1553,11 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
             }
         }
         val readFlag = if (p.has("read") && !p.isNull("read")) p.optBoolean("read", false) else false
+        val title = p.optString("title").trim()
+        val body = p.optString("body")
+        val opening = body.substringBefore('\n').trim().trimStart('#', '>', ' ').trim('*')
+        val duplicate = p.optString("source") == "passive" &&
+            (opening == title || (title.endsWith("…") && opening.startsWith(title.dropLast(1))))
         return FeedItemModel(
             id = p.optString("id"),
             kind = p.optString("kind", "update"),
@@ -1547,8 +1568,8 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
             authorProfile = p.optString("authorProfile").takeIf { it.isNotBlank() && it != "null" },
             project = p.optString("project"),
             machineName = p.optString("machine").takeIf { it.isNotBlank() && it != "null" },
-            title = p.optString("title"),
-            summary = p.optString("body"),
+            title = if (duplicate) "" else if (body.isEmpty()) title.substringBefore('\n') else title,
+            summary = body.ifEmpty { title.substringAfter('\n', "").trim() },
             timestamp = formatRelativeTime(nowMs - atMs),
             atMs = atMs,
             unread = !readFlag,
@@ -2465,8 +2486,25 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
         _workspace.update { it.copy(activeDesktopUrl = null, activeDesktopName = null, activeDesktopMachineId = null) }
     }
 
+    private fun loadShortcuts(): List<ShortcutSpec> = runCatching {
+        val stored = JSONArray(prefs?.getString("terminal_shortcuts", null) ?: return@runCatching emptyList<ShortcutSpec>())
+        List(stored.length()) { i ->
+            val item = stored.getJSONObject(i)
+            val steps = item.getJSONArray("steps")
+            ShortcutSpec(item.getString("id"), item.getString("label"), item.getString("display"),
+                List(steps.length()) { steps.getString(it) })
+        }
+    }.getOrDefault(emptyList())
+
     override fun addCustomShortcut(shortcut: ShortcutSpec) {
         _workspace.update { ws -> ws.copy(customShortcuts = ws.customShortcuts + shortcut) }
+        val storage = prefs ?: return
+        val stored = JSONArray()
+        for (item in _workspace.value.customShortcuts) {
+            stored.put(JSONObject().put("id", item.id).put("label", item.label)
+                .put("display", item.chordDisplay).put("steps", JSONArray(item.steps)))
+        }
+        storage.edit().putString("terminal_shortcuts", stored.toString()).apply()
     }
 
     override fun clearToast() {
@@ -2544,8 +2582,12 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                     curUnderline = cell.underline
                     curInverse = cell.inverse
                 }
+                // Keep fallback glyph advances from shifting the following ASCII run.
+                val separate = cell.wide || cell.text.any { it.code > 127 }
+                if (separate) flush()
                 buf.append(cell.text.ifEmpty { " " })
                 spanCells += if (cell.wide) 2 else 1
+                if (separate) flush()
             }
             flush()
 

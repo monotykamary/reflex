@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use std::io::Read;
 use std::sync::LazyLock;
 
-const DEFAULT_SCROLLBACK: usize = 2000;
+const DEFAULT_SCROLLBACK: usize = 5000;
 const MAX_DECOMPRESSED_PACKET: usize = 16 * 1024 * 1024;
 
 static URL_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -59,7 +59,6 @@ pub struct TerminalSessionEngine {
     input_seq: u64,
     input_ack: u64,
     last_input_sent_ms: Option<(u64, u64)>,
-    scroll_offset: usize,
 }
 
 impl TerminalSessionEngine {
@@ -83,7 +82,6 @@ impl TerminalSessionEngine {
             input_seq: 0,
             input_ack: 0,
             last_input_sent_ms: None,
-            scroll_offset: 0,
         }
     }
 
@@ -100,7 +98,6 @@ impl TerminalSessionEngine {
 
     pub fn set_scroll_offset(&mut self, offset: usize) {
         let clamped = offset.min(DEFAULT_SCROLLBACK);
-        self.scroll_offset = clamped;
         self.parser.screen_mut().set_scrollback(clamped);
     }
 
@@ -232,7 +229,6 @@ impl TerminalSessionEngine {
                         DEFAULT_SCROLLBACK,
                         TitleCallbacks::default(),
                     );
-                    self.scroll_offset = 0;
                     self.echo.reset();
                 }
             }
@@ -365,6 +361,7 @@ impl TerminalSessionEngine {
 
     /// Prepares an outbound user text input frame and updates `OptimisticEchoEngine`.
     pub fn prepare_input(&mut self, data: &str, now_ms: u64) -> OutboundTermCommand {
+        self.set_scroll_offset(0);
         if !self.ownership.state().in_replay {
             self.echo.on_input(data, self.parser.screen(), now_ms);
         }
@@ -500,8 +497,15 @@ impl TerminalSessionEngine {
             pane: self.pane.clone(),
             cols,
             rows,
-            scrollback_len: DEFAULT_SCROLLBACK as u32,
-            scroll_offset: self.scroll_offset as u32,
+            // A mouse-reporting TUI handles wheel events itself.
+            scrollback_len: if screen.alternate_screen()
+                || screen.mouse_protocol_mode() != vt100::MouseProtocolMode::None
+            {
+                0
+            } else {
+                DEFAULT_SCROLLBACK as u32
+            },
+            scroll_offset: screen.scrollback() as u32,
             alternate_screen: screen.alternate_screen(),
             title: self.parser.callbacks().title.clone(),
             cursor: TerminalCursor {
@@ -882,6 +886,20 @@ mod tests {
     use super::*;
     use flate2::{write::GzEncoder, Compression};
     use std::io::Write;
+
+    #[test]
+    fn scrollback_tracks_available_rows_and_returns_to_live_on_input() {
+        let mut eng = TerminalSessionEngine::new("pane", 80, 24, false);
+        eng.process_bytes(&b"row\r\n".repeat(26), 1);
+        eng.set_scroll_offset(999);
+        assert_eq!(eng.snapshot().scroll_offset, 3);
+        eng.prepare_input("\x1b[1;2D", 2);
+        assert_eq!(eng.snapshot().scroll_offset, 0);
+        eng.process_bytes(b"\x1b[?1000h", 3);
+        assert_eq!(eng.snapshot().scrollback_len, 0);
+        eng.process_bytes(b"\x1b[?1000l", 4);
+        assert!(eng.snapshot().scrollback_len > 0);
+    }
 
     #[test]
     fn grid_snapshot_extracts_ansi_colors_cursor_and_urls() {

@@ -352,7 +352,7 @@ fun ReflexWorkspaceApp(
                             }
                         }
 
-                        ReflexBottomNavBar(
+                        if (activeTab != ReflexTab.FEED) ReflexBottomNavBar(
                             activeTab = activeTab,
                             needsYouCount = needsYouCount,
                             unreadFeedCount = unreadFeedCount,
@@ -461,28 +461,6 @@ fun HarnessLogoTile(
                 .fillMaxSize()
                 .padding(if (base == "codex") 2.dp else 3.5.dp),
         )
-    }
-}
-
-@Composable
-private fun ProfilePill(
-    profile: String,
-    harness: String,
-    modifier: Modifier = Modifier,
-) {
-    val p = LocalMeniscus.current
-    val tint = profileTint(harness, p.isDark)
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(tint.copy(alpha = if (p.isDark) 0.18f else 0.12f))
-            .border(0.5.dp, tint.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 6.5.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Icon(Icons.Rounded.Person, contentDescription = null, tint = tint, modifier = Modifier.size(10.5.dp))
-        Text("[$profile]", color = tint, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -1584,9 +1562,6 @@ private fun AgentHierarchyRow(
                         maxLines = 1,
                     )
                 }
-                agent.profile?.let { prof ->
-                    ProfilePill(profile = prof, harness = agent.baseHarness)
-                }
                 agent.remoteHost?.let { m ->
                     MachineBadge(machine = m)
                 }
@@ -2215,7 +2190,8 @@ private fun SessionTerminalOverlay(
     val clipboard = LocalClipboardManager.current
     val prefs = host.appPrefs
 
-    var keyDeckVisible by remember { mutableStateOf(true) }
+    var keyDeckVisible by remember(paneId) { mutableStateOf(false) }
+    BackHandler(enabled = keyDeckVisible) { keyDeckVisible = false }
     var showSwitcher by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showThemeMenu by remember { mutableStateOf(false) }
@@ -2236,7 +2212,7 @@ private fun SessionTerminalOverlay(
     val systemKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(paneId, keyDeckVisible) {
         terminalFocus.requestFocus()
-        if (keyDeckVisible) systemKeyboard?.hide()
+        systemKeyboard?.hide()
     }
     Column(
         modifier = Modifier
@@ -2244,7 +2220,7 @@ private fun SessionTerminalOverlay(
             .focusRequester(terminalFocus)
             .onPreviewKeyEvent { event ->
                 val key = event.nativeKeyEvent
-                val bytes = KeyDeckEncoder.hardwareNavigation(key) ?: return@onPreviewKeyEvent false
+                val bytes = KeyDeckEncoder.hardwareInput(key) ?: return@onPreviewKeyEvent false
                 if (key.action == android.view.KeyEvent.ACTION_DOWN) bridge.sendTerminalInput(bytes)
                 true
             }
@@ -2486,11 +2462,13 @@ private fun SessionTerminalOverlay(
                 host.onUpdatePrefs(prefs.copy(terminalFontSize = nextSize))
             },
             onGridSizeChanged = { cols, rows -> bridge.resizeTerminal(cols, rows) },
-            onScrollOffsetChanged = { offset -> bridge.setTerminalScrollOffset(offset) },
+            onScrollOffsetChanged = bridge::setTerminalScrollOffset,
+            onScrollRows = bridge::scrollTerminalRows,
             onTakeOwnership = { bridge.takeTerminalOwnership() },
             onTapFocus = {
                 terminalFocus.requestFocus()
-                if (!terminal.connected && !terminal.connecting) {
+                if (terminal.connected) keyDeckVisible = true
+                else if (!terminal.connecting) {
                     bridge.selectAgentPane(paneId)
                 }
             },

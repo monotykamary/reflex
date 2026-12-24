@@ -440,11 +440,28 @@ public enum TerminalKeyEncoder {
         let cmd = mods.isActive(.command)
         let fn = mods.isActive(.function)
 
-        // Command-arrow shortcuts match macOS terminal editing expectations
-        if cmd {
-            if key == "ArrowLeft" || key == "ArrowUp" { return "\u{01}" } // Ctrl-A
-            if key == "ArrowRight" || key == "ArrowDown" { return "\u{05}" } // Ctrl-E
-            if key == "Backspace" { return "\u{15}" } // Ctrl-U
+        let m = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0) + (cmd ? 8 : 0)
+        func navigation(_ letter: String) -> String {
+            m == 1 ? "\u{1B}[\(letter)" : "\u{1B}[1;\(m)\(letter)"
+        }
+        func numbered(_ n: Int) -> String {
+            m == 1 ? "\u{1B}[\(n)~" : "\u{1B}[\(n);\(m)~"
+        }
+        if cmd && key == "Backspace" { return "\u{15}" }
+        if !fn && m == 9 {
+            if key == "ArrowLeft" || key == "ArrowUp" { return "\u{01}" }
+            if key == "ArrowRight" || key == "ArrowDown" { return "\u{05}" }
+        }
+        if !fn && (m == 3 || m == 5) {
+            if key == "ArrowLeft" { return "\u{1B}b" }
+            if key == "ArrowRight" { return "\u{1B}f" }
+        }
+        if key.first == "F", let n = Int(key.dropFirst()), (1...19).contains(n) {
+            if n <= 4 {
+                let letter = ["P", "Q", "R", "S"][n - 1]
+                return m == 1 ? "\u{1B}O\(letter)" : navigation(letter)
+            }
+            return numbered([15,17,18,19,20,21,23,24,25,26,28,29,31,32,33][n - 5])
         }
 
         // Special keys
@@ -461,33 +478,17 @@ public enum TerminalKeyEncoder {
         case "Backspace":
             return alt ? "\u{1B}\u{7F}" : "\u{7F}"
         case "Delete":
-            return "\u{1B}[3~"
+            return numbered(3)
         case "Escape":
             return "\u{1B}"
-        case "ArrowUp":
-            return fn ? "\u{1B}[5~" : modifiedArrow("A", shift: shift, alt: alt, ctrl: ctrl)
-        case "ArrowDown":
-            return fn ? "\u{1B}[6~" : modifiedArrow("B", shift: shift, alt: alt, ctrl: ctrl)
-        case "ArrowRight":
-            return fn ? "\u{1B}[F" : modifiedArrow("C", shift: shift, alt: alt, ctrl: ctrl)
-        case "ArrowLeft":
-            return fn ? "\u{1B}[H" : modifiedArrow("D", shift: shift, alt: alt, ctrl: ctrl)
-        case "Home": return "\u{1B}[H"
-        case "End": return "\u{1B}[F"
-        case "PageUp": return "\u{1B}[5~"
-        case "PageDown": return "\u{1B}[6~"
-        case "F1": return "\u{1B}OP"
-        case "F2": return "\u{1B}OQ"
-        case "F3": return "\u{1B}OR"
-        case "F4": return "\u{1B}OS"
-        case "F5": return "\u{1B}[15~"
-        case "F6": return "\u{1B}[17~"
-        case "F7": return "\u{1B}[18~"
-        case "F8": return "\u{1B}[19~"
-        case "F9": return "\u{1B}[20~"
-        case "F10": return "\u{1B}[21~"
-        case "F11": return "\u{1B}[23~"
-        case "F12": return "\u{1B}[24~"
+        case "ArrowUp": return fn ? numbered(5) : navigation("A")
+        case "ArrowDown": return fn ? numbered(6) : navigation("B")
+        case "ArrowRight": return fn ? navigation("F") : navigation("C")
+        case "ArrowLeft": return fn ? navigation("H") : navigation("D")
+        case "Home": return navigation("H")
+        case "End": return navigation("F")
+        case "PageUp": return numbered(5)
+        case "PageDown": return numbered(6)
         default:
             break
         }
@@ -511,10 +512,7 @@ public enum TerminalKeyEncoder {
         return out
     }
 
-    private static func modifiedArrow(_ letter: String, shift: Bool, alt: Bool, ctrl: Bool) -> String {
-        let m = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0)
-        return m > 1 ? "\u{1B}[1;\(m)\(letter)" : "\u{1B}[\(letter)"
-    }
+
 }
 
 // MARK: - App-Context & Custom Multi-Step Shortcuts
@@ -592,6 +590,7 @@ public enum KeyDeckHeightScale: String, CaseIterable, Identifiable, Codable, Sen
 public enum KeyDeckShortcutPresets {
     public static let terminal: [CustomShortcut] = [
         CustomShortcut(id: "term-esc", label: "Esc", steps: [ShortcutStep(modifiers: [], key: "Escape", code: "Escape", displayKey: "Esc")]),
+        CustomShortcut(id: "term-shift-left", label: "⇧←", steps: [ShortcutStep(modifiers: [.shift], key: "ArrowLeft", code: "ArrowLeft", displayKey: "←")]),
         CustomShortcut(id: "term-shift-tab", label: "⇧Tab", steps: [ShortcutStep(modifiers: [.shift], key: "Tab", code: "Tab", displayKey: "Tab")]),
         CustomShortcut(id: "term-ctrl-c", label: "⌃C", steps: [ShortcutStep(modifiers: [.control], key: "c", code: "KeyC", displayKey: "C")]),
         CustomShortcut(id: "term-ctrl-d", label: "⌃D", steps: [ShortcutStep(modifiers: [.control], key: "d", code: "KeyD", displayKey: "D")]),

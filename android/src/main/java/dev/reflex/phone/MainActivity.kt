@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     private val feedPlayer by lazy { FeedPlayer(fullscreen) }
     private lateinit var fullscreen: DesktopFullscreen
-    private val coreBridge by lazy { DefaultReflexCoreBridge() }
+    private val coreBridge by lazy { DefaultReflexCoreBridge(prefs) }
     private val tasks = Executors.newSingleThreadExecutor()
     private val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()

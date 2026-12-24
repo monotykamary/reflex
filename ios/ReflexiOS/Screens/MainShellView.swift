@@ -17,6 +17,7 @@ public struct MainShellView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var returnTab: MobileTab = .agents
     @State private var openTerminalAgent: AgentInfo?
     @State private var showRemoteSettingsSheet = false
     @Namespace private var tabGlassNS
@@ -113,6 +114,9 @@ public struct MainShellView: View {
         .animation(Motion.pick(Motion.spring, reduce: reduce), value: posture)
         .animation(Motion.pick(Motion.enter, reduce: reduce), value: store.activeDesktop?.id)
         .animation(Motion.pick(Motion.enter, reduce: reduce), value: store.needsPairing)
+        .onChange(of: store.selectedTab) { previous, next in
+            if next == .feed { returnTab = previous }
+        }
         .onChange(of: store.state.railAgents) { _, agents in
             if initialOpenTerminal && openTerminalAgent == nil, let first = store.selectedAgent ?? agents.first {
                 openTerminalAgent = first
@@ -238,7 +242,7 @@ public struct MainShellView: View {
                 ContentUnavailableView("Select an Agent", systemImage: "terminal")
             }
         case .feed:
-            FeedReelsScreen(store: store) { pane in
+            FeedReelsScreen(store: store, returnTab: returnTab) { pane in
                 store.selectedAgentPane = pane
                 store.selectedTab = .agents
             }
@@ -268,7 +272,7 @@ public struct MainShellView: View {
                 }
             }
         case .feed:
-            FeedReelsScreen(store: store) { pane in
+            FeedReelsScreen(store: store, returnTab: returnTab) { pane in
                 if let found = store.state.railAgents.first(where: { $0.pane == pane }) {
                     openTerminalAgent = found
                 }
@@ -409,7 +413,7 @@ public struct MainShellView: View {
                         }
                     }
                 case .feed:
-                    FeedReelsScreen(store: store) { pane in
+                    FeedReelsScreen(store: store, returnTab: returnTab) { pane in
                         if let found = store.state.railAgents.first(where: { $0.pane == pane }) {
                             openTerminalAgent = found
                         }
@@ -432,55 +436,57 @@ public struct MainShellView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Meniscus Liquid Glass 5-Tab Bottom Capsule Bar
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 4) {
-                    ForEach(MobileTab.allCases) { tab in
-                        let on = store.selectedTab == tab
-                        Button {
-                            MeniscusHaptics.shared.keyTap()
-                            withAnimation(Motion.pick(Motion.swap, reduce: reduce)) {
-                                store.selectedTab = tab
-                            }
-                        } label: {
-                            VStack(spacing: 2.5) {
-                                ZStack(alignment: .topTrailing) {
-                                    Image(systemName: tab.symbol)
-                                        .font(.system(size: 17, weight: on ? .semibold : .regular))
-                                    if tab == .agents && store.blockedCount > 0 {
-                                        Circle()
-                                            .fill(Tone.blocked)
-                                            .frame(width: 7, height: 7)
-                                            .offset(x: 4, y: -2)
-                                    } else if tab == .feed && store.feed.open > 0 {
-                                        Circle()
-                                            .fill(Tone.working)
-                                            .frame(width: 7, height: 7)
-                                            .offset(x: 4, y: -2)
+            if store.selectedTab != .feed {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 4) {
+                        ForEach(MobileTab.allCases) { tab in
+                            let on = store.selectedTab == tab
+                            Button {
+                                MeniscusHaptics.shared.keyTap()
+                                withAnimation(Motion.pick(Motion.swap, reduce: reduce)) {
+                                    store.selectedTab = tab
+                                }
+                            } label: {
+                                VStack(spacing: 2.5) {
+                                    ZStack(alignment: .topTrailing) {
+                                        Image(systemName: tab.symbol)
+                                            .font(.system(size: 17, weight: on ? .semibold : .regular))
+                                        if tab == .agents && store.blockedCount > 0 {
+                                            Circle()
+                                                .fill(Tone.blocked)
+                                                .frame(width: 7, height: 7)
+                                                .offset(x: 4, y: -2)
+                                        } else if tab == .feed && store.feed.open > 0 {
+                                            Circle()
+                                                .fill(Tone.working)
+                                                .frame(width: 7, height: 7)
+                                                .offset(x: 4, y: -2)
+                                        }
+                                    }
+                                    Text(tab.rawValue)
+                                        .font(.system(size: 9.5, weight: on ? .semibold : .medium))
+                                }
+                                .foregroundStyle(on ? Tone.working : Color.primary.opacity(0.62))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 50)
+                                .background {
+                                    if on {
+                                        Capsule()
+                                            .fill(Tone.working.opacity(0.14))
+                                            .matchedGeometryEffect(id: "tab-active", in: tabGlassNS)
                                     }
                                 }
-                                Text(tab.rawValue)
-                                    .font(.system(size: 9.5, weight: on ? .semibold : .medium))
                             }
-                            .foregroundStyle(on ? Tone.working : Color.primary.opacity(0.62))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                            .background {
-                                if on {
-                                    Capsule()
-                                        .fill(Tone.working.opacity(0.14))
-                                        .matchedGeometryEffect(id: "tab-active", in: tabGlassNS)
-                                }
-                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .meniscusGlassCapsule()
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .meniscusGlassCapsule()
+                .padding(.horizontal, 14)
+                .padding(.bottom, 6)
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 6)
         }
     }
 

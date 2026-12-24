@@ -201,8 +201,41 @@ object KeyDeckEncoder {
         else -> ""
     }
 
-    fun hardwareNavigation(event: KeyEvent): String? {
+    fun shortcutBytes(key: String, held: Set<ModKey>): String {
+        val mods = held.fold(KeyDeckModifiers(), KeyDeckTransitions::tap)
+        val raw = when (key) {
+            "esc", "tab", "return" -> return encodeTerminalSpecial(key, mods)
+            "delete" -> return encodeTerminalSpecial("backspace", mods)
+            "Space" -> " "
+            "←" -> "$ESC[D"
+            "↑" -> "$ESC[A"
+            "↓" -> "$ESC[B"
+            "→" -> "$ESC[C"
+            "Home" -> "$ESC[H"
+            "End" -> "$ESC[F"
+            "PgUp" -> "$ESC[5~"
+            "PgDn" -> "$ESC[6~"
+            else -> if (key.startsWith("F") && key.length > 1) {
+                functionKey(key.drop(1).toInt())
+            } else key.lowercase()
+        }
+        val index = "1234567890-=".indexOf(raw)
+        val shifted = if (index >= 0) "!@#$%^&*()_+"[index].toString() else null
+        return encodeTerminalChar(raw, shifted, mods)
+    }
+
+    fun hardwareInput(event: KeyEvent): String? {
+        fun mode(active: Boolean) = if (active) ModMode.ONE_SHOT else ModMode.OFF
+        val mods = KeyDeckModifiers(
+            shift = mode(event.isShiftPressed), control = mode(event.isCtrlPressed),
+            option = mode(event.isAltPressed), command = mode(event.isMetaPressed),
+            fn = mode(event.isFunctionPressed),
+        )
         val raw = when (event.keyCode) {
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> return encodeTerminalSpecial("return", mods)
+            KeyEvent.KEYCODE_TAB -> return encodeTerminalSpecial("tab", mods)
+            KeyEvent.KEYCODE_ESCAPE -> return ESC
+            KeyEvent.KEYCODE_DEL -> return encodeTerminalSpecial("backspace", mods)
             KeyEvent.KEYCODE_DPAD_UP -> "$ESC[A"
             KeyEvent.KEYCODE_DPAD_DOWN -> "$ESC[B"
             KeyEvent.KEYCODE_DPAD_RIGHT -> "$ESC[C"
@@ -214,14 +247,14 @@ object KeyDeckEncoder {
             KeyEvent.KEYCODE_INSERT -> "$ESC[2~"
             KeyEvent.KEYCODE_FORWARD_DEL -> "$ESC[3~"
             in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> functionKey(event.keyCode - KeyEvent.KEYCODE_F1 + 1)
-            else -> return null
+            else -> {
+                val code = event.getUnicodeChar(event.metaState and
+                    (KeyEvent.META_SHIFT_ON or KeyEvent.META_CAPS_LOCK_ON or KeyEvent.META_NUM_LOCK_ON))
+                if (code < 32 || !Character.isValidCodePoint(code)) return null
+                return encodeTerminalChar(String(Character.toChars(code)), null, mods.copy(shift = ModMode.OFF))
+            }
         }
-        fun mode(active: Boolean) = if (active) ModMode.ONE_SHOT else ModMode.OFF
-        return encodeTerminalChar(raw, null, KeyDeckModifiers(
-            shift = mode(event.isShiftPressed), control = mode(event.isCtrlPressed),
-            option = mode(event.isAltPressed), command = mode(event.isMetaPressed),
-            fn = mode(event.isFunctionPressed),
-        ))
+        return encodeTerminalChar(raw, null, mods)
     }
 
     fun encodeTerminalChar(raw: String, shiftedAlternate: String?, mods: KeyDeckModifiers): String {
@@ -866,7 +899,7 @@ fun ReflexKeyDeck(
     if (showShortcutBuilder) {
         CustomShortcutBuilderSheet(
             onDismiss = { showShortcutBuilder = false },
-            onTryIt = { chord -> onEmitOutput("Try $chord", chord, true) },
+            onTryIt = onShortcutTap,
             onAdd = { shortcut ->
                 onAddShortcut(shortcut)
                 showShortcutBuilder = false
@@ -1842,15 +1875,15 @@ private fun ShortcutChip(spec: ShortcutSpec, onClick: () -> Unit) {
 @Composable
 fun CustomShortcutBuilderSheet(
     onDismiss: () -> Unit,
-    onTryIt: (String) -> Unit,
+    onTryIt: (ShortcutSpec) -> Unit,
     onAdd: (ShortcutSpec) -> Unit,
 ) {
     val p = LocalMeniscus.current
-    var heldMods by remember { mutableStateOf(setOf(ModKey.COMMAND)) }
+    var heldMods by remember { mutableStateOf(emptySet<ModKey>()) }
     var selectedTab by remember { mutableStateOf("ABC") }
     var selectedKey by remember { mutableStateOf("L") }
     var labelOverride by remember { mutableStateOf("") }
-    val steps = remember { mutableStateListOf<String>() }
+    val steps = remember { mutableStateListOf<Pair<String, String>>() }
 
     fun currentChord(): String = buildString {
         if (ModKey.FN in heldMods) append("fn ")
@@ -1861,7 +1894,13 @@ fun CustomShortcutBuilderSheet(
         append(selectedKey)
     }
 
-    val fullSequence = (steps + currentChord()).joinToString(" → ")
+    val current = currentChord() to KeyDeckEncoder.shortcutBytes(selectedKey, heldMods)
+    val sequence = steps + current
+    val fullSequence = sequence.joinToString(" → ") { it.first }
+    fun shortcut() = ShortcutSpec(
+        "usr-${System.currentTimeMillis()}", labelOverride.trim().ifEmpty { fullSequence },
+        fullSequence, sequence.map { it.second },
+    )
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -1889,9 +1928,7 @@ fun CustomShortcutBuilderSheet(
                         .clip(RoundedCornerShape(999.dp))
                         .background(p.toneWorking)
                         .clickable {
-                            val chord = fullSequence
-                            val label = labelOverride.trim().ifEmpty { chord }
-                            onAdd(ShortcutSpec("usr-${System.currentTimeMillis()}", label, chord, steps + currentChord()))
+                            onAdd(shortcut())
                         }
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                 ) {
@@ -1914,7 +1951,7 @@ fun CustomShortcutBuilderSheet(
                         .clip(RoundedCornerShape(999.dp))
                         .background(p.keyFill)
                         .border(1.dp, p.glassRim, RoundedCornerShape(999.dp))
-                        .clickable { onTryIt(fullSequence) }
+                        .clickable { onTryIt(shortcut()) }
                         .padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
                     Text("Try it", color = p.toneWorking, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
@@ -1970,9 +2007,9 @@ fun CustomShortcutBuilderSheet(
             // Miniature key picker
             val keyChoices = when (selectedTab) {
                 "123" -> listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=")
-                "Keys" -> listOf("esc", "tab", "Space", "return", "delete", "←", "↑", "↓", "→", "Home", "End")
+                "Keys" -> listOf("esc", "tab", "Space", "return", "delete", "←", "↑", "↓", "→", "Home", "End", "PgUp", "PgDn")
                 "F1–F12" -> (1..12).map { "F$it" }
-                else -> listOf("A", "C", "D", "K", "L", "N", "P", "R", "S", "T", "V", "W")
+                else -> ('A'..'Z').map { it.toString() }
             }
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -2003,7 +2040,7 @@ fun CustomShortcutBuilderSheet(
                     color = p.toneWorking,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { steps.add(currentChord()) }.padding(vertical = 4.dp),
+                    modifier = Modifier.clickable { steps.add(current); heldMods = emptySet() }.padding(vertical = 4.dp),
                 )
                 if (steps.isNotEmpty()) {
                     Text(
