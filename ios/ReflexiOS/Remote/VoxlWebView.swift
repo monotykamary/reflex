@@ -24,21 +24,7 @@ public struct VoxlDesktopWebView: UIViewRepresentable {
         Coordinator(remote: remote, pairedOriginHost: pairedOriginHost)
     }
 
-    public func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.allowsInlineMediaPlayback = true
-        config.mediaTypesRequiringUserActionForPlayback = []
-        config.websiteDataStore = .default()
-
-        // Mark native host so voxl hides redundant web overlays and expose clean native input bridges.
-        let bridgeJS = """
-        window.__reflexNativeHost = true;
-        window.webkit = window.webkit || {};
-        window.webkit.messageHandlers = window.webkit.messageHandlers || {};
-        (function() {
-          const style = document.createElement('style');
-          style.textContent = '#tools, #rx-hotbar, #rx-hotbar-pill { display: none !important; opacity: 0 !important; pointer-events: none !important; } html, body { margin: 0; padding: 0; overflow: hidden; background: #0b0b0d; }';
-          document.documentElement.appendChild(style);
+    static let pointerScript = """
           function targetEl() {
             return document.getElementById('surface') || document.getElementById('screen') || document.querySelector('canvas') || document.body;
           }
@@ -49,18 +35,91 @@ public struct VoxlDesktopWebView: UIViewRepresentable {
             });
             targetEl().dispatchEvent(ev);
           };
-          window.__reflexClick = function(button) {
-            const el = targetEl();
-            const r = el.getBoundingClientRect();
-            const cx = r.left + r.width * 0.5, cy = r.top + r.height * 0.5;
-            el.dispatchEvent(new PointerEvent('pointerdown', { button: button || 0, clientX: cx, clientY: cy, bubbles: true }));
-            el.dispatchEvent(new PointerEvent('pointerup', { button: button || 0, clientX: cx, clientY: cy, bubbles: true }));
+          let x = 0.5, y = 0.5, held = null;
+          function point() {
+            const r = targetEl().getBoundingClientRect();
+            return { clientX: r.left + x*r.width, clientY: r.top + y*r.height };
+          }
+          function pointer(type, button = 0) {
+            targetEl().dispatchEvent(new PointerEvent(type, {
+              ...point(), pointerType: 'mouse', pointerId: -2, button,
+              buttons: held === null ? 0 : [1,4,2][held], bubbles: true, cancelable: true
+            }));
+          }
+          const clamp = v => Math.max(0, Math.min(1, v));
+          window.__reflexPointerMove = (dx,dy) => {
+            const r = targetEl().getBoundingClientRect();
+            x = clamp(x + dx/Math.max(1,r.width));
+            y = clamp(y + dy/Math.max(1,r.height));
+            pointer('pointermove', -1);
           };
-          window.__reflexWheel = function(dx, dy) {
-            targetEl().dispatchEvent(new WheelEvent('wheel', { deltaX: dx || 0, deltaY: dy || 0, bubbles: true, cancelable: true }));
+          window.__reflexPointerDown = (button = 0) => {
+            if (held !== null) return;
+            held = button;
+            pointer('pointerdown', button);
           };
+          window.__reflexPointerUp = (button = 0) => {
+            if (held !== button) return;
+            held = null;
+            pointer('pointerup', button);
+          };
+          window.__reflexCancelPointer = () => {
+            if (held !== null) window.__reflexPointerUp(held);
+          };
+          window.addEventListener('blur', window.__reflexCancelPointer);
+          window.addEventListener('pagehide', window.__reflexCancelPointer);
+          document.addEventListener('visibilitychange', () => {
+            if (document.hidden) window.__reflexCancelPointer();
+          });
+          window.__reflexHardware = (action, nx, ny, button, dx, dy) => {
+            if (action === 'up' && held !== button) return;
+            if (nx !== null) {
+              const r = targetEl().getBoundingClientRect();
+              if (!r.width || !r.height) return window.__reflexCancelPointer();
+              const u = (nx * innerWidth - r.left) / r.width;
+              const v = (ny * innerHeight - r.top) / r.height;
+              // Ignore presses on the black bars. Drags still release at the edge.
+              if (held === null && (u < 0 || u > 1 || v < 0 || v > 1)) return;
+              x = clamp(u); y = clamp(v);
+            }
+            if (action === 'down') window.__reflexPointerDown(button);
+            else if (action === 'up') window.__reflexPointerUp(button);
+            else if (action === 'wheel') window.__reflexWheel(dx, dy);
+            else pointer('pointermove', -1);
+          };
+          window.__reflexClick = button => { window.__reflexPointerDown(button); window.__reflexPointerUp(button); };
+          window.__reflexWheel = (dx,dy) => targetEl().dispatchEvent(new WheelEvent('wheel', {
+            ...point(), deltaX: dx, deltaY: dy, bubbles: true, cancelable: true
+          }));
+        """
+
+    public func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.websiteDataStore = .default()
+
+        // Mark native host so voxl hides redundant web overlays and expose clean native input bridges.
+        let bridgeJS = """
+        window.__reflexNativeHost = true;
+        (function() {
+          const style = document.createElement('style');
+          style.textContent = '#tools, #rx-hotbar, #rx-hotbar-pill, #rx-mic-banner { display: none !important; opacity: 0 !important; pointer-events: none !important; } html, body { margin: 0; padding: 0; overflow: hidden; background: #0b0b0d; }';
+          document.addEventListener('DOMContentLoaded', () => {
+            document.head.appendChild(style);
+            const mic = document.getElementById('mic-btn');
+            const camera = document.querySelector('[data-hb="camera"]');
+            const report = () => window.webkit.messageHandlers.streamCapture.postMessage({
+              mic: !!mic?.classList.contains('on'), camera: camera?.getAttribute('aria-pressed') === 'true'
+            });
+            const observer = new MutationObserver(report);
+            for (const el of [mic, camera]) if (el) observer.observe(el, {attributes:true, attributeFilter:['class','aria-pressed']});
+            report();
+          });
+          \(Self.pointerScript)
         })();
         """
+        config.userContentController.add(context.coordinator, name: "streamCapture")
         config.userContentController.addUserScript(
             WKUserScript(source: bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
@@ -90,7 +149,14 @@ public struct VoxlDesktopWebView: UIViewRepresentable {
         }
     }
 
-    public final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate {
+    public final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+        public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host.lowercased() == loadedURL?.host?.lowercased(),
+                  let state = message.body as? [String: Bool] else { return }
+            remote.reflexCameraLive = state["camera"] == true
+            remote.microphoneLive = state["mic"] == true
+        }
+
         let remote: RemoteDesktopState
         let pairedOriginHost: String?
         var loadedURL: URL?

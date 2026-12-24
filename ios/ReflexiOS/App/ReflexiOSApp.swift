@@ -205,6 +205,12 @@ public struct ReflexiOSApp: App {
                 initialOpenTerminal: initialOpenTerminal
             )
             .preferredColorScheme(store.appearanceMode.preferredColorScheme)
+            .alert("Voice typing", isPresented: Binding(
+                get: { speech.speechError != nil },
+                set: { if !$0 { speech.speechError = nil } }
+            )) { Button("OK") { speech.speechError = nil } } message: {
+                Text(speech.speechError ?? "")
+            }
             .task {
                 if preferLandscape {
                     for scene in UIApplication.shared.connectedScenes {

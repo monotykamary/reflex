@@ -64,8 +64,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -273,8 +271,8 @@ fun FeedScreen(
         // Top overlay chrome (story progress bar + filter dropdown + compact glass nav/HUD pill)
         val cinemaChrome = currentPost?.visualMedia?.isNotEmpty() == true
         val topInk = if (cinemaChrome) Color.White else p.ink
-        val topGlassFill = if (cinemaChrome) Color(0x9912141B) else if (p.isDark) Color(0xB8181A22) else Color(0xDCFFFFFF)
-        val topGlassRim = if (cinemaChrome) Color.White.copy(alpha = 0.22f) else p.glassRim
+        val topGlassFill = if (cinemaChrome) Color(0xD9222328) else if (p.isDark) Color(0xEA222328) else Color(0xF5FFFFFF)
+        val topGlassRim = if (cinemaChrome) Color.White.copy(alpha = 0.12f) else p.line
 
         Column(
             modifier = Modifier
@@ -321,12 +319,7 @@ fun FeedScreen(
                         Row(
                             modifier = Modifier
                                 .height(32.dp)
-                                .meniscusGlass(
-                                    shape = RoundedCornerShape(999.dp),
-                                    fill = topGlassFill,
-                                    borderColor = topGlassRim,
-                                    elevation = 6.dp,
-                                )
+                                .clip(CircleShape).background(topGlassFill).border(1.dp, topGlassRim, CircleShape)
                                 .clickable { showFilterMenu = true }
                                 .padding(horizontal = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -384,12 +377,7 @@ fun FeedScreen(
                 Row(
                     modifier = Modifier
                         .height(32.dp)
-                        .meniscusGlass(
-                            shape = RoundedCornerShape(999.dp),
-                            fill = topGlassFill,
-                            borderColor = topGlassRim,
-                            elevation = 6.dp,
-                        )
+                        .clip(CircleShape).background(topGlassFill).border(1.dp, topGlassRim, CircleShape)
                         .padding(horizontal = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -479,6 +467,7 @@ fun FeedScreen(
     if (sheetPost != null) {
         FeedRepliesSheet(
             post = sheetPost,
+            slideIndex = slideIndexByPost[sheetPost.id] ?: 0,
             bridge = bridge,
             host = host,
             onDismiss = { repliesSheetPostId = null },
@@ -1446,7 +1435,7 @@ private fun FullscreenImageLightbox(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color(0xB8181A22))
+                        .background(Color(0xEA222328))
                         .border(0.75.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                         .clickable { onDismiss() },
                     contentAlignment = Alignment.Center,
@@ -1461,12 +1450,14 @@ private fun FullscreenImageLightbox(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FeedRepliesSheet(
+    slideIndex: Int,
     post: FeedItemModel,
     bridge: ReflexCoreBridge,
     host: NativeHostActions,
     onDismiss: () -> Unit,
 ) {
     val p = LocalMeniscus.current
+    val slide = post.visualMedia.getOrNull(slideIndex)
     val scope = rememberCoroutineScope()
     var draft by remember { mutableStateOf("") }
     var attached by remember { mutableStateOf<List<UploadedAttachment>>(emptyList()) }
@@ -1475,7 +1466,9 @@ private fun FeedRepliesSheet(
     ModalBottomSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         onDismissRequest = onDismiss,
-        containerColor = p.surfaceCard,
+        containerColor = if (p.isDark) Color(0xFF191A1E) else Color.White,
+        dragHandle = null,
+        scrimColor = Color.Black.copy(alpha = if (slide == null) 0.36f else 0.08f),
         contentColor = p.ink,
     ) {
         Column(
@@ -1485,14 +1478,16 @@ private fun FeedRepliesSheet(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = "Comments (${post.replies.size})",
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-                color = p.ink,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-            )
-
+            Box(Modifier.align(Alignment.CenterHorizontally).width(36.dp).height(4.dp).background(p.inkDim.copy(alpha = 0.45f), CircleShape))
+            Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.Center) {
+                Text("Comments", color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.align(Alignment.CenterEnd).size(38.dp).clip(CircleShape).clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Close, "Close comments", tint = p.inkMuted,
+                        modifier = Modifier.size(28.dp).background(p.surfaceElevated, CircleShape).padding(5.dp))
+                }
+            }
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(p.line))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1501,12 +1496,13 @@ private fun FeedRepliesSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (post.replies.isEmpty()) {
-                    Text(
-                        text = "No comments yet. Add a follow-up note or attach an image below.",
-                        color = p.inkMuted,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
+                    Column(Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.ChatBubbleOutline, null, tint = p.inkDim, modifier = Modifier.size(32.dp))
+                        Text("No comments yet", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Add a note, follow-up, or reference image below.", color = p.inkMuted,
+                            fontSize = 13.sp, textAlign = TextAlign.Center)
+                    }
                 } else {
                     post.replies.forEach { r ->
                         Column(
@@ -1572,11 +1568,24 @@ private fun FeedRepliesSheet(
                 }
             }
 
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(p.line))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                    .background(p.surfaceElevated).border(1.dp, p.line, RoundedCornerShape(24.dp))
+                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                Box(Modifier.weight(1f)) {
+                    if (draft.isEmpty()) {
+                        val hint = if (slide == null) "Add a comment…" else
+                            "Comment on ${slideIndex + 1}/${post.visualMedia.size} · ${slide.displayPath.ifBlank { slide.path.substringAfterLast('/') }}…"
+                        Text(hint, color = p.inkMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    BasicTextField(value = draft, onValueChange = { draft = it }, maxLines = 4,
+                        textStyle = TextStyle(color = p.ink, fontSize = 14.sp), cursorBrush = SolidColor(p.toneWorking),
+                        modifier = Modifier.fillMaxWidth())
+                }
                 Box(
                     modifier = Modifier
                         .size(40.dp)
@@ -1597,34 +1606,23 @@ private fun FeedRepliesSheet(
                     if (uploading) CircularProgressIndicator(color = p.toneWorking, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                     else Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Attach image", tint = p.inkMuted, modifier = Modifier.size(19.dp))
                 }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    placeholder = { Text("Add a comment…", fontSize = 13.sp) },
-                    maxLines = 4,
-                    modifier = Modifier.weight(1f),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = p.ink,
-                        unfocusedTextColor = p.ink,
-                        focusedBorderColor = p.toneWorking,
-                        unfocusedBorderColor = p.glassRim,
-                    ),
-                )
-                val canSend = draft.isNotBlank() || attached.isNotEmpty()
+                val canSend = !uploading && (draft.isNotBlank() || attached.isNotEmpty())
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(if (canSend) p.toneWorking else p.surfaceElevated)
                         .clickable(enabled = canSend) {
-                            bridge.replyFeed(post.id, draft, images = attached.map { it.path })
+                            bridge.replyFeed(post.id, draft, images = attached.map { it.path },
+                                mediaPath = slide?.path, mediaDisplayPath = slide?.displayPath,
+                                mediaIndex = slide?.let { slideIndex + 1 }, mediaCount = slide?.let { post.visualMedia.size })
                             draft = ""
                             attached = emptyList()
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        imageVector = Icons.Rounded.ArrowUpward,
                         contentDescription = "Send",
                         tint = if (canSend) Color.White else p.inkDim,
                         modifier = Modifier.size(18.dp),

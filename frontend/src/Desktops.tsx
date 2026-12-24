@@ -335,7 +335,7 @@ function StreamQuality({
         <div className="pref-row">
           <div>
             <b>Match Viewer Resolution</b>
-            <span>Dynamically resize this Mac's display to match the viewer window.</span>
+            <span>Use the closest available display mode. Portrait requires a portrait mode on the Mac.</span>
           </div>
           <button type="button" className={`btn sm${s.enableResize ? ' primary' : ''}`} data-ds-toggle="enableResize">
             {s.enableResize ? 'On' : 'Off'}

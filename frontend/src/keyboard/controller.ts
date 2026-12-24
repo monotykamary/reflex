@@ -56,6 +56,7 @@ export type Scale = 'compact' | 'normal' | 'tall'
 
 export interface Options {
   onData?: (data: string) => void
+  onDesktopText?: (text: string) => void
   onHardwareKey?: (type: 'keydown' | 'keyup', ev: HardwareKeyEvent) => void
   onMediaAction?: (action: string) => void
   onHaptic?: () => boolean
@@ -217,6 +218,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
   let dictating = false
   let macMicActive = false
   let dictationTranscript = ''
+  let speechStatus = 'Listening…'
   let dictationLangIdx = 0
   let dictationHistory: string[] = []
   let recognition: SpeechRecLike | null = null
@@ -429,7 +431,8 @@ export function create(container: HTMLElement, opts: Options = {}) {
   const emitTextString = (text: string, sendReturn = false) => {
     if (!text && !sendReturn) return
     if (outputMode === 'desktop' && emitHw) {
-      for (const ch of text) {
+      if (text && opts.onDesktopText) opts.onDesktopText(text)
+      else for (const ch of text) {
         const isUpper = /^[A-Z]$/.test(ch)
         const code = /^[a-zA-Z]$/.test(ch)
           ? `Key${ch.toUpperCase()}`
@@ -496,7 +499,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
     container.dataset.dictating = dictating ? '1' : '0'
     dictationPill.hidden = !dictating
     const trimmed = dictationTranscript.trim()
-    dictationTextEl.textContent = trimmed ? trimmed : 'Listening…'
+    dictationTextEl.textContent = trimmed || speechStatus
     dictationTextEl.classList.toggle('placeholder', !trimmed)
     dictationLangBtn.textContent = DICTATION_LANGUAGES[dictationLangIdx].label
     renderAccessoryBar()
@@ -509,18 +512,31 @@ export function create(container: HTMLElement, opts: Options = {}) {
       macMicActive = false
       onMacMicToggle?.(false)
     }
+    stopSpeechRecognizer()
+    speechStatus = 'Listening…'
     dictating = true
     dictationTranscript = initialText
     buzz(8)
     syncDictationUI()
 
+    if (initialText) return
+    const stopped = (message: string) => {
+      stopSpeechRecognizer()
+      speechStatus = message
+      syncDictationUI()
+    }
     if (typeof window !== 'undefined') {
+      if (/\bReflexAndroid\b/.test(window.navigator.userAgent)) {
+        const text = window.prompt('reflex:voice-typing', DICTATION_LANGUAGES[dictationLangIdx].code)
+        if (!text) return cancelDictation()
+        setDictationTranscript(text)
+        return
+      }
       const SR =
         (window as Window & {SpeechRecognition?: new () => SpeechRecLike; webkitSpeechRecognition?: new () => SpeechRecLike})
           .SpeechRecognition ||
         (window as Window & {webkitSpeechRecognition?: new () => SpeechRecLike}).webkitSpeechRecognition
       if (SR) {
-        stopSpeechRecognizer()
         try {
           const rec = new SR()
           rec.continuous = true
@@ -536,13 +552,19 @@ export function create(container: HTMLElement, opts: Options = {}) {
               syncDictationUI()
             }
           }
-          rec.onerror = () => {}
+          rec.onerror = ({error}) => stopped(error === 'not-allowed' || error === 'service-not-allowed'
+            ? 'Allow microphone access to dictate.'
+            : error === 'no-speech' ? 'No speech detected. Try again.' : 'Voice typing failed. Try again.')
           rec.onend = () => {
-            if (recognition === rec) recognition = null
+            if (recognition === rec) stopped("No speech detected. Try again.")
           }
           recognition = rec
           rec.start()
-        } catch {}
+        } catch {
+          stopped('Could not start voice typing.')
+        }
+      } else {
+        stopped('Voice typing unavailable in this browser.')
       }
     }
   }
@@ -561,8 +583,6 @@ export function create(container: HTMLElement, opts: Options = {}) {
     if (committed) {
       dictationHistory = [committed, ...dictationHistory.filter((x) => x !== committed)].slice(0, 12)
       emitTextString(committed, sendReturn)
-    } else if (sendReturn) {
-      emitTextString('', true)
     }
     buzz(12)
     syncDictationUI()
@@ -700,20 +720,8 @@ export function create(container: HTMLElement, opts: Options = {}) {
     const items: {label: string; sub?: string; active?: boolean; disabled?: boolean; onClick: () => void}[] = [
       {
         label: 'Start dictation',
-        sub: 'Live on-device transcript',
+        sub: 'Voice typing',
         onClick: () => startDictation(),
-      },
-      {
-        label: macMicActive ? 'Stop Mac microphone' : 'Use as Mac mic',
-        sub: 'Shows up as Reflex Microphone on your Mac',
-        active: macMicActive,
-        onClick: () => {
-          const next = !macMicActive
-          if (next && dictating) cancelDictation()
-          macMicActive = next
-          onMacMicToggle?.(next)
-          renderAccessoryBar()
-        },
       },
       {
         label: 'Type last dictation again',
@@ -1091,9 +1099,9 @@ export function create(container: HTMLElement, opts: Options = {}) {
       } else {
         const micBtn = document.createElement('button')
         micBtn.type = 'button'
-        micBtn.className = 'rkbd-acc-btn mic clamshell-mic' + (macMicActive ? ' mic-live' : '')
-        micBtn.setAttribute('aria-label', macMicActive ? 'Mac microphone active' : 'Start dictation')
-        micBtn.title = 'Tap to dictate · Hold for Mac mic & history'
+        micBtn.className = 'rkbd-acc-btn mic clamshell-mic'
+        micBtn.setAttribute('aria-label', 'Start dictation')
+        micBtn.title = 'Voice typing · Hold for history'
         micBtn.innerHTML = ICONS.mic
         bindMicButton(micBtn)
         right.appendChild(micBtn)
@@ -1246,9 +1254,9 @@ export function create(container: HTMLElement, opts: Options = {}) {
     } else {
       const micBtn = document.createElement('button')
       micBtn.type = 'button'
-      micBtn.className = 'rkbd-acc-btn mic' + (macMicActive ? ' mic-live' : '')
-      micBtn.setAttribute('aria-label', macMicActive ? 'Mac microphone active' : 'Start dictation')
-      micBtn.title = 'Tap to dictate · Hold for Mac mic & history'
+      micBtn.className = 'rkbd-acc-btn mic'
+      micBtn.setAttribute('aria-label', 'Start dictation')
+      micBtn.title = 'Voice typing · Hold for history'
       micBtn.innerHTML = ICONS.mic
       bindMicButton(micBtn)
       right.appendChild(micBtn)

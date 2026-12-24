@@ -783,6 +783,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
   window.visualViewport?.addEventListener('resize', syncViewport)
   window.addEventListener('resize', syncViewport)
+  window.addEventListener('pageshow', syncViewport)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncViewport() })
   syncViewport()
 
   // ---------- Toasts ----------
@@ -1835,10 +1837,23 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   document.addEventListener('scroll', (event) => {
-    if (event.target instanceof HTMLElement && event.target.matches('.agent-line > span')) {
+    if (event.target instanceof HTMLElement && event.target.matches('.agent-line > span, .sheet .filters')) {
       syncScrollFades(event.target)
     }
   }, true)
+
+  function syncSheetPills() {
+    document.querySelectorAll<HTMLElement>('.sheet .filters').forEach((row) => {
+      if (!row.parentElement?.classList.contains('filters-wrap')) {
+        const wrap = document.createElement('div')
+        wrap.className = 'filters-wrap'
+        row.replaceWith(wrap)
+        wrap.appendChild(row)
+      }
+      syncScrollFades(row)
+    })
+  }
+  window.addEventListener('resize', syncSheetPills)
 
   function syncAgentLines() {
     $('shell')?.querySelectorAll('.agent-line > span').forEach(syncScrollFades)
@@ -4757,6 +4772,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         <textarea class="field" id="nsPrompt" rows="2" placeholder="What should this agent work on?">${esc(prevPrompt)}</textarea>
         <button type="button" class="btn primary" id="nsStartBtn" style="width:100%;height:42px;margin-top:12px" ${selectedFolder ? '' : 'disabled'}>Start ${esc(selectedHarness)} session${mScope && mScope !== '.' ? ` on @${esc(mScope)}` : ''}</button>`
 
+      requestAnimationFrame(syncSheetPills)
       const folderQueryEl = body.querySelector?.<HTMLInputElement>('#nsFolderQuery')
       const startBtnEl = body.querySelector?.<HTMLInputElement>('#nsStartBtn')
       folderQueryEl?.addEventListener('input', async (e) => {
@@ -4863,6 +4879,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
            <div class="folder-list" id="nsResumeList" style="max-height:340px">${renderResumeItems(prevResumeQuery)}</div>`
         : `<div class="empty"><b>No recent sessions</b>Finished Claude, Agy, Pi, and Codex sessions appear here to resume in one tap.</div>`
     }`
+    requestAnimationFrame(syncSheetPills)
     const resumeQueryEl = body.querySelector?.('#nsResumeQuery')
     resumeQueryEl?.addEventListener('input', (e) => {
       const listEl = body.querySelector?.('#nsResumeList')

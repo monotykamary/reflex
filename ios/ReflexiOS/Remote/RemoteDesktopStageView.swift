@@ -17,9 +17,8 @@ public struct RemoteDesktopStageView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var showAskSheet = false
     @State private var showPeekSheet = false
-    @State private var pinchStartScale: CGFloat = 1.0
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(
         store: ReflexMobileStore,
@@ -42,7 +41,14 @@ public struct RemoteDesktopStageView: View {
     @State private var portraitFullscreen = false
 
     private var geo: PostureGeometry { postureEngine.geometry }
-    private var posture: DevicePosture { geo.posture }
+    private var posture: DevicePosture {
+        // Keep the same WebView alive through rotation, Split View and Stage Manager.
+        // A narrow iPad window has no fold or hinge.
+        if UIDevice.current.userInterfaceIdiom == .pad && postureEngine.simulatedPosture == nil {
+            return .unfoldedFlat
+        }
+        return geo.posture
+    }
 
     private var activeAgentStatus: String {
         if store.blockedCount > 0 { return "blocked" }
@@ -107,6 +113,32 @@ public struct RemoteDesktopStageView: View {
                     .transition(.surface(reduce: reduce))
                 }
             }
+            .onChange(of: remote.microphoneLive) { _, live in
+                speech.macMicState = live ? .live : .off
+            }
+            .onChange(of: speech.isDictating) { _, active in
+                if active && remote.microphoneLive { remote.setMicrophone(false) }
+            }
+            .onChange(of: remote.pointerMode) { _, next in
+                remote.cancelPointer()
+                if next == .dedicatedTrackpad { portraitFullscreen = false }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { remote.cancelPointer() }
+            }
+            .onChange(of: size) { _, _ in remote.cancelPointer() }
+            .onChange(of: remote.showKeyboard) { _, visible in
+                remote.cancelPointer()
+                if !visible && speech.isDictating { speech.cancelDictation() }
+            }
+            .onDisappear {
+                remote.cancelPointer()
+                if speech.isDictating { speech.cancelDictation() }
+                speech.macMicState = .off
+                remote.microphoneLive = false
+                remote.reflexCameraLive = false
+                remote.jsEvaluator = nil
+            }
             .statusBarHidden(portraitFullscreen)
             .persistentSystemOverlays(portraitFullscreen ? .hidden : .automatic)
             .onChange(of: posture) { _, _ in portraitFullscreen = false }
@@ -130,9 +162,7 @@ public struct RemoteDesktopStageView: View {
                 }
             }
         }
-        .sheet(isPresented: $showAskSheet) {
-            AskRouteSheet(store: store)
-        }
+        .disabled(showPeekSheet || scenePhase != .active)
         .sheet(isPresented: $showPeekSheet) {
             FloatingAgentPeekSheet(store: store)
         }
@@ -156,7 +186,7 @@ public struct RemoteDesktopStageView: View {
                     availableHeight: bottomH,
                     onOutput: remote.handleKeyDeckOutput,
                     onOpenMenu: onOpenSettings,
-                    onToggleTrackpad: { remote.showKeyboard = false },
+                    onToggleTrackpad: { remote.showKeyboard = false; remote.pointerMode = .dedicatedTrackpad },
                     onExitRemote: onExit,
                     blockedAgentCount: store.blockedCount,
                     onOpenPeekAgent: { showPeekSheet = true }
@@ -209,7 +239,7 @@ public struct RemoteDesktopStageView: View {
                     availableHeight: bottomH,
                     onOutput: remote.handleKeyDeckOutput,
                     onOpenMenu: onOpenSettings,
-                    onToggleTrackpad: { remote.showKeyboard = false },
+                    onToggleTrackpad: { remote.showKeyboard = false; remote.pointerMode = .dedicatedTrackpad },
                     onSwitchApp: { app in
                         remote.showToast("Switched to \(app.name)")
                     }
@@ -234,24 +264,37 @@ public struct RemoteDesktopStageView: View {
     // MARK: - Posture 3 & 5: Unfolded Flat (7.6") & Landscape Slab (100% Full-Bleed + 3-Capsule Liquid Glass Hotbar)
 
     private func unfoldedFullBleedLayout(size: CGSize) -> some View {
-        ZStack(alignment: .bottom) {
+        let pad = !remote.showKeyboard && remote.pointerMode == .dedicatedTrackpad
+        let deckHeight = min(380, size.height * 0.46)
+        let displayH = pad || (remote.showKeyboard && !remote.overlayControls) ? size.height - deckHeight : size.height
+        return ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                let displayH = (remote.showKeyboard && !remote.overlayControls) ? size.height * 0.54 : size.height
                 desktopCanvasSurface(canvasSize: CGSize(width: size.width, height: displayH), screenAsTrackpad: remote.pointerMode != .directTouch)
                     .frame(height: displayH)
 
-                if remote.showKeyboard && !remote.overlayControls {
+                if pad {
+                    TrackpadDeckView(remote: remote, speech: speech, posture: .regularPortrait,
+                        canvasSize: CGSize(width: size.width, height: displayH),
+                        blockedAgentCount: store.blockedCount, onShowKeyboard: { remote.showKeyboard = true },
+                        onOpenSettings: onOpenSettings, onOpenPeekAgent: { showPeekSheet = true })
+                        .frame(height: deckHeight)
+                        .overlay(alignment: .topTrailing) {
+                            Button { remote.pointerMode = .screenAsTrackpad } label: {
+                                Image(systemName: "chevron.down").frame(width: 44, height: 44)
+                            }.accessibilityLabel("Hide trackpad")
+                        }
+                } else if remote.showKeyboard && !remote.overlayControls {
                     KeyDeckView(
-                        layoutStyle: .fullClamshell,
+                        layoutStyle: size.width < 660 ? .compactPortrait : .fullClamshell,
                         mode: .desktop,
                         state: keyDeck,
                         speech: speech,
-                        availableHeight: size.height * 0.46,
+                        availableHeight: deckHeight,
                         onOutput: remote.handleKeyDeckOutput,
                         onOpenMenu: onOpenSettings,
-                        onToggleTrackpad: { remote.showKeyboard = false }
+                        onToggleTrackpad: { remote.showKeyboard = false; remote.pointerMode = .dedicatedTrackpad }
                     )
-                    .frame(height: size.height * 0.46)
+                    .frame(height: deckHeight)
                 }
             }
 
@@ -264,17 +307,17 @@ public struct RemoteDesktopStageView: View {
 
                 if remote.showKeyboard && remote.overlayControls {
                     KeyDeckView(
-                        layoutStyle: .fullClamshell,
+                        layoutStyle: size.width < 660 ? .compactPortrait : .fullClamshell,
                         mode: .desktop,
                         state: keyDeck,
                         speech: speech,
                         availableHeight: min(330, size.height * 0.47),
                         onOutput: remote.handleKeyDeckOutput,
                         onOpenMenu: onOpenSettings,
-                        onToggleTrackpad: { remote.showKeyboard = false }
+                        onToggleTrackpad: { remote.showKeyboard = false; remote.pointerMode = .dedicatedTrackpad }
                     )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else {
+                } else if !remote.showKeyboard && !pad {
                     RemoteHotbarView(
                         remote: remote,
                         keyDeck: keyDeck,
@@ -283,7 +326,6 @@ public struct RemoteDesktopStageView: View {
                         blockedAgentCount: store.blockedCount,
                         isCompactWidth: size.width < 660,
                         onOpenSettings: onOpenSettings,
-                        onOpenAskOverlay: { showAskSheet = true },
                         onOpenPeekAgent: { showPeekSheet = true },
                         onExit: onExit
                     )
@@ -309,7 +351,6 @@ public struct RemoteDesktopStageView: View {
                         remote: remote, keyDeck: keyDeck, speech: speech,
                         agentStatus: activeAgentStatus, blockedAgentCount: store.blockedCount,
                         isCompactWidth: true, onOpenSettings: onOpenSettings,
-                        onOpenAskOverlay: { showAskSheet = true },
                         onOpenPeekAgent: { showPeekSheet = true },
                         onExit: { portraitFullscreen = false },
                         exitsFullscreen: true
@@ -329,6 +370,7 @@ public struct RemoteDesktopStageView: View {
                         .accessibilityLabel("Disconnect Remote Mac")
                         Button {
                             remote.isHotbarCollapsed = false
+                            remote.pointerMode = .screenAsTrackpad
                             portraitFullscreen = true
                         } label: {
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -352,19 +394,15 @@ public struct RemoteDesktopStageView: View {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 12, weight: .semibold))
                         }
+                        Button(action: remote.toggleCamera) {
+                            Image(systemName: remote.reflexCameraLive ? "video.fill" : "video")
+                        }.accessibilityLabel("Camera passthrough")
                         Button {
-                            remote.triggerMissionControl()
+                            remote.setMicrophone(!remote.microphoneLive)
                         } label: {
-                            Image(systemName: "rectangle.3.group")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        Button {
-                            showAskSheet = true
-                        } label: {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Tone.route)
-                        }
+                            Image(systemName: remote.microphoneLive ? "mic.fill" : "mic")
+                                .foregroundStyle(remote.microphoneLive ? Tone.micLive : .white)
+                        }.accessibilityLabel("Microphone passthrough")
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
@@ -383,7 +421,7 @@ public struct RemoteDesktopStageView: View {
                     availableHeight: bottomH,
                     onOutput: remote.handleKeyDeckOutput,
                     onOpenMenu: onOpenSettings,
-                    onToggleTrackpad: { remote.showKeyboard = false },
+                    onToggleTrackpad: { remote.showKeyboard = false; remote.pointerMode = .dedicatedTrackpad },
                     onExitRemote: onExit,
                     blockedAgentCount: store.blockedCount,
                     onOpenPeekAgent: { showPeekSheet = true }
@@ -409,7 +447,10 @@ public struct RemoteDesktopStageView: View {
 
     private func desktopCanvasSurface(canvasSize: CGSize, screenAsTrackpad: Bool) -> some View {
         let liveURL = store.activeDesktopURL ?? remote.streamURL
-        let pairedHost = URL(string: store.serverURLString)?.host ?? liveURL?.host
+        let paired = URL(string: store.serverURLString)
+        // A direct connection uses the remote Mac's own one-time grant.
+        let isPaired = paired?.host != nil && paired?.host == liveURL?.host &&
+            paired?.scheme == liveURL?.scheme && paired?.port == liveURL?.port
         return ZStack {
             Group {
                 if store.isDemoMode {
@@ -417,8 +458,8 @@ public struct RemoteDesktopStageView: View {
                 } else if let url = liveURL {
                     VoxlDesktopWebView(
                         url: url,
-                        bearerToken: store.serverToken,
-                        pairedOriginHost: pairedHost,
+                        bearerToken: isPaired ? store.serverToken : "",
+                        pairedOriginHost: paired?.host,
                         remote: remote
                     )
                 } else {
@@ -428,59 +469,11 @@ public struct RemoteDesktopStageView: View {
             .scaleEffect(remote.zoomScale)
             .offset(remote.panOffset)
 
-            // Pointer overlay when Screen-as-Trackpad or Direct Touch is active
-            if remote.pointerMode == .directTouch {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                let norm = CGPoint(
-                                    x: value.location.x / max(1, canvasSize.width),
-                                    y: value.location.y / max(1, canvasSize.height)
-                                )
-                                remote.moveCursorDirect(normalizedPoint: norm, dragging: true)
-                            }
-                            .onEnded { value in
-                                let norm = CGPoint(
-                                    x: value.location.x / max(1, canvasSize.width),
-                                    y: value.location.y / max(1, canvasSize.height)
-                                )
-                                remote.moveCursorDirect(normalizedPoint: norm, dragging: false)
-                                remote.sendClick(rightClick: false)
-                            }
-                    )
-            } else if screenAsTrackpad {
-                MultiTouchTrackpadRepresentable(
-                    onMove: { delta, velocity in
-                        remote.moveCursorRelative(delta: delta, velocity: velocity, canvasSize: canvasSize)
-                    },
-                    onTap: { right in
-                        remote.sendClick(rightClick: right)
-                    },
-                    onScroll: { dx, dy in
-                        remote.sendScroll(dx: dx, dy: dy)
-                    },
-                    onDragLockEngage: {
-                        remote.engageDragLock()
-                    },
-                    onThreeFingerSwipe: { dir in
-                        remote.sendThreeFingerGesture(dir)
-                    },
-                    onTouchLocation: { _ in }
-                )
-            }
+            // A single input surface owns both hardware and finger events. Keep
+            // it unscaled so toolbar hit areas never move with the remote desktop.
+            StreamInputSurface(remote: remote, canvasSize: canvasSize,
+                mode: remote.pointerMode == .directTouch ? .direct : .relative)
         }
-        .simultaneousGesture(
-            MagnificationGesture()
-                .onChanged { scale in
-                    remote.zoomScale = max(1.0, min(4.0, pinchStartScale * scale))
-                }
-                .onEnded { _ in
-                    if remote.zoomScale < 1.05 { remote.resetZoom() }
-                    pinchStartScale = remote.zoomScale
-                }
-        )
         .overlay {
             if remote.isDragLocked && screenAsTrackpad {
                 RoundedRectangle(cornerRadius: 4)

@@ -1,0 +1,125 @@
+// Exercise the built overlay against the DOM and events used by the Voxl viewer.
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {chromium} from 'playwright-core'
+
+const browser = await chromium.launch({executablePath: process.env.CHROME_PATH})
+try {
+  for (const [width, height] of [
+    [360, 780],
+    [412, 892],
+    [844, 390],
+    [744, 1133],
+    [1180, 820],
+    [1366, 1024],
+    [780, 810],
+  ]) {
+    const page = await browser.newPage({viewport: {width, height}, isMobile: true, hasTouch: true})
+    const tablet = width >= 740 && height >= 700
+    if (tablet) {
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'platform', {value: 'MacIntel'})
+        Object.defineProperty(navigator, 'maxTouchPoints', {value: 5})
+      })
+    }
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    page.setDefaultTimeout(3500)
+    await page.route('https://reflex.test/**', async (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (['/voxl-overlay.js', '/keyboard.js'].includes(path)) {
+        return route.fulfill({
+          body: await readFile(new URL('../../web' + path, import.meta.url)),
+          contentType: 'text/javascript',
+        })
+      }
+      if (path !== '/desktop/mini/') return route.fulfill({json: {}})
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `
+        <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <style>html,body{overflow:hidden;height:100%;margin:0}body{margin:0;display:flex;align-items:center;justify-content:center;height:100%;background:black}
+        #surface{position:relative;transform-origin:0 0;width:min(100vw,160vh);aspect-ratio:1.6;background:#38435b}
+        #tools,#kbd{position:fixed}#kbd{opacity:0;pointer-events:none}</style>
+        <div id="surface" tabindex="0"><canvas id="screen" style="width:100%;height:100%;position:absolute"></canvas></div>
+        <textarea id="kbd"></textarea>
+        <div id="tools" class="mic"><button id="mic-btn" onclick="this.classList.toggle('on')"></button>
+        <button id="tp-btn" onclick="this.classList.toggle('on')"></button></div>
+        <script>
+          window.received = []
+          for (const type of ['pointermove','pointerdown','pointerup','wheel']) {
+            surface.addEventListener(type, e => received.push(e.type))
+          }
+          kbd.addEventListener('compositionend', e => received.push(e.data))
+          window.SpeechRecognition = class {
+            start() { this.onresult({results:[[{transcript:'Café 你好'}]]}); this.onend() }
+            abort() {}
+          }
+        </script><script defer src="/voxl-overlay.js"></script>`,
+      })
+    })
+    await page.goto('https://reflex.test/desktop/mini/')
+    const bar = page.locator('#rx-hotbar')
+    await bar.waitFor()
+    if (tablet) {
+      await page.mouse.move(width / 2, height / 2)
+      await page.mouse.click(width / 2, height / 2, {button: 'right'})
+      assert.equal(await page.locator('#kbd').isDisabled(), true)
+      assert.equal(await bar.isVisible(), true)
+      assert.equal(
+        await page.evaluate(() => window.__reflexOverlayApi.getState().posture),
+        height > width ? 'portrait' : 'landscape',
+      )
+      await page.evaluate(() => {
+        received.length = 0
+      })
+    }
+    await page.locator('[data-hb=mic]').tap()
+    await page.locator('[data-hb=mic][aria-pressed=true]').waitFor()
+    await page.locator('[data-hb=layout]').tap()
+    await page.getByText('Dedicated Trackpad deck', {exact: true}).tap()
+    await bar.waitFor({state: 'hidden'})
+    async function checkFit(selector) {
+      await page.locator(selector).waitFor()
+      const screen = await page.locator('#surface').boundingBox()
+      const deck = await page.locator(selector).boundingBox()
+      assert.ok(
+        screen.height > 20 && screen.y >= -1 && screen.y + screen.height <= deck.y + 1,
+        JSON.stringify({width, height, screen, deck}),
+      )
+    }
+    await checkFit('#rx-trackpad-deck')
+    await page.locator('#rx-tp-well').tap()
+    assert.deepEqual(await page.evaluate(() => received), ['pointerdown', 'pointerup'])
+    for (const [selector, event] of [
+      ['#rx-tp-well', 'pointermove'],
+      ['#rx-scroll-wheel', 'wheel'],
+    ]) {
+      const r = await page.locator(selector).boundingBox()
+      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 3)
+      await page.mouse.down()
+      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 3 + 24, {steps: 3})
+      await page.mouse.up()
+      assert.equal(await page.evaluate(() => received.at(-1)), event)
+    }
+    await page.locator('[data-tp-action=kbd]').tap()
+    await page.locator('.rkbd-acc-btn.mic').waitFor()
+    await checkFit('#rx-keydeck-host')
+    await page.locator('.rkbd-acc-btn.mic').tap()
+    await page.locator('.rkbd-commit-btn.ok').tap()
+    assert.equal(await page.evaluate(() => received.at(-1)), 'Café 你好')
+    assert.equal(await page.locator('[data-hb=mic]').getAttribute('aria-pressed'), 'false')
+    await page.evaluate(() => window.__reflexOverlayApi.closeKeyDeck())
+    await bar.waitFor()
+    await page.evaluate(() => window.__reflexOverlayApi.setHotbarCollapsed(true))
+    await page.locator('#rx-hotbar-pill').waitFor()
+    await page.locator('#surface').tap()
+    await page.locator('#rx-hotbar-pill.busy').waitFor()
+    await page.locator('#rx-hotbar-pill:not(.busy)').waitFor()
+    assert.deepEqual(errors, [])
+    console.log('Stream controls passed', width, height)
+    await page.close()
+  }
+} finally {
+  await browser.close()
+}

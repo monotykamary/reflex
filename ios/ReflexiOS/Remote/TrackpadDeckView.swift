@@ -88,12 +88,8 @@ public struct TrackpadDeckView: View {
                     Spacer()
 
                     HStack(spacing: 4) {
-                        dockCircle("return") {
-                            remote.handleKeyDeckOutput(.desktopKey(type: "keydown", key: "Enter", code: "Enter", mods: DesktopKeyModifiers()))
-                        }
-                        dockCircle("command") {
-                            remote.triggerSpotlight()
-                        }
+                        dockCircle(remote.reflexCameraLive ? "video.fill" : "video", action: remote.toggleCamera)
+                        dockCircle(remote.microphoneLive ? "mic.fill" : "mic") { remote.setMicrophone(!remote.microphoneLive) }
                     }
                     .padding(.horizontal, 6)
                     .frame(height: 42)
@@ -109,15 +105,15 @@ public struct TrackpadDeckView: View {
                         speech.startDictation()
                     }
                 } label: {
-                    Image(systemName: speech.macMicState.isLive ? "mic.fill" : "mic.fill")
+                    Image(systemName: "waveform")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
                         .background(
-                            (speech.macMicState.isLive ? Tone.micLive : Tone.keyPressedGlow),
+                            (Tone.keyPressedGlow),
                             in: Circle()
                         )
-                        .shadow(color: (speech.macMicState.isLive ? Tone.micLive : Tone.keyPressedGlow).opacity(0.55), radius: 10)
+                        .shadow(color: (Tone.keyPressedGlow).opacity(0.55), radius: 10)
                 }
                 .buttonStyle(Pressable())
                 .accessibilityLabel("Dictate to Mac")
@@ -144,7 +140,7 @@ public struct TrackpadDeckView: View {
                     HStack(spacing: 6) {
                         dockCircle("keyboard", action: onShowKeyboard)
                         dockCircle("terminal", action: onOpenPeekAgent)
-                        dockCircle("sparkles", action: onOpenSettings)
+                        dockCircle("gearshape", action: onOpenSettings)
                     }
                     .padding(.horizontal, 8)
                     .frame(height: 40)
@@ -153,15 +149,8 @@ public struct TrackpadDeckView: View {
                     Spacer()
 
                     HStack(spacing: 6) {
-                        Button("return") {
-                            remote.handleKeyDeckOutput(.desktopKey(type: "keydown", key: "Enter", code: "Enter", mods: DesktopKeyModifiers()))
-                        }
-                        .font(Type.keyWordClamshell)
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
-
-                        dockCircle("command") { remote.triggerSpotlight() }
+                        dockCircle(remote.reflexCameraLive ? "video.fill" : "video", action: remote.toggleCamera)
+                        dockCircle(remote.microphoneLive ? "mic.fill" : "mic") { remote.setMicrophone(!remote.microphoneLive) }
                     }
                     .padding(.horizontal, 8)
                     .frame(height: 40)
@@ -177,11 +166,11 @@ public struct TrackpadDeckView: View {
                         speech.startDictation()
                     }
                 } label: {
-                    Image(systemName: "mic.fill")
+                    Image(systemName: "waveform")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 42, height: 42)
-                        .background(speech.macMicState.isLive ? Tone.micLive : Tone.keyPressedGlow, in: Circle())
+                        .background(Tone.keyPressedGlow, in: Circle())
                         .shadow(color: Tone.keyPressedGlow.opacity(0.45), radius: 8)
                 }
                 .buttonStyle(Pressable())
@@ -241,11 +230,8 @@ public struct TrackpadDeckView: View {
     }
 
     private var portraitMicCornerButton: some View {
-        let isMacMic = speech.macMicState.isLive
         return Button {
-            if isMacMic {
-                speech.toggleMacMic()
-            } else if speech.isDictating {
+            if speech.isDictating {
                 let t = speech.commitDictation()
                 if !t.isEmpty { remote.handleKeyDeckOutput(.commitDictationText(t, pressReturn: false)) }
             } else {
@@ -253,17 +239,13 @@ public struct TrackpadDeckView: View {
                 onShowKeyboard()
             }
         } label: {
-            Image(systemName: isMacMic || speech.isDictating ? "mic.fill" : "mic")
+            Image(systemName: "waveform")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(isMacMic ? .white : .primary)
                 .frame(width: 44, height: 44)
-                .background {
-                    if isMacMic { Circle().fill(Tone.micLive) }
-                }
-                .meniscusGlass(Circle(), tint: isMacMic ? Tone.micLive.opacity(0.45) : nil, interactive: true)
+                .meniscusGlass(Circle(), interactive: true)
         }
         .buttonStyle(Pressable())
-        .accessibilityLabel("Dictation microphone")
+        .accessibilityLabel("Voice typing")
     }
 
     // MARK: - Trackpad Interactive Matte Surface
@@ -282,26 +264,9 @@ public struct TrackpadDeckView: View {
                 .allowsHitTesting(false)
 
             // Native UIKit Multi-Touch Trackpad Surface (with editingInteractionConfiguration = .none)
-            MultiTouchTrackpadRepresentable(
-                onMove: { delta, velocity in
-                    remote.moveCursorRelative(delta: delta, velocity: velocity, canvasSize: canvasSize)
-                },
-                onTap: { rightClick in
-                    remote.sendClick(rightClick: rightClick)
-                },
-                onScroll: { dx, dy in
-                    remote.sendScroll(dx: dx, dy: dy)
-                },
-                onDragLockEngage: {
-                    remote.engageDragLock()
-                },
-                onThreeFingerSwipe: { dir in
-                    remote.sendThreeFingerGesture(dir)
-                },
-                onTouchLocation: { pt in
-                    touchPoint = pt
-                }
-            )
+            StreamInputSurface(remote: remote, canvasSize: canvasSize, mode: .deck) {
+                touchPoint = $0
+            }
 
             // Translucent 44pt Blue Finger Contact Halo (`pad.touchHalo`)
             if let pt = touchPoint {
@@ -400,178 +365,5 @@ public struct MachinedScrollWheelView: View {
                 }
         )
         .accessibilityLabel("Vertical scroll wheel")
-    }
-}
-
-// MARK: - UIKit Multi-Touch Trackpad Surface (350ms Long-Press Drag Lock + 3-Finger Gestures)
-
-public struct MultiTouchTrackpadRepresentable: UIViewRepresentable {
-    public var onMove: (CGSize, CGFloat) -> Void
-    public var onTap: (Bool) -> Void
-    public var onScroll: (CGFloat, CGFloat) -> Void
-    public var onDragLockEngage: () -> Void
-    public var onThreeFingerSwipe: (String) -> Void
-    public var onTouchLocation: (CGPoint?) -> Void
-
-    public init(
-        onMove: @escaping (CGSize, CGFloat) -> Void,
-        onTap: @escaping (Bool) -> Void,
-        onScroll: @escaping (CGFloat, CGFloat) -> Void,
-        onDragLockEngage: @escaping () -> Void,
-        onThreeFingerSwipe: @escaping (String) -> Void,
-        onTouchLocation: @escaping (CGPoint?) -> Void
-    ) {
-        self.onMove = onMove
-        self.onTap = onTap
-        self.onScroll = onScroll
-        self.onDragLockEngage = onDragLockEngage
-        self.onThreeFingerSwipe = onThreeFingerSwipe
-        self.onTouchLocation = onTouchLocation
-    }
-
-    public func makeUIView(context: Context) -> TrackpadUIView {
-        let v = TrackpadUIView()
-        v.onMove = onMove
-        v.onTap = onTap
-        v.onScroll = onScroll
-        v.onDragLockEngage = onDragLockEngage
-        v.onThreeFingerSwipe = onThreeFingerSwipe
-        v.onTouchLocation = onTouchLocation
-        return v
-    }
-
-    public func updateUIView(_ uiView: TrackpadUIView, context: Context) {
-        uiView.onMove = onMove
-        uiView.onTap = onTap
-        uiView.onScroll = onScroll
-        uiView.onDragLockEngage = onDragLockEngage
-        uiView.onThreeFingerSwipe = onThreeFingerSwipe
-        uiView.onTouchLocation = onTouchLocation
-    }
-
-    public final class TrackpadUIView: UIView {
-        var onMove: ((CGSize, CGFloat) -> Void)?
-        var onTap: ((Bool) -> Void)?
-        var onScroll: ((CGFloat, CGFloat) -> Void)?
-        var onDragLockEngage: (() -> Void)?
-        var onThreeFingerSwipe: ((String) -> Void)?
-        var onTouchLocation: ((CGPoint?) -> Void)?
-
-        /// Suppresses iOS system 3-finger undo/redo HUD bar (Section 7.2).
-        public override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
-
-        private var longPressWork: DispatchWorkItem?
-        private var touchStartPoint: CGPoint = .zero
-        private var lastPoint: CGPoint = .zero
-        private var lastTimestamp: TimeInterval = 0
-        private var didMove = false
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            isMultipleTouchEnabled = true
-            backgroundColor = .clear
-
-            let twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerTap))
-            twoFingerTap.numberOfTouchesRequired = 2
-            addGestureRecognizer(twoFingerTap)
-
-            let twoFingerPan = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingerPan(_:)))
-            twoFingerPan.minimumNumberOfTouches = 2
-            twoFingerPan.maximumNumberOfTouches = 2
-            addGestureRecognizer(twoFingerPan)
-
-            let threeFingerPan = UIPanGestureRecognizer(target: self, action: #selector(handleThreeFingerPan(_:)))
-            threeFingerPan.minimumNumberOfTouches = 3
-            threeFingerPan.maximumNumberOfTouches = 3
-            addGestureRecognizer(threeFingerPan)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError() }
-
-        @objc private func handleTwoFingerTap() {
-            cancelLongPress()
-            onTap?(true)
-        }
-
-        @objc private func handleTwoFingerPan(_ gr: UIPanGestureRecognizer) {
-            cancelLongPress()
-            let t = gr.translation(in: self)
-            gr.setTranslation(.zero, in: self)
-            onScroll?(t.x, t.y)
-        }
-
-        @objc private func handleThreeFingerPan(_ gr: UIPanGestureRecognizer) {
-            cancelLongPress()
-            guard gr.state == .ended else { return }
-            let t = gr.translation(in: self)
-            if abs(t.y) > abs(t.x) {
-                onThreeFingerSwipe?(t.y < -25 ? "up" : "down")
-            } else if abs(t.x) > 25 {
-                onThreeFingerSwipe?(t.x < 0 ? "left" : "right")
-            }
-        }
-
-        public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            guard event?.allTouches?.count == 1, let first = touches.first else {
-                cancelLongPress()
-                onTouchLocation?(nil)
-                return
-            }
-            let pt = first.location(in: self)
-            touchStartPoint = pt
-            lastPoint = pt
-            lastTimestamp = first.timestamp
-            didMove = false
-            onTouchLocation?(pt)
-
-            // 350ms stationary Long-Press Drag Lock (Section 5.2)
-            cancelLongPress()
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, !self.didMove else { return }
-                self.onDragLockEngage?()
-            }
-            longPressWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
-        }
-
-        public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-            guard event?.allTouches?.count == 1, let first = touches.first else {
-                cancelLongPress()
-                return
-            }
-            let pt = first.location(in: self)
-            onTouchLocation?(pt)
-            let dx = pt.x - lastPoint.x
-            let dy = pt.y - lastPoint.y
-            let totalDist = hypot(pt.x - touchStartPoint.x, pt.y - touchStartPoint.y)
-            if totalDist > 6 {
-                didMove = true
-                cancelLongPress()
-            }
-            let dt = max(0.004, first.timestamp - lastTimestamp)
-            let velocity = hypot(dx, dy) / CGFloat(dt)
-            onMove?(CGSize(width: dx, height: dy), velocity)
-            lastPoint = pt
-            lastTimestamp = first.timestamp
-        }
-
-        public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-            cancelLongPress()
-            onTouchLocation?(nil)
-            if !didMove && (event?.allTouches?.count ?? 1) == 1 {
-                onTap?(false)
-            }
-        }
-
-        public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-            cancelLongPress()
-            onTouchLocation?(nil)
-        }
-
-        private func cancelLongPress() {
-            longPressWork?.cancel()
-            longPressWork = nil
-        }
     }
 }

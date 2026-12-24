@@ -34,15 +34,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DesktopMac
 import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -53,8 +49,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ViewAgenda
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.DropdownMenu
@@ -145,12 +139,10 @@ fun FloatingThreeCapsuleHotbar(
     onSelectPointerMode: (PointerMode) -> Unit,
     onSelectPostureOverride: (ReflexPosture?) -> Unit,
     onOpenAgentPeek: () -> Unit,
-    onToggleAudio: () -> Unit,
     onSendAttachment: () -> Unit,
     onToggleSleep: () -> Unit,
     onSendActionKey: (label: String, code: String) -> Unit,
     onToggleCamera: () -> Unit,
-    onOpenAsk: () -> Unit,
     onMicTap: () -> Unit,
     onToggleMacMic: () -> Unit,
     onToggleKeyboard: () -> Unit,
@@ -324,8 +316,6 @@ fun FloatingThreeCapsuleHotbar(
                             }
                         }
 
-                        // CAPSULE 2: Flat Horizontally Scrollable App-Context & Mac Actions (ZERO nested boxes!)
-                        val focusedApp = DefaultMacApps.byId(desktop.focusedAppId)
                         Row(
                             modifier = Modifier
                                 .weight(1f, fill = false)
@@ -337,25 +327,6 @@ fun FloatingThreeCapsuleHotbar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            // Active Mac App glyph sitting flat directly on translucent capsule
-                            Text(
-                                text = focusedApp.badgeGlyph,
-                                color = p.ink.copy(alpha = 0.92f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { onSendActionKey("${focusedApp.name} shortcuts", "app") }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                            )
-
-                            HotbarIconButton(
-                                icon = if (desktop.audioEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                                contentDescription = "Mac audio",
-                                tint = if (desktop.audioEnabled) p.ink else p.inkMuted,
-                                onClick = onToggleAudio,
-                            )
                             HotbarIconButton(Icons.Rounded.AttachFile, "Send to Mac", onClick = onSendAttachment)
                             HotbarIconButton(
                                 icon = if (desktop.sleeping) Icons.Rounded.WbSunny else Icons.Rounded.Nightlight,
@@ -375,11 +346,7 @@ fun FloatingThreeCapsuleHotbar(
                                     )
                                 },
                             )
-                            HotbarIconButton(Icons.AutoMirrored.Rounded.KeyboardReturn, "Return") { onSendActionKey("return", "\r") }
-                            HotbarIconButton(Icons.AutoMirrored.Rounded.Backspace, "Delete") { onSendActionKey("delete", "\u007f") }
-                            HotbarTextButton("esc") { onSendActionKey("esc", "\u001b") }
                             HotbarIconButton(Icons.Rounded.Search, "Spotlight") { onSendActionKey("Spotlight ⌘Space", "spotlight") }
-                            HotbarIconButton(Icons.Rounded.GridView, "Arrange Windows") { onSendActionKey("Arrange Windows", "arrange") }
                             HotbarIconButton(
                                 icon = Icons.Rounded.Videocam,
                                 contentDescription = "Reflex Camera",
@@ -387,13 +354,17 @@ fun FloatingThreeCapsuleHotbar(
                                 tint = if (desktop.cameraPassthrough) Color.White else p.ink,
                                 onClick = onToggleCamera,
                             )
-                            HotbarIconButton(Icons.Rounded.ContentPaste, "Paste") { onSendActionKey("Paste ⌘V", "paste") }
+                            HotbarIconButton(
+                                icon = Icons.Rounded.Mic,
+                                contentDescription = "Microphone passthrough",
+                                tint = if (desktop.micPassthroughLive) p.toneMicLive else p.ink,
+                                onClick = onToggleMacMic,
+                            )
                             customShortcuts.forEach { sc ->
                                 HotbarTextButton(sc.label) { onSendActionKey(sc.chordDisplay, sc.chordDisplay) }
                             }
                         }
 
-                        // CAPSULE 3: Reflex Ask/Switcher, Mic (clean circular tint ONLY when active), Keyboard
                         Row(
                             modifier = Modifier
                                 .height(capsuleHeight)
@@ -402,38 +373,7 @@ fun FloatingThreeCapsuleHotbar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            HotbarIconButton(
-                                icon = Icons.Rounded.AutoAwesome,
-                                contentDescription = "Reflex Ask",
-                                tint = p.ink.copy(alpha = 0.92f),
-                                onClick = onOpenAsk,
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(if (desktop.micPassthroughLive) p.toneMicLive else Color.Transparent)
-                                    .pointerInput(Unit) {
-                                        awaitEachGesture {
-                                            awaitFirstDown()
-                                            val up = withTimeoutOrNull(360) {
-                                                while (true) {
-                                                    val e = awaitPointerEvent()
-                                                    if (e.changes.all { !it.pressed }) return@withTimeoutOrNull true
-                                                }
-                                            }
-                                            if (up != null) onMicTap() else onToggleMacMic()
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Mic,
-                                    contentDescription = "Mic",
-                                    tint = if (desktop.micPassthroughLive) Color.White else p.ink,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            }
+                            HotbarIconButton(Icons.Rounded.GraphicEq, "Voice typing", onClick = onMicTap)
                             HotbarIconButton(
                                 icon = Icons.Rounded.Keyboard,
                                 contentDescription = "Keyboard",
@@ -1089,16 +1029,16 @@ fun NimvoTrackpadDeck(
                             .size(44.dp)
                             .meniscusGlass(
                                 CircleShape,
-                                fill = if (micPassthroughLive) p.toneMicLive else p.glassCapsule,
+                                fill = p.glassCapsule,
                                 elevation = 8.dp,
                             )
                             .clickable { onMicTap() },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            Icons.Rounded.Mic,
-                            contentDescription = "Dictate",
-                            tint = if (micPassthroughLive) Color.White else p.ink,
+                            Icons.Rounded.GraphicEq,
+                            contentDescription = "Voice typing",
+                            tint = p.ink,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -1166,18 +1106,17 @@ fun NimvoTrackpadDeck(
                     }
                 }
 
-                // Center Big Blue (or Orange Mac Mic) Circular Mic (44dp) — geometrically dead-center
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(if (micPassthroughLive) p.toneMicLive else p.keyPressedGlow)
+                        .background(p.keyPressedGlow)
                         .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
                         .clickable { onMicTap() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Mic, contentDescription = "Mic", tint = Color.White, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = "Voice typing", tint = Color.White, modifier = Modifier.size(22.dp))
                 }
 
                 Row(
@@ -1189,8 +1128,7 @@ fun NimvoTrackpadDeck(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    HotbarTextButton("↩") { onPointerEvent(RemotePointerEvent.Click(false)) }
-                    HotbarTextButton("⌘") { onToggleMacMic() }
+                    HotbarIconButton(Icons.Rounded.Mic, "Microphone passthrough", tint = if (micPassthroughLive) p.toneMicLive else p.ink, onClick = onToggleMacMic)
                 }
             }
         }

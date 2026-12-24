@@ -17,8 +17,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.10.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.11.0"
+    CURRENT_PROJECT_VERSION: "1074"
     IPHONEOS_DEPLOYMENT_TARGET: "26.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: NO
@@ -63,6 +63,7 @@ targets:
         CFBundleDisplayName: Reflex
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UIApplicationSupportsIndirectInputEvents: true
         UIApplicationSupportsMultipleScenes: true
         UIAppFonts:
           - geist_mono.ttf
@@ -126,18 +127,31 @@ targets:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Reflex.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Reflex"
         BUNDLE_LOADER: "$(TEST_HOST)"
 
+  MobileUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [MobileUITests]
+    dependencies:
+      - target: ReflexiOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.reflex.mobile.uitest
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: ReflexiOS
 schemes:
   ReflexiOS:
     build:
       targets:
         ReflexiOS: all
         ReflexiOSTests: [test]
+        MobileUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
         - ReflexiOSTests
+        - MobileUITests
     profile:
       config: Release
     archive:

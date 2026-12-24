@@ -1428,6 +1428,7 @@ private struct MobileFeedReelCard: View {
                     commentsOpenPostId = showComments ? nil : post.id
                 }
             }
+            .accessibilityLabel("Comments")
 
             // 3. Sound / Mute for video & audio reels
             if activeIsPlayable {

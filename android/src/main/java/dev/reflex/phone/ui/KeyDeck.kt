@@ -55,7 +55,7 @@ import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -1191,7 +1191,7 @@ private fun KeyDeckKeycap(
                         "media_bright_up" -> Icons.Rounded.BrightnessHigh
                         "mission_control" -> Icons.Rounded.Dashboard
                         "spotlight" -> Icons.Rounded.Search
-                        "dictation" -> Icons.Rounded.Mic
+                        "dictation" -> Icons.Rounded.GraphicEq
                         "focus_dnd" -> Icons.Rounded.DarkMode
                         "media_prev" -> Icons.Rounded.FastRewind
                         "media_play" -> Icons.Rounded.PlayArrow
@@ -1506,7 +1506,7 @@ private fun PortraitAccessoryStrip(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Mic,
+                            imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = "Voice dictation",
                             tint = micTint,
                             modifier = Modifier.size(19.dp),
@@ -1661,7 +1661,7 @@ private fun ClamshellAccessoryStrip(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Mic, contentDescription = "Voice dictation", tint = micTint, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.GraphicEq, contentDescription = "Voice dictation", tint = micTint, modifier = Modifier.size(16.dp))
             }
 
             ClamshellStripButton(Icons.AutoMirrored.Rounded.KeyboardReturn, "Return", onReturnTap)

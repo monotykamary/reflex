@@ -43,14 +43,14 @@ public final class KeyDeckSpeechEngine: ObservableObject {
         ("en-US", "English"),
         ("es-ES", "Español"),
     ]
-    @Published public private(set) var history: [DictationHistoryEntry] = [
-        DictationHistoryEntry(text: "Change the background in the home screen to Meniscus dark glass.", language: "English", at: Date().addingTimeInterval(-140)),
-        DictationHistoryEntry(text: "Run swift test on reflex-mac-build and verify the clamshell crease gutter.", language: "English", at: Date().addingTimeInterval(-420)),
-    ]
+    @Published public private(set) var history: [DictationHistoryEntry] = []
+    @Published public var speechError: String?
+    private var generation = 0
     @Published public var macMicState: MacMicPassthroughState = .off
     @Published public var macMicAutoApprove = false
     @Published public var showDictationHistory = false
 
+    private var sessionActive = false
     private var audioEngine: AVAudioEngine?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
@@ -85,6 +85,8 @@ public final class KeyDeckSpeechEngine: ObservableObject {
         if macMicState.isLive {
             macMicState = .off
         }
+        stopInternal(clearTranscript: true)
+        let sessionID = generation
         MeniscusHaptics.shared.dictationStart()
         isDictating = true
         liveTranscript = initialText
@@ -94,17 +96,24 @@ public final class KeyDeckSpeechEngine: ObservableObject {
             return
         }
 
-        SFSpeechRecognizer.requestAuthorization { [weak self] status in
-            Task { @MainActor in
-                guard let self, self.isDictating else { return }
-                guard status == .authorized else {
-                    // Graceful simulator / ungranted fallback so UI stays testable
-                    self.startDemoDictationStream(initialText: initialText)
-                    return
-                }
-                self.beginLiveOnDeviceSpeech()
+        Task { @MainActor [weak self] in
+            let permission = await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
             }
+            guard let self, self.generation == sessionID else { return }
+            guard permission == .authorized, await AVAudioApplication.requestRecordPermission() else {
+                if self.generation == sessionID { self.failSpeech("Allow microphone and speech recognition access in Settings.") }
+                return
+            }
+            if self.generation == sessionID { self.beginLiveOnDeviceSpeech() }
         }
+    }
+
+    private func failSpeech(_ message: String = "Voice typing is unavailable. Check your microphone and language settings.") {
+        let hasText = !liveTranscript.isEmpty
+        stopInternal(clearTranscript: false)
+        isDictating = hasText
+        if !hasText { speechError = message }
     }
 
     public func cancelDictation() {
@@ -165,6 +174,7 @@ public final class KeyDeckSpeechEngine: ObservableObject {
     }
 
     private func stopInternal(clearTranscript: Bool) {
+        generation += 1
         demoTimer?.cancel()
         demoTimer = nil
         recognitionTask?.cancel()
@@ -176,6 +186,10 @@ public final class KeyDeckSpeechEngine: ObservableObject {
             engine.inputNode.removeTap(onBus: 0)
             audioEngine = nil
         }
+        if sessionActive {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            sessionActive = false
+        }
         isDictating = false
         if clearTranscript { liveTranscript = "" }
     }
@@ -183,7 +197,7 @@ public final class KeyDeckSpeechEngine: ObservableObject {
     private func beginLiveOnDeviceSpeech() {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: activeLocaleIdentifier)),
               recognizer.isAvailable else {
-            startDemoDictationStream(initialText: liveTranscript)
+            failSpeech()
             return
         }
         let engine = AVAudioEngine()
@@ -196,16 +210,17 @@ public final class KeyDeckSpeechEngine: ObservableObject {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .measurement, options: [.duckOthers, .defaultToSpeaker])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            try session.setActive(true)
+            sessionActive = true
         } catch {
-            startDemoDictationStream(initialText: liveTranscript)
+            failSpeech()
             return
         }
 
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else {
-            startDemoDictationStream(initialText: liveTranscript)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            failSpeech()
             return
         }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, weak request] buffer, _ in
@@ -232,20 +247,21 @@ public final class KeyDeckSpeechEngine: ObservableObject {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
-            startDemoDictationStream(initialText: liveTranscript)
+            failSpeech()
             return
         }
 
         self.audioEngine = engine
         self.recognitionRequest = request
+        let sessionID = generation
         self.recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor in
-                guard let self, self.isDictating else { return }
+                guard let self, self.isDictating, self.generation == sessionID else { return }
                 if let result {
                     self.liveTranscript = result.bestTranscription.formattedString
                 }
-                if error != nil {
-                    self.stopInternal(clearTranscript: false)
+                if error != nil || result?.isFinal == true {
+                    self.failSpeech("No speech detected. Try again.")
                 }
             }
         }

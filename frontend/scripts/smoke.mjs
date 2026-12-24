@@ -267,6 +267,16 @@ try {
     await page.setViewportSize({width, height})
     await page.waitForFunction(h => document.documentElement.style.getPropertyValue('--vvh') === h + 'px', height)
     await checkEmptyFeed('No posts yet')
+    // Reproduce a browser tab returning with an old keyboard-height measurement.
+    const bottom = await page.evaluate(() => {
+      const style = document.documentElement.style
+      const saved = style.getPropertyValue('--vvh')
+      style.setProperty('--vvh', '180px')
+      const edge = document.getElementById('shell').getBoundingClientRect().bottom
+      style.setProperty('--vvh', saved)
+      return edge
+    })
+    assert.ok(Math.abs(bottom - height) < 1, 'Feed left a dead area below the viewport')
   }
   state.inbox = [{id: 42, pane: 'demo', kind: 'ask', agent: 'claude', title: 'needs you',
     body: 'Command · 7 lines hidden. Open terminal to review.', options: []}]

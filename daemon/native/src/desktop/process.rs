@@ -155,7 +155,7 @@ pub(super) async fn launch(
                 let response: Value = CLIENT
                     .post(format!("http://127.0.0.1:{port}/api/desktops/start"))
                     .bearer_auth(&secret)
-                    .json(&json!({"machine":LOCAL,"readOnly":readonly}))
+                    .json(&json!({"machine":LOCAL,"readOnly":readonly, "viewerResize":settings::viewer_resize(s)}))
                     .timeout(Duration::from_secs(17))
                     .send()
                     .await?
@@ -184,6 +184,7 @@ pub(super) async fn launch(
             port,
             relay: relay.is_some(),
             readonly,
+            viewer_resize: settings::viewer_resize(s),
             machine: m.clone(),
             life,
             diagnostics: diag,

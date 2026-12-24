@@ -1840,7 +1840,7 @@ private struct StreamQualitySection: View {
                 get: { m.settings.enableResize },
                 set: { v in m.settings.enableResize = v; m.applyPatch(["enableResize": v]) }
             )) {
-                RowLabel("Match Viewer Resolution", "Dynamically adjust this Mac's display resolution to match the viewer's window.")
+                RowLabel("Match Viewer Resolution", "Use the closest available display mode. Portrait requires a portrait mode on the Mac.")
             }
 
             Picker(selection: Binding(

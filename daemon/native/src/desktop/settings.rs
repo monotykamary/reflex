@@ -106,6 +106,17 @@ fn normalize(raw: &Value, base: &Value) -> Value {
         .unwrap_or("custom"));
     v
 }
+// Only forward viewer sizing. A relay must never persist preferences on the remote Mac.
+pub(super) fn viewer_resize(s: &Value) -> Value {
+    json!({"enableResize": s["enableResize"], "resizeScale": s["resizeScale"]})
+}
+pub(super) fn for_viewer(base: &Value, request: Option<&Value>) -> Value {
+    match request {
+        Some(v) if v["enableResize"].is_boolean() => normalize(&viewer_resize(v), base),
+        _ => base.clone(),
+    }
+}
+
 pub(super) fn args(s: &Value, mac: bool, read_only: bool) -> Vec<String> {
     let mut args = Vec::new();
     for k in PRESETS["sharp"].as_object().unwrap().keys() {
@@ -186,6 +197,19 @@ mod tests {
         assert_eq!(s["crf"], 21);
         assert_eq!(s["preset"], "superfast");
         assert!(!args(&s, true, true).iter().any(|v| v.contains("resize")));
+    }
+    #[test]
+    fn relay_resize_is_bounded_and_session_scoped() {
+        let base = &PRESETS["sharp"];
+        let request = json!({"enableResize":true, "resizeScale":8, "crf":33});
+        let s = for_viewer(base, Some(&request));
+        let flags = args(&s, true, false);
+        assert!(flags.contains(&"--enable-resize".to_string()));
+        assert!(flags.contains(&"--resize-scale=2.0".to_string()));
+        assert_eq!(s["crf"], base["crf"]);
+        assert_eq!(base["enableResize"], false);
+        assert!(!args(&s, true, true).iter().any(|v| v.contains("resize")));
+        assert_eq!(for_viewer(base, None), *base);
     }
     #[test]
     fn client_only() {

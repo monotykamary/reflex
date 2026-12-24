@@ -16,7 +16,6 @@ public struct RemoteHotbarView: View {
     public var blockedAgentCount: Int
     public var isCompactWidth: Bool
     public var onOpenSettings: () -> Void
-    public var onOpenAskOverlay: () -> Void
     public var onOpenPeekAgent: () -> Void
     public var onExit: (() -> Void)?
 
@@ -25,6 +24,7 @@ public struct RemoteHotbarView: View {
     @Namespace private var glassNS
     private let exitsFullscreen: Bool
     @State private var lastInteraction = Date()
+    @State private var busy = false
     @State private var dimmed = false
 
     public init(
@@ -35,7 +35,6 @@ public struct RemoteHotbarView: View {
         blockedAgentCount: Int,
         isCompactWidth: Bool = false,
         onOpenSettings: @escaping () -> Void,
-        onOpenAskOverlay: @escaping () -> Void,
         onOpenPeekAgent: @escaping () -> Void,
         onExit: (() -> Void)? = nil,
         exitsFullscreen: Bool = false
@@ -47,14 +46,13 @@ public struct RemoteHotbarView: View {
         self.blockedAgentCount = blockedAgentCount
         self.isCompactWidth = isCompactWidth
         self.onOpenSettings = onOpenSettings
-        self.onOpenAskOverlay = onOpenAskOverlay
         self.onOpenPeekAgent = onOpenPeekAgent
         self.onExit = onExit
         self.exitsFullscreen = exitsFullscreen
     }
 
     private var barHeight: CGFloat {
-        isCompactWidth ? MeniscusMetrics.hotbarHeightCompact : MeniscusMetrics.hotbarHeightExpanded
+        44
     }
 
     public var body: some View {
@@ -119,7 +117,14 @@ public struct RemoteHotbarView: View {
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { dimmed = true }
         }
-        .opacity(dimmed && !remote.isHotbarCollapsed ? 0.55 : 1)
+        .task(id: remote.lastInput) {
+            guard remote.lastInput.timeIntervalSinceNow > -1 else { return }
+            busy = true
+            try? await Task.sleep(for: .milliseconds(950))
+            if !Task.isCancelled { busy = false }
+        }
+        .opacity(remote.isHotbarCollapsed ? (busy ? 0.18 : 1) : (dimmed ? 0.82 : 1))
+        .animation(reduce ? nil : .easeOut(duration: 0.2), value: busy)
         .animation(reduce ? nil : .easeOut(duration: 0.25), value: dimmed)
         .animation(Motion.pick(Motion.spring, reduce: reduce), value: remote.isHotbarCollapsed)
     }
@@ -133,44 +138,11 @@ public struct RemoteHotbarView: View {
             }
             hotbarIconButton("gearshape", label: "Reflex Settings", action: onOpenSettings)
 
-            // Display / Virtual Display Solo Switcher (lit blue when solo virtual display active)
-            Menu {
-                Section("Display") {
-                    ForEach(VirtualDisplayPreset.allCases) { preset in
-                        Button {
-                            remote.selectedPreset = preset
-                            remote.showToast("Virtual Display: \(preset.title) (\(preset.rawValue))")
-                        } label: {
-                            Label(
-                                "\(preset.title) (\(preset.rawValue))",
-                                systemImage: remote.selectedPreset == preset ? "checkmark" : "display"
-                            )
-                        }
-                    }
-                }
-                Section {
-                    Toggle("Match device shape", isOn: $remote.matchDeviceShape)
-                    Button {
-                        remote.soloVirtualDisplay.toggle()
-                        remote.showToast(remote.soloVirtualDisplay ? "Solo Virtual Display (Mac screens darkened)" : "All Mac screens restored")
-                    } label: {
-                        Label(
-                            remote.soloVirtualDisplay ? "Bring back Mac screens" : "Use only Virtual Display",
-                            systemImage: remote.soloVirtualDisplay ? "display.2" : "display"
-                        )
-                    }
-                }
-            } label: {
-                Image(systemName: remote.soloVirtualDisplay ? "display" : "display.2")
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(remote.soloVirtualDisplay ? Tone.working : Color.primary.opacity(0.92))
-                    .frame(width: 33, height: barHeight)
-            }
-            .accessibilityLabel("Displays and virtual display presets")
+            hotbarIconButton("arrow.counterclockwise", label: "Reset zoom", action: remote.resetZoom)
 
             // Controls layout popover
             Menu {
-                Section("Pointer Mode") {
+                Section("Touch controls") {
                     ForEach(PointerMode.allCases) { m in
                         Button {
                             remote.pointerMode = m
@@ -188,7 +160,7 @@ public struct RemoteHotbarView: View {
                 Image(systemName: "rectangle.split.2x1")
                     .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(Color.primary.opacity(0.92))
-                    .frame(width: 33, height: barHeight)
+                    .frame(width: 38, height: barHeight)
             }
             .accessibilityLabel("Controls layout")
 
@@ -218,247 +190,30 @@ public struct RemoteHotbarView: View {
         .glassEffectID("hotbar-cap1", in: glassNS)
     }
 
-    // MARK: Capsule 2 — Flat Scrollable App-Context & Mac Utility Strip (Zero Nested Ovals)
-
     private var capsuleTwoScrollableActions: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                // Frontmost Mac App glyph (flat directly on capsule — no nested oval/box)
-                Button {
-                    MeniscusHaptics.shared.keyTap()
-                    keyDeck.showShortcutDrawer.toggle()
-                } label: {
-                    Text(keyDeck.frontmostApp.badgeText)
-                        .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color.primary.opacity(0.92))
-                        .frame(width: 30, height: barHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(Pressable())
-
-                // Mac Audio
-                hotbarIconButton(
-                    remote.macAudioEnabled ? "speaker.wave.2" : "speaker.slash",
-                    label: "Mac Audio",
-                    tint: remote.macAudioEnabled ? .primary : .secondary
-                ) {
-                    remote.macAudioEnabled.toggle()
-                    remote.showToast(remote.macAudioEnabled ? "Mac Audio On" : "Mac Audio Muted")
-                }
-
-                // Send to Mac
-                Menu {
-                    Button { remote.showToast("Camera capture sent to ~/Downloads/Reflex/") } label: {
-                        Label("Camera (Direct)", systemImage: "camera")
-                    }
-                    Button { remote.showToast("Photo sent to Mac & pasted") } label: {
-                        Label("Photos & Videos", systemImage: "photo.on.rectangle")
-                    }
-                    Button { remote.showToast("File sent to ~/Downloads/Reflex/") } label: {
-                        Label("Files", systemImage: "folder")
-                    }
-                } label: {
-                    Image(systemName: "paperclip")
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(Color.primary.opacity(0.92))
-                        .frame(width: 33, height: barHeight)
-                }
-
-                // Sleep / Wake Mac
-                hotbarIconButton(
-                    remote.macSleeping ? "sun.max" : "moon",
-                    label: remote.macSleeping ? "Wake Mac" : "Sleep Mac",
-                    tint: remote.macSleeping ? Tone.blocked : .primary
-                ) {
-                    remote.macSleeping.toggle()
-                    remote.showToast(remote.macSleeping ? "Mac Sleeping" : "Waking Mac…")
-                }
-
-                // Direct Touch mode (flat when off, solid blue circle ONLY when actively on)
-                let directOn = remote.pointerMode == .directTouch
-                Button {
-                    MeniscusHaptics.shared.modifierToggle()
-                    remote.pointerMode = directOn ? .screenAsTrackpad : .directTouch
-                    remote.showToast(remote.pointerMode.rawValue)
-                } label: {
-                    Image(systemName: directOn ? "hand.point.up.left.fill" : "hand.point.up.left")
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(directOn ? .white : Color.primary.opacity(0.92))
-                        .frame(width: 30, height: 30)
-                        .background(directOn ? Tone.keyPressedGlow : .clear, in: Circle())
-                }
-                .buttonStyle(Pressable())
-                .accessibilityLabel("Direct Touch mode")
-
-                // Return, Delete, Esc (completely flat on the single capsule)
-                hotbarIconButton("return", label: "Return") {
-                    keyDeck.emitKey(key: "Enter", code: "Enter", mode: .desktop, handler: remote.handleKeyDeckOutput)
-                }
-                hotbarIconButton("delete.left", label: "Delete") {
-                    keyDeck.emitKey(key: "Backspace", code: "Backspace", mode: .desktop, handler: remote.handleKeyDeckOutput)
-                }
-                Button {
-                    MeniscusHaptics.shared.keyTap()
-                    keyDeck.emitKey(key: "Escape", code: "Escape", mode: .desktop, handler: remote.handleKeyDeckOutput)
-                } label: {
-                    Text("esc")
-                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(Color.primary.opacity(0.92))
-                        .padding(.horizontal, 6)
-                        .frame(height: barHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(Pressable())
-                .contextMenu {
-                    Button { keyDeck.showShortcutBuilder = true } label: {
-                        Label("New Shortcut…", systemImage: "plus")
-                    }
-                }
-
-                // Mission Control & Spotlight
-                hotbarIconButton("rectangle.3.group", label: "Mission Control") {
-                    remote.triggerMissionControl()
-                }
-                hotbarIconButton("magnifyingglass", label: "Spotlight") {
-                    remote.triggerSpotlight()
-                }
-
-                // Arrange Window
-                Menu {
-                    Button("Left Half") { remote.showToast("Window → Left Half") }
-                    Button("Right Half") { remote.showToast("Window → Right Half") }
-                    Button("Maximize") { remote.showToast("Window Maximized") }
-                    Button("Send to Next Display") { remote.showToast("Moved to Studio Display · Show") }
-                } label: {
-                    Image(systemName: "uiwindow.split.2x1")
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(Color.primary.opacity(0.92))
-                        .frame(width: 33, height: barHeight)
-                }
-
-                // Reflex Camera Passthrough (flat when off, green highlight ONLY when live)
-                Button {
-                    MeniscusHaptics.shared.modifierToggle()
-                    remote.reflexCameraLive.toggle()
-                    remote.showToast(remote.reflexCameraLive ? "Reflex Camera Live" : "Reflex Camera Off")
-                } label: {
-                    Image(systemName: remote.reflexCameraLive ? "video.fill" : "video")
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(remote.reflexCameraLive ? Tone.done : Color.primary.opacity(0.92))
-                        .frame(width: 30, height: 30)
-                        .background(remote.reflexCameraLive ? Tone.done.opacity(0.20) : .clear, in: Circle())
-                }
-                .buttonStyle(Pressable())
-                .contextMenu {
-                    Button {
-                        remote.frontCameraLens.toggle()
-                        remote.showToast(remote.frontCameraLens ? "Front Camera" : "Rear Camera")
-                    } label: {
-                        Label("Flip Camera Lens", systemImage: "arrow.triangle.2.circlepath.camera")
-                    }
-                }
-                .accessibilityLabel("Reflex Camera")
-
-                // Paste from Phone
-                hotbarIconButton("doc.on.clipboard", label: "Paste from Phone") {
-                    if let text = UIPasteboard.general.string, !text.isEmpty {
-                        remote.handleKeyDeckOutput(.commitDictationText(text, pressReturn: false))
-                        remote.showToast("Pasted to Mac")
-                    } else {
-                        remote.showToast("Clipboard empty")
-                    }
-                }
-
-                // User custom shortcuts (flat typography on capsule, zero nested ovals)
-                ForEach(keyDeck.userShortcuts) { sc in
-                    Button {
-                        keyDeck.runShortcut(sc, mode: .desktop, handler: remote.handleKeyDeckOutput)
-                    } label: {
-                        Text(sc.displayLabel)
-                            .font(.system(size: 13, weight: .medium, design: .rounded))
-                            .foregroundStyle(Color.primary.opacity(0.90))
-                            .padding(.horizontal, 7)
-                            .frame(height: barHeight)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(Pressable())
-                }
+        HStack(spacing: 2) {
+            hotbarIconButton("magnifyingglass", label: "Spotlight", action: remote.triggerSpotlight)
+            hotbarIconButton(remote.reflexCameraLive ? "video.fill" : "video", label: "Camera passthrough",
+                tint: remote.reflexCameraLive ? Tone.done : .primary, action: remote.toggleCamera)
+            hotbarIconButton(remote.microphoneLive ? "mic.fill" : "mic", label: "Microphone passthrough",
+                tint: remote.microphoneLive ? Tone.micLive : .primary) {
+                if speech.isDictating { speech.cancelDictation() }
+                remote.setMicrophone(!remote.microphoneLive)
             }
-            .padding(.horizontal, 10)
+            .accessibilityValue(remote.microphoneLive ? "On" : "Off")
         }
-        .frame(maxWidth: 420, minHeight: barHeight, maxHeight: barHeight)
-        .mask(
-            HStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 12)
-                Rectangle().fill(.black)
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 12)
-            }
-        )
+        .padding(.horizontal, 4)
+        .frame(height: barHeight)
         .meniscusGlassCapsule()
         .glassEffectID("hotbar-cap2", in: glassNS)
     }
 
-    // MARK: Capsule 3 — Reflex Ask Switcher, Mic & Keyboard
-
     private var capsuleThreeInputReflex: some View {
-        let macMicLive = speech.macMicState.isLive
-        return HStack(spacing: 2) {
-            // Reflex Ask / Agent Switcher
-            Button {
-                MeniscusHaptics.shared.keyTap()
-                onOpenAskOverlay()
-            } label: {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(Color.primary.opacity(0.92))
-                    .frame(width: 33, height: barHeight)
+        HStack(spacing: 2) {
+            hotbarIconButton("waveform", label: "Voice typing") {
+                remote.showKeyboard = true
+                speech.startDictation()
             }
-            .buttonStyle(Pressable())
-            .accessibilityLabel("Reflex Ask and Agent Switcher")
-
-            // Mic (flat when off, blue for dictation, solid orange #FF8A2B ONLY for live Mac Mic)
-            Button {
-                if macMicLive {
-                    speech.toggleMacMic()
-                } else if speech.isDictating {
-                    let t = speech.commitDictation()
-                    if !t.isEmpty { remote.handleKeyDeckOutput(.commitDictationText(t, pressReturn: false)) }
-                } else {
-                    speech.startDictation()
-                }
-            } label: {
-                Image(systemName: macMicLive || speech.isDictating ? "mic.fill" : "mic")
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(
-                        macMicLive || speech.isDictating ? Color.white : Color.primary.opacity(0.92)
-                    )
-                    .frame(width: 30, height: 30)
-                    .background {
-                        if macMicLive {
-                            Circle().fill(MeniscusPalette.micLiveAccent(scheme))
-                                .shadow(color: Tone.micLive.opacity(0.55), radius: 6)
-                        } else if speech.isDictating {
-                            Circle().fill(Tone.working)
-                        }
-                    }
-            }
-            .buttonStyle(Pressable())
-            .contextMenu {
-                Button { speech.showDictationHistory = true } label: {
-                    Label("Dictation History", systemImage: "clock.arrow.circlepath")
-                }
-                Button { speech.toggleMacMic() } label: {
-                    Label(macMicLive ? "Stop Reflex Microphone" : "Use as Mac Mic", systemImage: "waveform.badge.mic")
-                }
-                Button { speech.triggerMacListeningPrompt(appName: "Zoom") } label: {
-                    Label("Simulate 'Mac is Listening'", systemImage: "bell.badge")
-                }
-                Button { speech.startDictation() } label: {
-                    Label("Start On-Device Dictation", systemImage: "mic")
-                }
-            }
-            .accessibilityLabel(macMicLive ? "Reflex Microphone active" : "Dictation microphone")
-
             // Keyboard Toggle
             Button {
                 MeniscusHaptics.shared.keyTap()
@@ -494,7 +249,7 @@ public struct RemoteHotbarView: View {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .regular))
                 .foregroundStyle(tint.opacity(0.92))
-                .frame(width: 33, height: barHeight)
+                .frame(width: 38, height: barHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(Pressable())
@@ -783,7 +538,7 @@ public struct RemoteTopBannerOverlay: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Your Mac is listening")
                                 .font(.system(size: 13.5, weight: .semibold))
-                            Text("Use this phone as Reflex Microphone for \(appName)?")
+                            Text("Use this device as Reflex Microphone for \(appName)?")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }
@@ -827,11 +582,11 @@ public struct RemoteTopBannerOverlay: View {
             } else if case .live = speech.macMicState {
                 // Active Orange Mac Mic Slim Pill
                 Button {
-                    speech.toggleMacMic()
+                    remote.setMicrophone(false)
                 } label: {
                     HStack(spacing: 7) {
                         Circle().fill(Tone.micLive).frame(width: 8, height: 8)
-                        Text("Your Mac hears this phone · Turn off")
+                        Text("Microphone shared with Mac · Turn off")
                             .font(Type.hudPill)
                             .foregroundStyle(.white)
                     }

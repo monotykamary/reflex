@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Macs / Remote Desktops Screen — 100% Parity with `frontend/src/Desktops.tsx`:
@@ -625,7 +626,7 @@ private fun StreamQualityCard(
             HorizontalDivider(thickness = 0.75.dp, color = p.hair)
             QualityToggleRow(
                 title = "Match Viewer Resolution",
-                subtitle = "Resize Mac display to match the viewer.",
+                subtitle = "Use the closest available display mode. Portrait requires a portrait mode on the Mac.",
                 active = quality.enableResize,
                 onClick = { onUpdate(mapOf("enableResize" to !quality.enableResize)) },
             )
@@ -988,7 +989,7 @@ fun EmbeddedDesktopViewer(
     onStop: (String) -> Unit,
 ) {
     val p = LocalMeniscus.current
-    var immersive by remember(url) { mutableStateOf(false) }
+    var immersive by remember(url) { mutableStateOf(true) }
     if (immersive) {
         androidx.compose.runtime.DisposableEffect(window) {
             val controller = window.insetsController ?: return@DisposableEffect onDispose {}
@@ -1037,8 +1038,11 @@ fun EmbeddedDesktopViewer(
         }
     }
 
+    var interacting by remember { mutableStateOf(false) }
+    var idleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val interactionScope = androidx.compose.runtime.rememberCoroutineScope()
     val pillAlpha by animateFloatAsState(
-        targetValue = if (pillExpanded || showMenu || errorMessage != null) 1f else 0.56f,
+        targetValue = if (pillExpanded || showMenu || errorMessage != null) 1f else if (interacting) 0.18f else 0.56f,
         label = "desktopPillAlpha",
     )
 
@@ -1058,6 +1062,15 @@ fun EmbeddedDesktopViewer(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                     webViewRef = this
+                    setOnTouchListener { _, event ->
+                        interacting = true
+                        idleJob?.cancel()
+                        if (event.actionMasked == android.view.MotionEvent.ACTION_UP ||
+                            event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) {
+                            idleJob = interactionScope.launch { delay(950); interacting = false }
+                        }
+                        false
+                    }
                     setBackgroundColor(android.graphics.Color.BLACK)
                     with(settings) {
                         userAgentString += " ReflexAndroid"

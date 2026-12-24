@@ -223,11 +223,12 @@ fun ReflexWorkspaceApp(
         val p = LocalMeniscus.current
 
         SideEffect {
-            val bgArgb = p.canvasBg.toArgb()
+            val streaming = ws.activeDesktopUrl != null
+            val bgArgb = if (streaming) android.graphics.Color.BLACK else p.canvasBg.toArgb()
             activity.window.setBackgroundDrawable(bgArgb.toDrawable())
             activity.window.decorView.setBackgroundColor(bgArgb)
             activity.findViewById<android.view.ViewGroup>(android.R.id.content)?.getChildAt(0)?.setBackgroundColor(bgArgb)
-            val lightFlag = if (p.isDark) 0 else (
+            val lightFlag = if (streaming || p.isDark) 0 else (
                 WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                     WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
                 )

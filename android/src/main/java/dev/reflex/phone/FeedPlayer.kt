@@ -7,7 +7,8 @@ import android.webkit.WebMessage
 import android.webkit.WebMessagePort
 import android.webkit.WebView
 import android.widget.FrameLayout
-import android.widget.ToggleButton
+import android.widget.ImageButton
+import android.graphics.drawable.GradientDrawable
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -26,6 +27,33 @@ internal class FeedPlayer(private val fullscreen: DesktopFullscreen) {
     private var channel: WebMessagePort? = null
     private var player: ExoPlayer? = null
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
+
+    private fun addSoundControl(view: PlayerView, active: ExoPlayer) {
+        val context = view.context
+        val sound = ImageButton(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xDD202126.toInt())
+                setStroke(context.dp(1), 0x33FFFFFF)
+            }
+            setColorFilter(android.graphics.Color.WHITE)
+            fun sync() {
+                val muted = active.volume == 0f
+                contentDescription = if (muted) "Unmute" else "Mute"
+                setImageResource(if (muted) android.R.drawable.ic_lock_silent_mode else android.R.drawable.ic_lock_silent_mode_off)
+            }
+            sync()
+            setOnClickListener {
+                active.volume = if (active.volume == 0f) 1f else 0f
+                sync()
+            }
+        }
+        view.addView(sound, FrameLayout.LayoutParams(context.dp(46), context.dp(46), Gravity.TOP or Gravity.END).apply {
+            topMargin = context.dp(14)
+            marginEnd = context.dp(14)
+        })
+        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { sound.visibility = it })
+    }
 
     fun disconnect() {
         channel?.close()
@@ -55,13 +83,7 @@ internal class FeedPlayer(private val fullscreen: DesktopFullscreen) {
         player = active
         view.player = active
         active.volume = 1f
-        val sound = ToggleButton(context).apply {
-            textOn = "Mute"
-            textOff = "Unmute"
-            isChecked = true
-            setOnCheckedChangeListener { _, on -> active.volume = if (on) 1f else 0f }
-        }
-        view.addView(sound, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        addSoundControl(view, active)
         active.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (player === active) fullscreen.exit()
@@ -107,13 +129,7 @@ internal class FeedPlayer(private val fullscreen: DesktopFullscreen) {
                 player = active
                 view.player = active
                 active.volume = if (request.optBoolean("muted", true)) 0f else 1f
-                val sound = ToggleButton(web.context).apply {
-                    textOn = "Mute"
-                    textOff = "Unmute"
-                    isChecked = active.volume > 0
-                    setOnCheckedChangeListener { _, on -> active.volume = if (on) 1f else 0f }
-                }
-                view.addView(sound, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+                addSoundControl(view, active)
                 var failed = false
                 active.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {

@@ -309,7 +309,7 @@ test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (
     doc.body.innerHTML = `
       <div id="surface" tabindex="0"><canvas id="screen"></canvas></div>
       <input id="kbd" />
-      <div id="tools"><button id="audio-btn"></button><button id="files-btn"></button><button id="mic-btn"></button><button id="tp-btn"></button><button id="fs-btn"></button></div>
+      <div id="tools" class="mic"><button id="audio-btn"></button><button id="files-btn"></button><button id="mic-btn"></button><button id="tp-btn"></button><button id="fs-btn"></button></div>
     `
     const overlaySrc = readFileSync(new URL('../../web/voxl-overlay.js', import.meta.url), 'utf8')
     runInNewContext(overlaySrc, {
@@ -346,18 +346,18 @@ test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (
     expect(doc.querySelector('[data-hb="sleep"]')).toBeNull()
     expect(doc.querySelector('[data-hb="app"]')).toBeNull()
 
-    // Real hotbar chords dispatch real keydown/keyup on #surface
-    const keyLog: string[] = []
-    doc.getElementById('surface')?.addEventListener('keydown', (ev) => {
-      const ke = ev as unknown as {code: string}
-      keyLog.push(`down:${ke.code}`)
-    })
-    doc.getElementById('surface')?.addEventListener('keyup', (ev) => {
-      const ke = ev as unknown as {code: string}
-      keyLog.push(`up:${ke.code}`)
-    })
-    asEl(doc.querySelector('[data-hb="cmd-tab"]')).click()
-    expect(keyLog).toEqual(['down:MetaLeft', 'down:Tab', 'up:Tab', 'up:MetaLeft'])
+    for (const name of ['ask', 'audio', 'paste', 'return', 'backspace', 'esc', 'mission', 'fit', 'cmd-tab']) {
+      expect(doc.querySelector(`[data-hb="${name}"]`)).toBeNull()
+    }
+    expect(doc.querySelector('[data-hb="camera"] + [data-hb="mic"]')).toBeTruthy()
+    expect(doc.querySelector('[data-hb="dictate"]')).toBeTruthy()
+    const source = asEl(doc.getElementById('mic-btn'))
+    source.onclick = () => { source.classList.toggle('on') }
+    const mic = asEl(doc.querySelector('[data-hb="mic"]'))
+    mic.click()
+    expect(mic.getAttribute('aria-pressed')).toBe('true')
+    mic.click()
+    expect(mic.getAttribute('aria-pressed')).toBe('false')
 
     // Ignore taps and sideways motion. Drag down to hide, up to restore.
     const grabber = asEl(doc.getElementById('rx-hotbar-collapse'))
@@ -390,8 +390,8 @@ test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (
 
     // 350ms Long-Press Drag-Lock pill & luminous perimeter outline
     const mouseEvents: string[] = []
-    doc.getElementById('surface')?.addEventListener('mousedown', () => mouseEvents.push('down'))
-    doc.getElementById('surface')?.addEventListener('mouseup', () => mouseEvents.push('up'))
+    doc.getElementById('surface')?.addEventListener('pointerdown', () => mouseEvents.push('down'))
+    doc.getElementById('surface')?.addEventListener('pointerup', () => mouseEvents.push('up'))
     api.engageDragLock()
     expect(doc.getElementById('rx-drag-pill')?.classList.contains('show')).toBe(true)
     expect(doc.getElementById('rx-drag-frame')?.classList.contains('active')).toBe(true)
@@ -405,6 +405,15 @@ test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (
     expect(doc.querySelector('[data-hb="touch"]')?.classList.contains('on')).toBe(true)
     api.setPointerMode('trackpad')
     expect(doc.body.classList.contains('reflex-trackpad-deck-open')).toBe(true)
+
+    const pad = asEl(doc.getElementById('rx-tp-well'))
+    drag(pad, 0, 0)
+    expect(mouseEvents).toEqual(['down', 'up', 'down', 'up'])
+    doc.getElementById('surface')?.addEventListener('pointermove', () => mouseEvents.push('move'))
+    for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+      pad.dispatchEvent(new win.PointerEvent(type, {pointerId: 4, clientX: type === 'pointerdown' ? 10 : 100}) as unknown as Event)
+    }
+    expect(mouseEvents.at(-1)).toBe('move')
 
     // Meniscus Agent Bead Peek sheet
     api.setAgentState({status: 'blocked', blockedCount: 1})

@@ -581,7 +581,7 @@ private struct DesktopStreamQualityCard: View {
 
                 qualityToggleRow(
                     title: "Match Viewer Resolution",
-                    subtitle: "Dynamically resize this Mac's display to match the viewer window.",
+                    subtitle: "Use the closest available display mode. Portrait requires a portrait mode on the Mac.",
                     isOn: settings.enableResize
                 ) { onPatch(["enableResize": !settings.enableResize]) }
 

@@ -2845,7 +2845,8 @@ button:disabled {
   max-width: min(300px, calc(100vw - 24px));
   padding: 6px;
   border-radius: 18px;
-  background: var(--glass-capsule);
+  --edge-bg: var(--surface);
+  background: var(--surface);
   backdrop-filter: var(--ray-blur);
   -webkit-backdrop-filter: var(--ray-blur);
   border: 1px solid var(--glass-rim);
@@ -3637,7 +3638,8 @@ dialog::backdrop { background: transparent; }
   margin: 0 8px calc(8px + env(safe-area-inset-bottom));
   padding: 10px 16px 16px;
   border-radius: 26px;
-  background: var(--glass-bg);
+  --edge-bg: var(--surface);
+  background: var(--surface);
   backdrop-filter: var(--ray-blur);
   -webkit-backdrop-filter: var(--ray-blur);
   border: 1px solid var(--glass-rim);
@@ -3899,6 +3901,16 @@ html.feed-mode body {
   height: 100%;
   overflow: hidden;
   background: var(--bg);
+}
+
+/* Browser tabs can resume with a cached visualViewport height from a keyboard or fullscreen transition. */
+@media (max-width: 759px) {
+  html.feed-mode:not([data-posture="desktop"]) .shell {
+    height: 100dvh;
+  }
+  html.feed-mode:has(:is(input, textarea, [contenteditable]):focus) .shell {
+    height: min(100dvh, var(--vvh));
+  }
 }
 
 html.feed-mode .shell {

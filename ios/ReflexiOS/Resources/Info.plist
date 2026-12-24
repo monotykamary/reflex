@@ -45,6 +45,8 @@
 		<string>juliamono_symbols.ttf</string>
 		<string>nerd_symbols.ttf</string>
 	</array>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

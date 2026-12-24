@@ -86,7 +86,7 @@ public final class RemoteDesktopState: ObservableObject {
     @Published public var naturalScroll: Bool = true
     @Published public var autoShowKeyboard: Bool = true
     @Published public var leftHandedControls: Bool = false
-    @Published public var overlayControls: Bool = true
+    @Published public var overlayControls: Bool = false
 
     @Published public var showKeyboard: Bool = false
     @Published public var isHotbarCollapsed: Bool = false
@@ -100,6 +100,8 @@ public final class RemoteDesktopState: ObservableObject {
     @Published public var activeDisplayName: String = "Reflex Virtual Display"
 
     @Published public var macAudioEnabled: Bool = true
+    @Published public var microphoneLive = false
+    @Published public var lastInput = Date.distantPast
     @Published public var reflexCameraLive: Bool = false
     @Published public var frontCameraLens: Bool = true
     @Published public var macSleeping: Bool = false
@@ -176,19 +178,22 @@ public final class RemoteDesktopState: ObservableObject {
         evalJS("window.__reflexPointerMove && window.__reflexPointerMove(\(scaled.width), \(scaled.height));")
     }
 
-    public func moveCursorDirect(normalizedPoint: CGPoint, dragging: Bool) {
-        let prev = demoCursorNormalized
-        demoCursorNormalized = CGPoint(
-            x: max(0.01, min(0.99, normalizedPoint.x)),
-            y: max(0.02, min(0.98, normalizedPoint.y))
-        )
-        if dragging {
-            demoWindowOffset = CGSize(
-                width: max(-140, min(140, demoWindowOffset.width + (demoCursorNormalized.x - prev.x) * 300)),
-                height: max(-90, min(90, demoWindowOffset.height + (demoCursorNormalized.y - prev.y) * 200))
-            )
+    func cancelPointer() {
+        if isDragLocked { isDragLocked = false }
+        jsEvaluator?("window.__reflexCancelPointer?.()")
+    }
+
+    // Pointer coordinates arrive in the unscaled UIKit canvas. Undo local zoom
+    // here, then let the viewer account for its actual letterbox in CSS pixels.
+    func pointer(_ action: String, at point: CGPoint?, button: Int = 0, scroll: CGPoint = .zero) {
+        let position: String
+        if let point {
+            if jsEvaluator == nil { demoCursorNormalized = point }
+            position = "\(point.x),\(point.y)"
+        } else {
+            position = "null,null"
         }
-        evalJS("window.__reflexPointerDirect && window.__reflexPointerDirect(\(demoCursorNormalized.x), \(demoCursorNormalized.y), \(dragging ? "true" : "false"));")
+        evalJS("window.__reflexHardware?.('\(action)',\(position),\(button),\(scroll.x),\(scroll.y))")
     }
 
     public func sendClick(rightClick: Bool = false) {
@@ -228,7 +233,7 @@ public final class RemoteDesktopState: ObservableObject {
             let jsKey = Self.jsonEscape(key)
             let jsCode = Self.jsonEscape(code)
             evalJS("window.__reflexNativeKey && window.__reflexNativeKey('\(type)', \(jsKey), \(jsCode), {meta:\(mods.meta),ctrl:\(mods.ctrl),alt:\(mods.alt),shift:\(mods.shift),repeat:\(mods.isRepeat)});")
-            if type == "keydown" {
+            if type == "keydown" && jsEvaluator == nil {
                 applyDemoKey(key: key, mods: mods)
             }
         case .desktopMedia(let action):
@@ -245,15 +250,12 @@ public final class RemoteDesktopState: ObservableObject {
                 showToast(action.replacingOccurrences(of: "-", with: " ").capitalized)
             }
         case .commitDictationText(let text, let pressReturn):
-            for ch in text {
-                let s = String(ch)
-                applyDemoKey(key: s, mods: DesktopKeyModifiers())
-                let jsKey = Self.jsonEscape(s)
-                evalJS("window.__reflexNativeKey && window.__reflexNativeKey('keydown', \(jsKey), 'KeyDictation', {});")
-                evalJS("window.__reflexNativeKey && window.__reflexNativeKey('keyup', \(jsKey), 'KeyDictation', {});")
+            if jsEvaluator == nil {
+                for ch in text { applyDemoKey(key: String(ch), mods: DesktopKeyModifiers()) }
             }
+            evalJS("document.getElementById('kbd')?.dispatchEvent(new CompositionEvent('compositionend', {data: \(Self.jsonEscape(text)), bubbles:true}));")
             if pressReturn {
-                applyDemoKey(key: "Enter", mods: DesktopKeyModifiers())
+                if jsEvaluator == nil { applyDemoKey(key: "Enter", mods: DesktopKeyModifiers()) }
                 evalJS("window.__reflexNativeKey && window.__reflexNativeKey('keydown', 'Enter', 'Enter', {});")
                 evalJS("window.__reflexNativeKey && window.__reflexNativeKey('keyup', 'Enter', 'Enter', {});")
             }
@@ -267,10 +269,18 @@ public final class RemoteDesktopState: ObservableObject {
         }
     }
 
+    public func toggleCamera() {
+        evalJS("window.__reflexOverlayApi?.toggleCamera()")
+    }
+
+    public func setMicrophone(_ active: Bool) {
+        evalJS("window.__reflexOverlayApi?.setMacMicLive(\(active))")
+    }
+
     public func triggerSpotlight() {
         MeniscusHaptics.shared.keyTap()
         demoSpotlightOpen.toggle()
-        evalJS("window.__reflexNativeKey && window.__reflexNativeKey('keydown', ' ', 'Space', {meta:true});")
+        evalJS("window.__reflexOverlayApi?.spotlight?.()")
     }
 
     public func triggerMissionControl() {
@@ -351,6 +361,7 @@ public final class RemoteDesktopState: ObservableObject {
     }
 
     private func evalJS(_ script: String) {
+        if isHotbarCollapsed && lastInput.timeIntervalSinceNow < -0.15 { lastInput = Date() }
         jsEvaluator?(script)
     }
 

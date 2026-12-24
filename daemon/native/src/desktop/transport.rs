@@ -36,6 +36,21 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
         "Invalid desktop path"
     );
     let cam = path == "/cam";
+    let index = matches!(path.as_str(), "/" | "/index.html");
+    let resize = if index && id == LOCAL {
+        url::form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
+            .find(|(k, _)| k == "rxResize")
+            .and_then(|(_, scale)| match scale.as_ref() {
+                "off" => Some(json!({"enableResize":false,"resizeScale":0})),
+                raw => raw
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| (0.0..=2.0).contains(v))
+                    .map(|v| json!({"enableResize":true,"resizeScale":v})),
+            })
+    } else {
+        None
+    };
     let up = if cam {
         app.desktop
             .running(id)
@@ -43,7 +58,7 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
             .context("Desktop not running")?
     } else {
         app.desktop
-            .start(&app, id, None, matches!(path.as_str(), "/" | "/index.html"))
+            .start(&app, id, None, resize.as_ref(), index)
             .await?
     };
     let (allowed, can_cam) = up.policy();
@@ -91,7 +106,10 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
     let mut url = url::Url::parse(&up.url(&path))?;
     if let Some(query) = parts.uri.query() {
         for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
-            if !matches!(k.as_ref(), "g" | "t" | "token" | "grant" | "auth") {
+            if !matches!(
+                k.as_ref(),
+                "g" | "t" | "token" | "grant" | "auth" | "rxResize"
+            ) {
                 url.query_pairs_mut().append_pair(&k, &v);
             }
         }
@@ -157,6 +175,35 @@ impl Drop for Viewer {
         self.0.life.event(Event::Leave);
     }
 }
+// Voxl selects the largest mode fitting both requested dimensions. A phone
+// narrower than every desktop mode otherwise falls back to the smallest
+// landscape mode, even when BetterDisplay offers a matching portrait mode.
+fn portrait_size(command: &str, scale: f64) -> Option<String> {
+    let (w, h) = command.strip_prefix("sz,")?.split_once(',')?;
+    let (w, h) = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
+    let width = (800.0 * scale).round() as u32;
+    if w == 0 || w >= h || w >= width || h > 16384 {
+        return None;
+    }
+    let height = (width as f64 * h as f64 / w as f64).round().min(8192.0) as u32;
+    Some(format!("sz,{width},{height}"))
+}
+
+#[test]
+fn phone_mode_preserves_aspect() {
+    assert_eq!(
+        portrait_size("sz,390,844", 1.0).as_deref(),
+        Some("sz,800,1731")
+    );
+    assert_eq!(
+        portrait_size("sz,744,1133", 1.5).as_deref(),
+        Some("sz,1200,1827")
+    );
+    for cmd in ["sz,900,1440", "sz,844,390", "sz,0,20", "mi,1", "sz,2,3,4"] {
+        assert!(portrait_size(cmd, 1.0).is_none());
+    }
+}
+
 async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
     let mut req = up
         .url(if cam { "/cam" } else { "/ws" })
@@ -185,6 +232,11 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
     let owner = rand::random::<u64>() | 1;
     let mut mic = None::<Mic>;
     let buffer = !cam && !up.readonly && !up.relay;
+    let auto_size = buffer
+        && up.machine["os"] == "macos"
+        && up.viewer_resize["enableResize"] == true
+        && up.viewer_resize["resizeScale"] == 0;
+    let mut resize_scale = None;
     loop {
         tokio::select! {
         incoming=ws.recv()=>{
@@ -194,7 +246,8 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
         if s.as_str()=="mi,1"{up.mic_owner.store(owner,Ordering::Relaxed);mic=Some(Mic::default())}
         else{mic=None;if up.mic_owner.compare_exchange(owner,0,Ordering::Relaxed,Ordering::Relaxed).is_ok(){*up.mic.lock().await=Value::Null}}
         }
-        Wire::Text(s.to_string().into())},
+        let sized = resize_scale.and_then(|scale| portrait_size(s.as_str(), scale));
+        Wire::Text(sized.unwrap_or_else(|| s.to_string()).into())},
         Some(Ok(Message::Binary(b)))=>{
         if buffer&&matches!(b.first(),Some(0x12|0x13)){
         if let Some(m)=mic.as_mut(){if up.mic_owner.load(Ordering::Relaxed)==owner{m.push(b)}}
@@ -215,6 +268,13 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
         let msg=match incoming{
         Some(Ok(Wire::Binary(b)))=>Message::Binary(b),
         Some(Ok(Wire::Text(s)))=>{
+        if auto_size && s.contains("\"hello\"") {
+            if let Ok(v) = serde_json::from_str::<Value>(&s) {
+                if v["t"] == "hello" {
+                    resize_scale = v["resize"]["scale"].as_f64().filter(|n| (0.5..=2.0).contains(n));
+                }
+            }
+        }
         if mic.is_some()&&s.contains("\"mic\"")&&serde_json::from_str::<Value>(&s).is_ok_and(|v|v["t"]=="mic"&&v["on"]==false){mic=None;}
         Message::Text(s.to_string().into())},
         Some(Ok(Wire::Ping(_)|Wire::Pong(_)))=>continue,

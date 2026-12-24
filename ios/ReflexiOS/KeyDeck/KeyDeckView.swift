@@ -211,7 +211,7 @@ public struct KeyDeckView: View {
                 Button {
                     pasteFromClipboard()
                 } label: {
-                    Label("Paste from iPhone", systemImage: "doc.on.clipboard")
+                    Label("Paste from this device", systemImage: "doc.on.clipboard")
                 }
                 if let onOpenMenu {
                     Button(action: onOpenMenu) {
@@ -510,9 +510,15 @@ public struct KeyDeckView: View {
                 clamshellMiniButton("square.grid.2x2", label: "Shortcuts") {
                     state.showShortcutDrawer.toggle()
                 }
-                clamshellMiniButton("return", label: "Return") {
-                    MeniscusHaptics.shared.keyTap()
-                    state.emitKey(key: "Enter", code: "Enter", mode: mode, handler: onOutput)
+                if mode == .desktop && UIDevice.current.userInterfaceIdiom == .pad {
+                    clamshellMiniButton("keyboard.chevron.compact.down", label: "Hide Keyboard") {
+                        onOutput(.dismissKeyboard)
+                    }
+                } else {
+                    clamshellMiniButton("return", label: "Return") {
+                        MeniscusHaptics.shared.keyTap()
+                        state.emitKey(key: "Enter", code: "Enter", mode: mode, handler: onOutput)
+                    }
                 }
                 clamshellMiniButton(
                     mode == .desktop ? "rectangle.split.2x1" : "keyboard.chevron.compact.down",
@@ -545,34 +551,14 @@ public struct KeyDeckView: View {
     // MARK: - Shared Mic Button with Long-Press Liquid Glass Context Menu
 
     private func micControlButton(size: CGFloat, clamshellStyle: Bool) -> some View {
-        let isMacMic = speech.macMicState.isLive
-        return Button {
-            if isMacMic {
-                speech.toggleMacMic()
-            } else {
-                speech.startDictation()
-            }
+        Button {
+            speech.startDictation()
         } label: {
-            Image(systemName: isMacMic ? "mic.fill" : "mic")
+            Image(systemName: "waveform")
                 .font(.system(size: size * 0.44, weight: .semibold))
-                .foregroundStyle(
-                    isMacMic
-                        ? Color.white
-                        : (clamshellStyle ? MeniscusPalette.commitPrimaryInk(scheme) : Color.primary.opacity(0.92))
-                )
+                .foregroundStyle(MeniscusPalette.commitPrimaryInk(scheme))
                 .frame(width: size, height: size)
-                .background {
-                    if isMacMic {
-                        Circle()
-                            .fill(MeniscusPalette.micLiveAccent(scheme))
-                            .shadow(color: Tone.micLive.opacity(0.6), radius: 8)
-                    } else if clamshellStyle {
-                        Circle().fill(MeniscusPalette.commitPrimaryBg(scheme))
-                    } else {
-                        Circle().fill(Color.clear)
-                    }
-                }
-                .modifier(ConditionalGlassCircle(apply: !isMacMic && !clamshellStyle))
+                .background(MeniscusPalette.commitPrimaryBg(scheme), in: Circle())
         }
         .buttonStyle(Pressable())
         .contextMenu {
@@ -588,22 +574,8 @@ public struct KeyDeckView: View {
                     Label("Type Last Dictation Again", systemImage: "text.cursor")
                 }
             }
-            Divider()
-            Button {
-                speech.toggleMacMic()
-            } label: {
-                Label(
-                    isMacMic ? "Stop Mac Microphone" : "Use as Mac Mic (Reflex Microphone)",
-                    systemImage: "waveform.badge.mic"
-                )
-            }
-            Button {
-                speech.startDictation()
-            } label: {
-                Label("Start On-Device Dictation", systemImage: "mic")
-            }
         }
-        .accessibilityLabel(isMacMic ? "Mac microphone active" : "Start dictation")
+        .accessibilityLabel("Voice typing")
     }
 
     // MARK: - Shortcut Drawer

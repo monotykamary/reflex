@@ -239,7 +239,47 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun createDesktopWebChromeClient(): WebChromeClient = object : DesktopChrome(fullscreen) {
+    // Keep recognition scoped to the paired page. No JavascriptInterface in child frames.
+    private open inner class VoiceChrome(private val desktop: Boolean = false) : DesktopChrome(fullscreen) {
+        protected fun allowed(uri: Uri): Boolean {
+            if (trusted(uri)) return true
+            if (!desktop || uri.scheme != "https" || uri.host.isNullOrBlank()) return false
+            val launch = coreBridge.workspace.value.activeDesktopUrl?.let(Uri::parse) ?: return false
+            return launch.scheme == "https" && launch.authority == uri.authority
+        }
+
+        override fun onShowFileChooser(view: WebView, reply: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+            if (files != null || !allowed(Uri.parse(view.url.orEmpty()))) return false
+            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+            }
+            files = reply
+            runCatching { startActivityForResult(picker, 4) }.onFailure {
+                files = null
+                reply.onReceiveValue(null)
+                toast("No file picker available.")
+            }
+            return true
+        }
+
+        override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult): Boolean {
+            if (message != "reflex:voice-typing") return false
+            if (!allowed(Uri.parse(url)) || Uri.parse(url).authority != Uri.parse(view.url.orEmpty()).authority ||
+                !view.isShown || !view.hasWindowFocus() || pendingVoiceCallback != null) {
+                result.cancel()
+                return true
+            }
+            launchVoiceDictation({ text ->
+                if (text.isBlank() || !view.isAttachedToWindow || view.url != url) result.cancel()
+                else result.confirm(text)
+            }, defaultValue)
+            return true
+        }
+    }
+
+    private fun createDesktopWebChromeClient(): WebChromeClient = object : VoiceChrome(desktop = true) {
         override fun onConsoleMessage(cm: ConsoleMessage): Boolean {
             Log.d("ReflexDesktopWeb", "${cm.messageLevel()}: ${cm.message()} (${cm.sourceId()}:${cm.lineNumber()})")
             return true
@@ -247,7 +287,7 @@ class MainActivity : ComponentActivity() {
 
         override fun onPermissionRequest(req: PermissionRequest) {
             val reqOrigin = req.origin
-            val isTrusted = trusted(reqOrigin) || (reqOrigin?.scheme == "https" && reqOrigin.host?.endsWith(".ts.net") == true)
+            val isTrusted = allowed(reqOrigin)
             if (!isTrusted || permission != null) {
                 req.deny()
                 return
@@ -259,7 +299,7 @@ class MainActivity : ComponentActivity() {
                     else -> null
                 }
             }
-            if (perms.isEmpty()) {
+            if (perms.isEmpty() || perms.size != req.resources.size) {
                 req.deny()
                 return
             }
@@ -333,16 +373,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchVoiceDictation(onResult: (String) -> Unit) {
+    private fun launchVoiceDictation(onResult: (String) -> Unit, language: String? = null) {
         pendingVoiceCallback = onResult
         val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to your agent")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Voice typing")
+            if (!language.isNullOrBlank()) putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
         }
         runCatching {
             startActivityForResult(speechIntent, 9)
         }.onFailure {
             pendingVoiceCallback = null
+            onResult("")
             toast("Voice dictation is not available on this device.")
         }
     }
@@ -426,19 +468,7 @@ class MainActivity : ComponentActivity() {
                 return true
             }
         }
-        web.webChromeClient = object : DesktopChrome(fullscreen) {
-            override fun onShowFileChooser(view: WebView, reply: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
-                if (files != null || !trusted(Uri.parse(view.url ?: ""))) return false
-                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
-                }
-                files = reply
-                startActivityForResult(picker, 4)
-                return true
-            }
-
+        web.webChromeClient = object : VoiceChrome() {
             override fun onPermissionRequest(req: PermissionRequest) {
                 if (!trusted(req.origin) || permission != null) return req.deny()
                 val perms = req.resources.map {
@@ -855,8 +885,8 @@ class MainActivity : ComponentActivity() {
             pendingVoiceCallback = null
             if (result == RESULT_OK) {
                 val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-                if (spoken.isNotBlank()) cb?.invoke(spoken)
-            }
+                cb?.invoke(spoken)
+            } else cb?.invoke("")
             return
         }
         if (id == 10) {

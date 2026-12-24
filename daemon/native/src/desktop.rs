@@ -61,6 +61,7 @@ struct Upstream {
     port: u16,
     relay: bool,
     readonly: bool,
+    viewer_resize: Value,
     machine: Value,
     life: Arc<Lifecycle>,
     diagnostics: Arc<Mutex<Value>>,
@@ -196,6 +197,7 @@ impl Manager {
         app: &Shared,
         id: &str,
         mode: Option<bool>,
+        viewer_resize: Option<&Value>,
         reset: bool,
     ) -> Result<Arc<Upstream>> {
         ensure!(valid(id), "Invalid machine");
@@ -217,11 +219,28 @@ impl Manager {
             .clone();
         let mut e = slot.lock().await;
         e.poll();
-        if let Some(up) = &e.up {
-            if mode.is_none_or(|ro| ro == up.readonly) {
+        // Asset and WebSocket requests inherit the launch options. An explicit start
+        // can replace an idle stream after a policy change without evicting a viewer.
+        if mode.is_none() && viewer_resize.is_none() {
+            if let Some(up) = &e.up {
                 up.life.event(Event::Touch);
                 return Ok(up.clone());
             }
+        }
+        let base = self.settings(app, None).await?;
+        let settings = settings::for_viewer(&base["settings"], viewer_resize);
+        if let Some(up) = &e.up {
+            let changed = !up.readonly
+                && m["os"] == "macos"
+                && up.viewer_resize != settings::viewer_resize(&settings);
+            if mode.unwrap_or(up.readonly) == up.readonly && !changed {
+                up.life.event(Event::Touch);
+                return Ok(up.clone());
+            }
+            ensure!(
+                !changed || up.life.viewers() == 0,
+                "Display in use. Disconnect other viewers before changing resolution."
+            );
             e.stop()
         }
         if reset {
@@ -236,16 +255,7 @@ impl Manager {
         } else {
             app.broker.writable(id).await
         }
-        let settings = self.settings(app, None).await?;
-        match process::launch(
-            &app.cfg,
-            m,
-            e.readonly,
-            &settings["settings"],
-            e.life.clone(),
-        )
-        .await
-        {
+        match process::launch(&app.cfg, m, e.readonly, &settings, e.life.clone()).await {
             Ok((proc, up)) => {
                 e.life.event(Event::Healthy);
                 e.proc = Some(proc);
@@ -368,6 +378,7 @@ impl Manager {
                     app,
                     id,
                     Some(settings::truth(&b["readOnly"]).unwrap_or(false)),
+                    b.get("viewerResize"),
                     true,
                 )
                 .await
@@ -451,7 +462,19 @@ impl Manager {
                             )
                         };
                     let clean = format!("{base}/desktop/{target}/");
-                    json!({"ok":true,"mode":mode,"machine":id,"baseUrl":base,"cleanUrl":clean,"url":format!("{clean}?g={grant}")})
+                    let mut url = format!("{clean}?g={grant}");
+                    if mode == "direct" {
+                        // The grant redirect preserves sizing parameters. Never put the
+                        // full settings object or a change of access mode into a URL.
+                        let config = self.settings(app, None).await?;
+                        let s = &config["settings"];
+                        if s["enableResize"] == true {
+                            url.push_str(&format!("&rxResize={}", s["resizeScale"]));
+                        } else {
+                            url.push_str("&rxResize=off");
+                        }
+                    }
+                    json!({"ok":true,"mode":mode,"machine":id,"baseUrl":base,"cleanUrl":clean,"url":url})
                 }
             }
             "/api/machine/pausing" => {
