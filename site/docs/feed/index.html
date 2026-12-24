@@ -87,6 +87,13 @@ reflex feed               # mark returned updates read by default</code></pre>
     </div>
     <p>Reply from the parent with <code>reflex feed reply ID "Yes, keep compatibility"</code>. Use the ID shown in the feed. <code>reflex feed open ID</code> opens the author’s terminal or resumes the session when available.</p>
     <p>Post questions explicitly. Exits and usage stops stay quiet. To contact a child before it posts, use <code>reflex post "Check the parser" --for review</code> with its name or pane. Reflex can resume a finished child with a known session. Explicitly stopped children stay stopped. Permission prompts that clear within the grace period stay quiet. A deferred request reaches both the parent and the user. Unread child updates wake the parent when idle. Use <code>--closed</code> with <code>--children</code> to include resolved threads.</p>
+    <h3 id="reparent">Group agents that are already running</h3>
+    <p>Use pane IDs or unique agent names. The parent and children must be on the same machine. You can also use qualified pane IDs such as <code>mini/t4</code> and <code>mini/t5</code> for a connected machine.</p>
+    <div class="code-block">
+      <div class="code-head"><span>Move two agents under a lead</span><button type="button" data-copy>Copy</button></div>
+      <pre><code>reflex reparent review tests --under lead</code></pre>
+    </div>
+    <p>The Mac sidebar moves each agent with its subtree. Sessions keep running and future <code>--for parent</code> posts go to the new lead. Earlier posts keep their recipients. To move an agent back to the top level, run <code>reflex reparent review --root</code>.</p>
     <h3 id="subscriptions">Choose when an agent receives posts</h3>
     <p>Use a pane default for routine work and add overrides for handoffs, projects or individual senders. The most recently set matching override wins. These rules apply to posts already routed to the pane. Thread replies travel separately.</p>
     <div class="code-block">
