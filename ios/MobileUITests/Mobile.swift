@@ -46,7 +46,7 @@ final class Mobile: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments = ["--demo", "--demo-screen=feed", "--demo-posture=portrait"]
     app.launch()
-    XCTAssertTrue(app.staticTexts["Post 1/4"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["1/4"].waitForExistence(timeout: 8))
     app.buttons["Comments"].firstMatch.tap()
     let close = app.buttons["Close comments"]
     XCTAssertTrue(close.waitForExistence(timeout: 4))
