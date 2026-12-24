@@ -64,6 +64,16 @@ MainActor.assumeIsolated {
     n.update(left, folder: folder, now: t0 + 3 + SteadyRows.grace)
     check(flat(n) == ["q", "o", "c", "g", "c2", "r", "r2"] && n.depth("c", among: Set(flat(n))) == 0 && n.depth("g", among: Set(flat(n))) == 1,
           "a starter gone: its children stay put, a level up (\(flat(n)))")
+    var moved = SteadyRows()
+    let lead = a("lead", "idle", "/p/x"), worker = a("worker", "working", "/p/y")
+    let sub = a("sub", "idle", "/p/y", from: "worker")
+    moved.update([lead, worker, sub], folder: folder)
+    moved.update([lead, a("worker", "working", "/p/y", from: "lead"), sub], folder: folder)
+    check(flat(moved) == ["lead", "worker", "sub"] && moved.depth("sub", among: Set(flat(moved))) == 2,
+          "an existing subtree moves under its new parent while open")
+    moved.update([lead, worker, sub], folder: folder)
+    check(moved.depth("worker", among: Set(flat(moved))) == 0, "detached while open")
+
     // Two that name each other: both listed, neither lost.
     var ring = SteadyRows()
     ring.update([a("x", "idle", "/p/x", from: "y"), a("y", "idle", "/p/y", from: "x")], folder: folder, now: t0)

@@ -20,6 +20,7 @@ use tokio::{
     sync::Mutex,
 };
 mod children;
+mod hierarchy;
 mod turn;
 use delivery::confirm_reply;
 mod delivery;
@@ -149,6 +150,7 @@ pub struct Feed {
     listener: tokio::task::AbortHandle,
     pub saved: tokio::sync::Notify,
     pub changed: tokio::sync::Notify,
+    hierarchy: Mutex<()>,
     resume: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
 }
 impl Drop for Feed {
@@ -232,6 +234,7 @@ impl Feed {
             listener: task.abort_handle(),
             saved: Default::default(),
             changed: Default::default(),
+            hierarchy: Mutex::new(()),
             resume: Mutex::new(HashMap::new()),
         });
         let _ = tx.send(Arc::downgrade(&feed));
@@ -248,6 +251,10 @@ impl Feed {
         let result = match serde_json::from_str::<Value>(&line) {
             Ok(v) if v["op"] == "turn_end" => return self.turn_end(&mut stream, &v).await,
             Ok(v) if v["op"] == "mid_turn" => return self.mid_turn(&mut stream, &v).await,
+            Ok(v) if v["op"] == "reparent" => self
+                .reparent(&v)
+                .await
+                .unwrap_or_else(|e| fail(&e.to_string())),
             Ok(v) => self
                 .api("", &v)
                 .await
@@ -258,11 +265,7 @@ impl Feed {
         Ok(())
     }
     async fn save(&self, st: &mut State) -> Result<()> {
-        let all_ids: HashSet<String> = st
-            .posts()
-            .iter()
-            .map(|p| s(p, "id").to_owned())
-            .collect();
+        let all_ids: HashSet<String> = st.posts().iter().map(|p| s(p, "id").to_owned()).collect();
         if let Some(map) = st.data["outbox"].as_object_mut() {
             map.retain(|_, entry| all_ids.contains(s(entry, "id")));
         }

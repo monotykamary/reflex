@@ -225,6 +225,11 @@ fn dispatch(a: &[String]) -> Result<()> {
         "mesh" if sub == "sync" => machine::run(&["mesh".into()]),
         "lane" | "where" | "sync" | "fixgit" | "copy" | "list" | "bring" | "run-at" | "creds"
         | "session" => transfer::run(a),
+        "reparent" => {
+            let mut args = vec!["feed".into()];
+            args.extend_from_slice(a);
+            profile::run(&args)
+        }
         "gate" | "permissions" | "post" | "feed" | "amp" | "run" | "profile" | "keys" => {
             profile::run(a)
         }

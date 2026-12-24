@@ -191,6 +191,22 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
                     v.to_string()
                 })
             }
+            ("reparent", "--under" | "--root") => {
+                ensure!(
+                    q["under"].is_null(),
+                    "choose one of --under PARENT or --root"
+                );
+                q["under"] = if a == "--root" {
+                    json!("")
+                } else {
+                    let parent = val()?.trim();
+                    ensure!(
+                        !parent.is_empty() && !parent.starts_with('-'),
+                        "missing parent"
+                    );
+                    json!(parent)
+                };
+            }
             ("post", "--kind" | "-k") => q["kind"] = json!(val()?),
             ("post", "--tag" | "-t" | "--for" | "--mention") => {
                 let k = if matches!(a, "--tag" | "-t") {
@@ -324,6 +340,13 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
         q["pane"] = json!(pane)
     }
     match op {
+        "reparent" => {
+            ensure!(
+                !pos.is_empty() && q["under"].is_string(),
+                "usage: reflex reparent CHILD... (--under PARENT | --root)"
+            );
+            q["children"] = json!(pos);
+        }
         "post" => {
             q["title"] = json!(pos.join(" ").trim());
             ensure!(
@@ -404,6 +427,18 @@ pub fn run(args: &[String]) -> Result<()> {
                 first(p, &["kind"]),
                 first(p, &["title"])
             )
+        }
+        "reparent" => {
+            for child in array(&r, "children") {
+                println!(
+                    "{} -> {}",
+                    child.as_str().unwrap_or_default(),
+                    r["parent"]
+                        .as_str()
+                        .filter(|p| !p.is_empty())
+                        .unwrap_or("top level")
+                );
+            }
         }
         "ack" => println!("acknowledged {id}"),
         "subscribe" | "unsubscribe" | "subscriptions" => {
@@ -504,6 +539,27 @@ mod tests {
             .unwrap()
             .unwrap()
             .0
+    }
+    #[test]
+    fn reparent_options() {
+        let parse_args =
+            |s: &str| parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
+        let (q, _) = parse_args("feed reparent t1 worker --under lead")
+            .unwrap()
+            .unwrap();
+        assert_eq!(q["children"], json!(["t1", "worker"]));
+        assert_eq!(q["under"], "lead");
+        assert_eq!(
+            parse_args("feed reparent t1 --root").unwrap().unwrap().0["under"],
+            ""
+        );
+        for bad in [
+            "feed reparent --root",
+            "feed reparent t1",
+            "feed reparent t1 --root --under lead",
+        ] {
+            assert!(parse_args(bad).is_err());
+        }
     }
     #[test]
     fn subscriptions() {

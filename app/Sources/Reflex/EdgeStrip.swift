@@ -1101,7 +1101,7 @@ struct SteadyRows {
     var isEmpty: Bool { groups.isEmpty }
     func gone(_ pane: String) -> Bool { goneAt[pane] != nil }
 
-    /// The listed agent that started `pane`'s, if any.
+    /// The current parent of `pane`, if listed.
     func parent(of pane: String) -> String? {
         guard let p = info[pane]?.parent, !p.isEmpty, p != pane, info[p] != nil else { return nil }
         return p
@@ -1142,7 +1142,12 @@ struct SteadyRows {
                                     closed: Set<String> = [], now: Date = Date()) {
         var fresh: [String: AgentInfo] = [:]
         for a in agents where fresh[a.pane] == nil { fresh[a.pane] = a }
-        guard !groups.isEmpty else {
+        // Moving an existing row can change both its group and its subtree.
+        let moved = fresh.contains { pane, agent in
+            if let old = info[pane] { return old.parent != agent.parent }
+            return false
+        }
+        guard !groups.isEmpty && !moved else {
             // Opening: waiting first, then working, done, idle; recent first.
             info = fresh
             goneAt = [:]
@@ -1723,7 +1728,7 @@ private struct AgentRow: View {
         .onTapGesture(perform: open)
         .onHover { h in withAnimation(Motion.micro) { hover = h } }
         .contextMenu { OpenInItems(agent: agent, pane: agent.pane) }
-        .help("\(agent.kind) in \(agent.place)" + (startedBy.map { ", started by \($0)" } ?? ""))
+        .help("\(agent.kind) in \(agent.place)" + (startedBy.map { ", parent \($0)" } ?? ""))
     }
 
     private func action(_ symbol: String, _ help: String, _ run: @escaping () -> Void) -> some View {

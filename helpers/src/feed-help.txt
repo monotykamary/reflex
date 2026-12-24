@@ -1,5 +1,6 @@
 Usage:
   reflex post <title> [options]        Post an update, decision, review, or blocker to the shared board
+  reflex reparent CHILD... (--under PARENT | --root)  Move live agents by pane or unique name.
   reflex feed [options]                Read your personalized For You feed (pop-on-read by default)
   reflex feed subscribe [SELECTOR] MODE  Set delivery for this pane's matching feed posts
   reflex feed subscriptions            List this pane's delivery rules

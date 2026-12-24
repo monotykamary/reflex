@@ -213,7 +213,7 @@ fn argv0(t: &Value) -> &str {
         .unwrap_or("")
         .trim_start_matches('-')
 }
-fn shell(t: &Value) -> bool {
+pub(crate) fn shell(t: &Value) -> bool {
     matches!(
         argv0(&t["foreground"]),
         "bash" | "zsh" | "sh" | "fish" | "dash" | "ksh" | "tcsh" | "nu" | "login"
@@ -239,6 +239,23 @@ pub(crate) fn kind(t: &Value) -> &str {
         }
     }
     ""
+}
+// Labels travel with the terminal. A local pane ID needs the viewer's
+// machine prefix when this snapshot came from a connected core.
+pub(crate) fn apply_parent(t: &mut Value) {
+    let parent = text(&t["labels"], "reflex.parent");
+    if parent.is_empty() {
+        return;
+    }
+    let prefix = text(t, "address")
+        .rsplit_once('/')
+        .map(|(m, _)| format!("{m}/"))
+        .unwrap_or_default();
+    t["parent"] = if parent == "-" {
+        json!("")
+    } else {
+        json!(format!("{prefix}{parent}"))
+    };
 }
 fn agent(t: &Value) -> Value {
     let pane = text(t, "address");
@@ -382,7 +399,8 @@ pub async fn agents_with_children(core: &str) -> Result<(Vec<Value>, Vec<Value>)
                 if let Value::Array(xs) = list["terminals"].take() {
                     raw = xs;
                 }
-                for t in &raw {
+                for t in &mut raw {
+                    apply_parent(t);
                     mark_shell(core, t).await;
                     if text(t, "state") != "finished" && !shell(t) && !kind(t).is_empty() {
                         let mut a = agent(t);

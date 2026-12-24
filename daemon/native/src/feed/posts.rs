@@ -633,6 +633,11 @@ impl Feed {
             }
         }
         let mut contacts = list(&st.data, "contacts").to_vec();
+        contacts.retain(|c| {
+            !agents
+                .iter()
+                .any(|a| a["pane"] == c["pane"] && s(a, "parent").is_empty())
+        });
         for a in agents.iter().filter(|a| !s(a, "parent").is_empty()) {
             let mut c = json!({"cancelled":false,"created":now().to_string(),"finished":false});
             for k in [

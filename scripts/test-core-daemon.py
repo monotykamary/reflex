@@ -196,6 +196,25 @@ def main():
         assert not feed("--peek")["items"]
         print("ok   an idle agent received a feed push and read the thread")
 
+        for name in ("left", "right"):
+            subprocess.run([HC, "run", "--bg", "--no-parent", "--name", name, "--", "sh", "-c", ECHO],
+                           env=core_env, check=True, capture_output=True, timeout=30)
+        def workers():
+            return [a for a in api(port, "/api/state")["agents"] if a["name"] in ("left", "right")]
+        until("two workers", lambda: len(workers()) == 2)
+        helper = os.environ.get("REFLEX_HELPER", str(ROOT / "build/reflex-helper"))
+        def reparent(*args):
+            return subprocess.run([helper, "cli", "reparent", *args], env=cli_env, timeout=10, check=True)
+        reparent("left", "right", "--under", "echo")
+        until("both nested", lambda: sum(a.get("parent") == echo["pane"] for a in workers()) == 2)
+        child = workers()[0]["pane"]
+        assert feed("post", "Ready", "--pane", child, "--for", "parent")["post"]["parentPane"] == echo["pane"]
+        reparent(child, "--root")
+        until("detached", lambda: any(a["pane"] == child and not a.get("parent") for a in workers()))
+        for a in workers():
+            api(port, "/api/close", {"pane": a["pane"]})
+        print("ok   moved live workers, routed a parent post and detached one")
+
         if os.environ.get("REFLEX_TEST_HANDOFF") == "1":
             handoff(port, echo["pane"], f"{run_dir}/link.sock")
 
