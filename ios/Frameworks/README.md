@@ -8,7 +8,7 @@ Run from the repository root on a macOS build host with Xcode and Rust toolchain
 
 ```bash
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  REFLEX_RUST_BUILD=forge \
+  REFLEX_RUST_BUILD=portable \
   REFLEX_AUDIT_NATIVE=1 \
   ./scripts/build-reflex-client-ffi.sh apple
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Linux assets use static musl for boxes with different glibc versions.
-# See scripts/rust-build.sh for optional Forge, portable and audit controls.
+# See scripts/rust-build.sh for portable builds and audit controls.
 set -eu
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"

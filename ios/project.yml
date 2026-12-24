@@ -30,7 +30,7 @@ settings:
 targets:
   # Isolated Swift module wrapping UniFFI 0.28 generated bindings (`reflex_client.swift` +
   # `reflex_wire.swift`) linked against `Frameworks/ReflexClientFFI.xcframework`.
-  # Built via: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer REFLEX_RUST_BUILD=forge REFLEX_AUDIT_NATIVE=1 ./scripts/build-reflex-client-ffi.sh apple`
+  # Built via: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer REFLEX_RUST_BUILD=portable REFLEX_AUDIT_NATIVE=1 ./scripts/build-reflex-client-ffi.sh apple`
   ReflexRustCore:
     type: library.static
     platform: iOS

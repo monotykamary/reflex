@@ -1,18 +1,12 @@
 #!/bin/sh
 # Shared release builder for scripts/build-tools.sh and daemon/build.sh.
 #
-# REFLEX_RUST_BUILD=auto (default) tries Prism Forge with the cargo-portable
-# SDK, cargo portable build, then the existing Cargo or cargo-zigbuild path.
-# REFLEX_RUST_BUILD=forge requires Prism Forge, cargo-portable and a passing
-# audit for every requested binary. REFLEX_RUST_BUILD=portable skips Forge
-# and requires cargo portable build plus audit. Neither strict mode falls back.
+# REFLEX_RUST_BUILD=auto tries cargo-portable with audit before Cargo or Zig.
+# REFLEX_RUST_BUILD=portable requires cargo-portable and a passing audit.
 # REFLEX_RUST_BUILD=cargo selects the original Cargo / Zig path explicitly.
 # REFLEX_AUDIT_NATIVE=1 requires cargo portable audit even on Cargo / Zig.
 # REFLEX_BUILD_DIR changes the output directory in the two entry scripts.
 #
-# Forge is optional. It needs Python 3 for the SDK environment bridge, a
-# compatible Rust toolchain, backend and targets. Strict mode selects the
-# Forge driver, which may itself use LLVM for individual Cargo units.
 # Linux portable daemon builds compile vendored OpenSSL against the SDK.
 # They require make and Perl. Standard builds still use system OpenSSL.
 # Provision those first. No installer runs here. cargo-portable can populate
@@ -24,7 +18,7 @@ set -eu
 manifest=$1 binary=$2 requested=$3 cache=$4 dest=$5 fallback=$6
 mode=${REFLEX_RUST_BUILD:-auto}
 audit=${REFLEX_AUDIT_NATIVE:-0}
-case $mode in auto|forge|portable|cargo) ;; *) echo "Invalid REFLEX_RUST_BUILD=$mode" >&2; exit 2 ;; esac
+case $mode in auto|portable|cargo) ;; *) echo "Invalid REFLEX_RUST_BUILD=$mode" >&2; exit 2 ;; esac
 case $audit in 0|1) ;; *) echo 'REFLEX_AUDIT_NATIVE must be 0 or 1' >&2; exit 2 ;; esac
 case $fallback in build|zigbuild) ;; *) exit 2 ;; esac
 case $binary in ''|*[!a-zA-Z0-9_-]*) exit 2 ;; esac
@@ -53,48 +47,6 @@ if [ "$mode" != cargo ] || [ "$audit" = 1 ]; then
     fail 'cargo-portable is required'
   fi
 fi
-forge=
-if [ -n "$portable" ] && { [ "$mode" = auto ] || [ "$mode" = forge ]; }; then
-  # A Foundry install also provides forge. Probe each command separately,
-  # preferring Prism's unambiguous alias even when forge points elsewhere.
-  for cmd in rforge forge "${FORGE_HOME:-$HOME/.forge}/bin/rforge" "${FORGE_HOME:-$HOME/.forge}/bin/forge"; do
-    candidate=$(command -v "$cmd" 2>/dev/null) || continue
-    [ -x "$candidate" ] || continue
-    version=$("$candidate" --forge-version 2>&1) || continue
-    if printf '%s\n' "$version" | grep -Eiq '^(prism )?r?forge v?[0-9]+\.'; then
-      forge=$candidate
-      break
-    fi
-  done
-  [ -n "$forge" ] || [ "$mode" != forge ] || fail 'Prism Forge not found (rforge or forge --forge-version)'
-fi
-
-# cargo-portable's JSON environment includes unquoted strings and explicit
-# PATH edits. Pass them as data to the child only. Never source or eval text
-# emitted by either compiler, and never leak linker settings into a fallback.
-forge_build() (
-  export CARGO_TARGET_DIR="$cache/forge"
-  python3 - "$forge" "$target" "$binary" "$@" <<'PY'
-import json, os, subprocess, sys
-forge, target, binary, *features = sys.argv[1:]
-cmd = ["cargo", "portable", "env", "--json", "--target", target]
-result = subprocess.run(cmd, stdout=subprocess.PIPE)
-if result.returncode:
-    sys.exit(result.returncode)
-sdk = json.loads(result.stdout)
-env = os.environ.copy()
-for name, value in sdk["env"].items():
-    if not name.startswith(("CARGO_TARGET_", "CC_", "CXX_", "CFLAGS_", "CXXFLAGS_",
-                            "AR_", "RANLIB_", "NM_", "CXXSTDLIB_", "PKG_CONFIG_",
-                            "CMAKE_", "BINDGEN_", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET")):
-        sys.exit("unsupported portable SDK variable: " + name)
-    env[name] = value
-paths = sdk["path_prepend"] + os.get_exec_path() + sdk["path_append"]
-env["PATH"] = os.pathsep.join(paths)
-os.execve(forge, [forge, "build", "--locked", "--release", "--target", target,
-                  "--bin", binary, *features], env)
-PY
-)
 portable_build() (
   export CARGO_TARGET_DIR="$cache/portable"
   cargo portable build --locked --release --target "$target" --bin "$binary" "$@"
@@ -137,7 +89,6 @@ try_optional() {
   [ "$mode" = auto ] || fail "$driver build failed"
   log "$driver failed, trying the next builder"
 }
-if [ -n "$forge" ]; then try_optional forge "$@"; fi
 if [ -n "$portable" ] && [ "$mode" != cargo ]; then try_optional portable "$@"; fi
 artifact=$cache/release/$binary
 if [ "$requested" != host ]; then artifact=$cache/$target/release/$binary; fi

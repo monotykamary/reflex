@@ -8,7 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 # Optional integration path on a provisioned worker. Keep all release
 # artifacts in this test's directory, and run only binaries for the host.
 case ${1:-fixtures} in
-  forge|portable)
+  portable)
     export REFLEX_RUST_BUILD="$1" REFLEX_BUILD_DIR="$tmp/out" CARGO_TARGET_DIR="$tmp/daemon"
     scripts/build-tools.sh all
     "$REFLEX_BUILD_DIR/reflex-keys" --version
@@ -17,43 +17,25 @@ case ${1:-fixtures} in
     daemon/build.sh build
     exit 0 ;;
   fixtures) ;;
-  *) echo 'usage: test-rust-build.sh [fixtures|forge|portable]' >&2; exit 2 ;;
+  *) echo 'usage: test-rust-build.sh [fixtures|portable]' >&2; exit 2 ;;
 esac
 export HOME="$tmp" PATH="$tmp/bin:/usr/bin:/bin" REFLEX_BUILD_DIR="$tmp/out dir" CARGO_TARGET_DIR="$tmp/daemon"
-export FORGE_HOME="$tmp/forge" REFLEX_AUDIT_NATIVE=0 REFLEX_RUST_BUILD=auto
+export REFLEX_AUDIT_NATIVE=0 REFLEX_RUST_BUILD=auto
 export log="$tmp/calls" triple=x86_64-unknown-linux-gnu
-mkdir -p "$tmp/bin" "$tmp/sdk dir"
+mkdir -p "$tmp/bin"
 cat >"$tmp/bin/rustc" <<'SH'
 #!/bin/sh
 echo "host: $triple"
 SH
 printf '#!/bin/sh\necho Linux\n' >"$tmp/bin/uname"
 printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/cargo-portable"
-cat >"$tmp/bin/forge" <<'SH'
-#!/bin/sh
-# Lookalike (Foundry), never a Rust build tool.
-if [ "$1" = --forge-version ]; then echo 'forge Version: 1.0'; exit; fi
-echo foundry >>"$log"
-exit 2
-SH
-cat >"$tmp/bin/rforge" <<'SH'
-#!/bin/sh
-if [ "$1" = --forge-version ]; then echo 'forge v0.2.3 (test)'; exit; fi
-[ "$CC_x86_64_unknown_linux_gnu" = 'sdk $(touch ~/should-not-run)' ] || exit 11
-case $PATH in "$HOME/sdk dir:"*) ;; *) exit 12 ;; esac
-exec "$HOME/bin/fixture" forge "$@"
-SH
 cat >"$tmp/bin/cargo" <<'SH'
 #!/bin/sh
 set -eu
 [ -z "${CC_x86_64_unknown_linux_gnu:-}" ] || exit 14
 if [ "$1" = portable ]; then
   case $2 in
-    --version) echo 'cargo-portable 0.9.1'; exit ;;
-    env)
-      if [ "${sdk:-}" = bad ]; then echo '{"env":{"RUSTC":"bad"}}'; exit; fi
-      printf '{"env":{"CC_x86_64_unknown_linux_gnu":"sdk $(touch ~/should-not-run)"},"path_prepend":["%s/sdk dir"],"path_append":[]}\n' "$HOME"
-      exit ;;
+    --version) echo 'cargo-portable 0.11.0'; exit ;;
     audit)
       test -s "$3"
       echo "audit $5" >>"$log"
@@ -72,7 +54,7 @@ tool=$1
 shift
 case " $* " in *' --locked --release '*) ;; *) exit 15 ;; esac
 case "$tool $*" in
-  forge*' --bin reflexd'*|portable*' --bin reflexd'*)
+  portable*' --bin reflexd'*)
     case " $* " in *' --features vendored-openssl '*) ;; *) exit 17 ;; esac ;;
   *' --features vendored-openssl'*) exit 18 ;;
 esac
@@ -94,28 +76,21 @@ tools() { env "$@" scripts/build-tools.sh host helpers; }
 refuse() { if "$@" >"$tmp/error" 2>&1; then echo "Unexpected success: $*" >&2; exit 1; fi; }
 out="$REFLEX_BUILD_DIR/reflex-helper"
 tools
-test "$(cat "$out")" = forge
-test ! -e "$tmp/should-not-run"
+test "$(cat "$out")" = portable
 grep -q "^audit $triple" "$log"
-REFLEX_RUST_BUILD=forge daemon/build.sh build
-test "$(cat "$REFLEX_BUILD_DIR/reflexd")" = forge
+REFLEX_RUST_BUILD=portable daemon/build.sh build
+test "$(cat "$REFLEX_BUILD_DIR/reflexd")" = portable
 # A missing artifact must not reuse an old target. A failed audit also
 # leaves the last good destination unchanged, with no silently trusted copy.
-refuse tools REFLEX_RUST_BUILD=forge missing=forge
-refuse tools REFLEX_RUST_BUILD=forge sdk=bad
+refuse tools REFLEX_RUST_BUILD=portable missing=portable
 refuse tools reject=1
 refuse tools REFLEX_RUST_BUILD=cargo REFLEX_AUDIT_NATIVE=1 reject=1
-test "$(cat "$out")" = forge
-tools broken=forge
 test "$(cat "$out")" = portable
-tools broken=forge,portable
+tools broken=portable
 test "$(cat "$out")" = build
 refuse tools REFLEX_RUST_BUILD=portable broken=portable
-mv "$tmp/bin/rforge" "$tmp/rforge"
 tools
 test "$(cat "$out")" = portable
-if grep -q foundry "$log"; then exit 1; fi
-refuse tools REFLEX_RUST_BUILD=forge
 REFLEX_RUST_BUILD=portable daemon/build.sh linux
 test "$(cat "$REFLEX_BUILD_DIR/reflexd-linux-x64")" = portable
 mv "$tmp/bin/cargo-portable" "$tmp/cargo-portable"
@@ -137,4 +112,4 @@ daemon/build.sh build
 test "$(cat "$REFLEX_BUILD_DIR/reflexd")" = build
 refuse env linked=/opt/homebrew/lib/libcrypto.3.dylib daemon/build.sh build
 grep -q "static OpenSSL" "$tmp/error"
-echo 'Forge selection, SDK isolation, audit, strict mode, fallback and publication passed'
+echo 'Portable selection, audit, strict mode, fallback and publication passed'

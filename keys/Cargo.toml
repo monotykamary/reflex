@@ -8,8 +8,8 @@ publish = false
 anyhow = "1"
 base64 = "0.22"
 chrono = "0.4"
-gdp-wired-ir = {git = "https://github.com/monotykamary/gdp-wired", tag = "v0.75.0"}
-gdp-wired-macros = {git = "https://github.com/monotykamary/gdp-wired", tag = "v0.75.0"}
+gdp-wired-ir = {git = "https://github.com/monotykamary/gdp-wired", tag = "v0.75.1"}
+gdp-wired-macros = {git = "https://github.com/monotykamary/gdp-wired", tag = "v0.75.1"}
 hostname = "0.4"
 libc = "0.2"
 rand = "0.9"
@@ -24,4 +24,4 @@ unicode-normalization = "0.1"
 wait-timeout = "0.2"
 
 [dev-dependencies]
-gdp-wired = {git = "https://github.com/monotykamary/gdp-wired", tag = "v0.75.0"}
+gdp-wired = {git = "https://github.com/monotykamary/gdp-wired", tag = "v0.75.1"}

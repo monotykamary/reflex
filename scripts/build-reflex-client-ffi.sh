@@ -3,13 +3,13 @@
 #
 # Usage:
 #   scripts/build-reflex-client-ffi.sh desktop [triple]
-#       Build desktop native cdylib/staticlib via Prism Forge + cargo-portable + audit
+#       Build desktop native cdylib/staticlib via cargo-portable + audit
 #       (default triple: host rustc triple, e.g. aarch64-apple-darwin or x86_64-unknown-linux-gnu)
 #   scripts/build-reflex-client-ffi.sh android
 #       Generate UniFFI 0.28 Kotlin bindings + cross-compile arm64-v8a & x86_64 libreflex_client.so via cargo-ndk
 #   scripts/build-reflex-client-ffi.sh apple
 #       Generate UniFFI 0.28 Swift bindings + ReflexClientFFI.xcframework
-#       (aarch64-apple-darwin via Forge + cargo-portable + audit; iOS/iOS-sim via Xcode iOS SDK)
+#       (aarch64-apple-darwin via cargo-portable + audit; iOS/iOS-sim via Xcode iOS SDK)
 #       and stage ios/ReflexiOS/Generated/{reflex_client.swift,reflex_wire.swift}
 #       + ios/Frameworks/ReflexClientFFI.xcframework (disable staging with IOS_STAGE_FFI=0)
 #   scripts/build-reflex-client-ffi.sh wasm
@@ -19,8 +19,8 @@
 #
 # Honors Reflex's shared Rust build conventions (matching scripts/rust-build.sh,
 # jev-fabric/scripts/build-rust.mjs, and pi-fabric/scripts/rust-builder.mjs):
-#   REFLEX_RUST_BUILD=auto|forge|portable|cargo   (default: auto)
-#   REFLEX_AUDIT_NATIVE=0|1                       (default: 0; always audited for forge/portable)
+#   REFLEX_RUST_BUILD=auto|portable|cargo   (default: auto)
+#   REFLEX_AUDIT_NATIVE=0|1                       (default: 0; always audited for portable)
 #   CARGO_TARGET_DIR   Custom Cargo target directory (e.g. /data/target on build boxes)
 #   ANDROID_NDK_HOME   Path to Android NDK (auto-detected from $ANDROID_HOME/ndk/* if unset)
 #   DEVELOPER_DIR      Xcode Developer dir for Apple builds (default: /Applications/Xcode.app/Contents/Developer)
@@ -40,18 +40,15 @@ MODE="${REFLEX_RUST_BUILD:-auto}"
 AUDIT="${REFLEX_AUDIT_NATIVE:-0}"
 
 case "$MODE" in
-    auto|forge|portable|cargo) ;;
-    *) echo "Invalid REFLEX_RUST_BUILD=$MODE (expected auto|forge|portable|cargo)" >&2; exit 2 ;;
+    auto|portable|cargo) ;;
+    *) echo "Invalid REFLEX_RUST_BUILD=$MODE (expected auto|portable|cargo)" >&2; exit 2 ;;
 esac
 case "$AUDIT" in
     0|1) ;;
     *) echo "REFLEX_AUDIT_NATIVE must be 0 or 1" >&2; exit 2 ;;
 esac
 
-# Prefer Prism Forge and rustup toolchains ahead of single-target system/Homebrew binaries.
-if [ -d "${FORGE_HOME:-$HOME/.forge}/bin" ]; then
-    export PATH="${FORGE_HOME:-$HOME/.forge}/bin:$PATH"
-fi
+# Prefer rustup toolchains ahead of single-target system/Homebrew binaries.
 if [ -d "$HOME/.cargo/bin" ]; then
     export PATH="$HOME/.cargo/bin:$PATH"
 fi
@@ -67,32 +64,13 @@ fail() {
 
 [ -f "$CORE_DIR/Cargo.lock" ] || fail "Missing $CORE_DIR/Cargo.lock"
 
-# Probe cargo-portable and Prism Forge identically to scripts/rust-build.sh.
+# Probe cargo-portable identically to scripts/rust-build.sh.
 PORTABLE=""
 if [ "$MODE" != "cargo" ] || [ "$AUDIT" = "1" ]; then
     if command -v cargo-portable >/dev/null 2>&1 && cargo portable --version >/dev/null 2>&1; then
         PORTABLE="yes"
     elif [ "$MODE" != "auto" ] || [ "$AUDIT" = "1" ]; then
         fail "cargo-portable is required for REFLEX_RUST_BUILD=$MODE REFLEX_AUDIT_NATIVE=$AUDIT"
-    fi
-fi
-
-FORGE=""
-FORGE_VERSION=""
-if [ -n "$PORTABLE" ] && { [ "$MODE" = "auto" ] || [ "$MODE" = "forge" ]; }; then
-    # Foundry also ships a `forge`; only Prism Forge answers --forge-version.
-    for cmd in rforge forge "${FORGE_HOME:-$HOME/.forge}/bin/rforge" "${FORGE_HOME:-$HOME/.forge}/bin/forge"; do
-        candidate="$(command -v "$cmd" 2>/dev/null || true)"
-        [ -n "$candidate" ] && [ -x "$candidate" ] || continue
-        version="$("$candidate" --forge-version 2>&1 || true)"
-        if printf '%s\n' "$version" | grep -Eiq '^(prism )?r?forge v?[0-9]+\.'; then
-            FORGE="$candidate"
-            FORGE_VERSION="$(printf '%s\n' "$version" | head -n 1)"
-            break
-        fi
-    done
-    if [ -z "$FORGE" ] && [ "$MODE" = "forge" ]; then
-        fail "Prism Forge not found (rforge or forge --forge-version). Install via: curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/0xtlt/forge/main/install.sh | sh"
     fi
 fi
 
@@ -138,7 +116,7 @@ audit_desktop_artifact() {
     fi
 }
 
-# Build a desktop target via Prism Forge + cargo-portable SDK -> cargo-portable -> cargo,
+# Build a desktop target with cargo-portable or Cargo,
 # honoring REFLEX_RUST_BUILD strictness and running `cargo portable audit` on the cdylib.
 # Publishes both staticlib and cdylib (if produced) into `out_dir`.
 build_desktop_target() {
@@ -146,7 +124,7 @@ build_desktop_target() {
     shift 2
     local extra_args=("$@")
 
-    is_portable_desktop_target "$target" || fail "Unsupported desktop target for Forge/cargo-portable: $target"
+    is_portable_desktop_target "$target" || fail "Unsupported desktop target for cargo-portable: $target"
 
     if command -v rustup >/dev/null 2>&1; then
         rustup target add "$target" >/dev/null
@@ -167,49 +145,8 @@ build_desktop_target() {
     local used_driver=""
     local built_dir=""
 
-    # 1. Prism Forge with sanitized cargo-portable SDK environment (never eval/source).
-    if [ -n "$FORGE" ] && { [ "$MODE" = "auto" ] || [ "$MODE" = "forge" ]; }; then
-        local forge_dir="$TARGET_DIR/forge"
-        local forge_release="$forge_dir/$target/release"
-        rm -f "$forge_release/$cdylib_name" "$forge_release/$staticlib_name"
-        log "building $target with Prism Forge ($FORGE_VERSION) + cargo-portable SDK"
-        if (
-            cd "$CORE_DIR"
-            export CARGO_TARGET_DIR="$forge_dir"
-            if [ -n "$extra_rustflags" ]; then
-                export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$extra_rustflags"
-            fi
-            python3 - "$FORGE" "$target" "${extra_args[@]}" <<'PY'
-import json, os, subprocess, sys
-forge, target, *extra = sys.argv[1:]
-res = subprocess.run(["cargo", "portable", "env", "--json", "--target", target], stdout=subprocess.PIPE)
-if res.returncode:
-    sys.exit(res.returncode)
-sdk = json.loads(res.stdout)
-env = os.environ.copy()
-for name, value in sdk["env"].items():
-    if not name.startswith(("CARGO_TARGET_", "CC_", "CXX_", "CFLAGS_", "CXXFLAGS_",
-                            "AR_", "RANLIB_", "NM_", "CXXSTDLIB_", "PKG_CONFIG_",
-                            "CMAKE_", "BINDGEN_", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET")):
-        sys.exit("unsupported portable SDK variable: " + name)
-    env[name] = value
-paths = sdk["path_prepend"] + os.get_exec_path() + sdk["path_append"]
-env["PATH"] = os.pathsep.join(paths)
-os.execve(forge, [forge, "build", "--locked", "--release", "--target", target,
-                  "-p", "reflex-client", "--lib", *extra], env)
-PY
-        ) && [ -s "$forge_release/$cdylib_name" ] && [ -s "$forge_release/$staticlib_name" ]; then
-            used_driver="forge"
-            built_dir="$forge_release"
-        elif [ "$MODE" = "forge" ]; then
-            fail "Prism Forge build failed for $target (strict REFLEX_RUST_BUILD=forge; no fallback)"
-        else
-            log "Prism Forge build failed for $target, falling back to next driver"
-        fi
-    fi
-
-    # 2. cargo-portable build
-    if [ -z "$used_driver" ] && [ -n "$PORTABLE" ] && [ "$MODE" != "cargo" ]; then
+    # 1. cargo-portable build
+    if [ -n "$PORTABLE" ] && [ "$MODE" != "cargo" ]; then
         local port_dir="$TARGET_DIR/portable"
         local port_release="$port_dir/$target/release"
         rm -f "$port_release/$cdylib_name" "$port_release/$staticlib_name"
@@ -231,7 +168,7 @@ PY
         fi
     fi
 
-    # 3. Standard cargo fallback (only permitted in auto or cargo mode)
+    # 2. Standard cargo fallback (only permitted in auto or cargo mode)
     if [ -z "$used_driver" ]; then
         [ "$MODE" = "auto" ] || [ "$MODE" = "cargo" ] || fail "no permitted driver succeeded for $target"
         local std_release="$TARGET_DIR/$target/release"
@@ -381,7 +318,7 @@ build_apple() {
         cat "$swift_dir/reflex_clientFFI.modulemap"
     } > "$headers_dir/module.modulemap"
 
-    # Desktop macOS slice uses Prism Forge + cargo-portable + cargo portable audit.
+    # Desktop macOS slice uses cargo-portable + cargo portable audit.
     build_desktop_target aarch64-apple-darwin "$libs_dir/aarch64-apple-darwin"
 
     # Mobile iOS & iOS Simulator slices use Xcode iOS SDK sysroots directly.
