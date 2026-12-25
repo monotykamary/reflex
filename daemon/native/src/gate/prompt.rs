@@ -452,6 +452,17 @@ impl Prompt {
     }
 }
 impl Pane {
+    // On clipped Codex redraws the session label can disappear. Only reuse
+    // the latest manual review on this pane, never an approval or keypress.
+    fn manual_redraw(&self, session: &str, prompt: &Prompt, at: u64, kind: &str) -> bool {
+        session.is_empty()
+            && kind == "codex"
+            && prompt.clipped
+            && !prompt.command.is_empty()
+            && self.decisions.front().is_some_and(|(_, cmd, when, v)| {
+                *cmd == prompt.command && v == "ask" && at.saturating_sub(*when) < 300_000
+            })
+    }
     // A clipped Claude or Codex frame cannot prove identity. Only reuse a recent manual
     // review when no hook is actively pending, never an approval or terminal action.
     fn needs_review(&self, session: &str, prompt: &Prompt, at: u64, reuse_manual: bool) -> bool {
@@ -693,9 +704,16 @@ impl Gate {
             let passive = s(&config, "mode") == "off" || yes(&config["shadow"]) || p.guard.vetoed();
             let waiting = p.pending_prompt(&session, &prompt, at);
             let approved_recently = p.recently_approved(&session, &prompt, at, is_claude);
+            let redraw = p.manual_redraw(&session, &prompt, at, s(agent, "kind"));
             let matched_ask = !waiting
                 && !approved_recently
-                && p.needs_review(&session, &prompt, at, is_claude || s(agent, "kind") == "codex");
+                && (redraw
+                    || p.needs_review(
+                        &session,
+                        &prompt,
+                        at,
+                        is_claude || s(agent, "kind") == "codex",
+                    ));
             let sent_when = p
                 .sent
                 .as_ref()
@@ -745,7 +763,9 @@ impl Gate {
                 queued: false,
             })
             .visible;
-            if visible {
+            if visible && redraw && matched_ask {
+                p.audited = Some(prompt.id.clone());
+            } else if visible {
                 self.audit_permission(
                     &mut state,
                     agent,
@@ -1249,6 +1269,18 @@ mod tests {
         for f in [".config", "../bad", "/tmp/file.rs", "link/escape", "foo…rs"] {
             assert_eq!(new_file(root.to_str().unwrap(), f).await, None);
         }
+    }
+    #[test]
+    fn sessionless_redraw_reuses_only_the_current_manual_review() {
+        let mut pane = Pane::default();
+        let mut p = Prompt::parse(&menu()).unwrap();
+        p.command = "supercomputer batch fetch runs/check01".into();
+        pane.decisions.push_front(("root".into(), p.command.clone(), 1, "ask".into()));
+        assert!(pane.manual_redraw("", &p, 240000, "codex"));
+        assert!(!pane.manual_redraw("other", &p, 2, "codex"));
+        assert!(!pane.manual_redraw("", &p, 300001, "codex"));
+        pane.decisions.push_front(("root".into(), p.command.clone(), 2, "approve".into()));
+        assert!(!pane.manual_redraw("", &p, 3, "codex"));
     }
     #[test]
     fn clipped_is_manual() {

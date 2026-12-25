@@ -29,6 +29,7 @@ mod history;
 mod prompt;
 mod remote;
 mod script;
+mod topic;
 mod transcript;
 mod turn;
 use turn::{Operation, PaneGate};

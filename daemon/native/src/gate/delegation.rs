@@ -41,11 +41,20 @@ impl Snapshot {
 #[derive(Debug)]
 pub(super) struct Evidence {
     parent: Snapshot,
+    resumed: Option<Snapshot>,
     pub prior: Vec<String>,
 }
 
 impl Evidence {
     pub async fn current(&self) -> bool {
+        if let Some(child) = &self.resumed {
+            if !tokio::fs::symlink_metadata(&child.path)
+                .await
+                .is_ok_and(|m| child.same(m))
+            {
+                return false;
+            }
+        }
         let parent = &self.parent;
         tokio::fs::symlink_metadata(&parent.path)
             .await
@@ -107,7 +116,7 @@ pub(super) fn lookup(
         if !seen.insert(base.clone()) {
             continue;
         }
-        let Some((agent, _, meta)) = open(&base, child) else {
+        let Some((agent, input_child, meta)) = open(&base, child) else {
             continue;
         };
         let (parent, mut input, header) = open(&base, root)?;
@@ -129,13 +138,90 @@ pub(super) fn lookup(
         if !direct || parent.stat.len() > 256 * 1024 * 1024 {
             return None;
         }
-        let (messages, prior) = extract(&mut input, root, child, now, direct)?;
+        let active = active_turn(input_child, now);
+        let (messages, prior, resumed) =
+            extract(&mut input, root, child, now, direct, active.as_ref())?;
         if !parent.same(std::fs::symlink_metadata(&parent.path).ok()?) {
             return None;
         }
-        return Some((messages, Evidence { parent, prior }));
+        return Some((
+            messages,
+            Evidence {
+                parent,
+                prior,
+                resumed: resumed.then_some(agent),
+            },
+        ));
     }
     None
+}
+
+// A completed child can receive another assignment. Only a live child turn
+// attributed to the same parent turn may reopen the link. No child text is used.
+struct ActiveTurn {
+    parent_turn: String,
+    at: u64,
+}
+
+fn active_turn(mut reader: BufReader<File>, now: u64) -> Option<ActiveTurn> {
+    use std::io::{Seek, SeekFrom};
+    let len = reader.get_ref().metadata().ok()?.len();
+    let offset = len.saturating_sub(32 * 1024 * 1024);
+    reader.seek(SeekFrom::Start(offset)).ok()?;
+    let mut line = Vec::new();
+    if offset > 0 {
+        reader.read_until(b'\n', &mut line).ok()?;
+    }
+    let mut active = None;
+    static LIFE: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+        regex::bytes::Regex::new(r#""(?:task_started|task_complete|turn_aborted)""#).unwrap()
+    });
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line).ok()? == 0 {
+            break;
+        }
+        if line.last() != Some(&b'\n') {
+            return None;
+        }
+        if !LIFE.is_match(&line) {
+            continue;
+        }
+        let row: Value = serde_json::from_slice(&line).ok()?;
+        if row["type"] != "event_msg" {
+            continue;
+        }
+        let p = &row["payload"];
+        let a = &p["turn_attribution"];
+        match s(p, "type") {
+            "task_complete" | "turn_aborted" => active = None,
+            "task_started" => {
+                active = None;
+                if a["initiating_agent_path"] != "/root"
+                    || a["turn_trigger"] != "user"
+                    || s(a, "parent_turn_id").is_empty()
+                    || a["parent_turn_id"] != p["root_turn_id"]
+                    || a["turn_id"] != p["turn_id"]
+                {
+                    continue;
+                }
+                let at = u64::try_from(
+                    chrono::DateTime::parse_from_rfc3339(s(&row, "timestamp"))
+                        .ok()?
+                        .timestamp_millis(),
+                )
+                .ok()?;
+                if at <= now {
+                    active = Some(ActiveTurn {
+                        parent_turn: s(a, "parent_turn_id").to_owned(),
+                        at,
+                    });
+                }
+            }
+            _ => (),
+        }
+    }
+    active
 }
 
 fn extract(
@@ -144,15 +230,19 @@ fn extract(
     child: &str,
     now: u64,
     direct: bool,
-) -> Option<(Vec<String>, Vec<String>)> {
+    active: Option<&ActiveTurn>,
+) -> Option<(Vec<String>, Vec<String>, bool)> {
     // Search for candidate records before allocating JSON for large tool results.
     static INTEREST: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
         regex::bytes::Regex::new(r#""(?:UserMessage|SubAgentActivity)""#).unwrap()
     });
     let mut started = false;
     let mut ended = false;
-    let mut messages = Vec::new();
-    let mut prior = Vec::new();
+    let mut resumed = false;
+    let mut ended_at = 0;
+    let mut messages: Vec<String> = Vec::new();
+    let mut prior: Vec<String> = Vec::new();
+    let mut recent = Vec::new();
     let mut bytes = 0;
     let mut line = Vec::new();
     loop {
@@ -176,16 +266,35 @@ fn extract(
             if p["completed_at_ms"].as_u64()? > now {
                 return None;
             }
+            let at = p["completed_at_ms"].as_u64()?;
             match s(item, "kind") {
-                "started" if !started => {
-                    started = true;
-                    let assignment: String = prior.pop()?;
-                    bytes = assignment.len();
-                    messages.push(assignment);
+                "started" if !started => started = true,
+                "completed" if started => {
+                    ended = true;
+                    ended_at = at;
+                    continue;
                 }
-                "interacted" if started => (),
-                _ => ended = true,
+                "interacted" if started => {
+                    if !ended
+                        || !active.is_some_and(|turn| {
+                            turn.parent_turn == s(p, "turn_id")
+                                && ended_at < at
+                                && at <= turn.at
+                                && turn.at - at <= 30_000
+                        })
+                    {
+                        continue;
+                    }
+                    ended = false;
+                    resumed = true;
+                }
+                _ => return None,
             }
+            prior = recent.clone();
+            let assignment: String = prior.pop()?;
+            messages.clear();
+            bytes = assignment.len();
+            messages.push(assignment);
         } else if item["type"] == "UserMessage" {
             if p["completed_at_ms"].as_u64()? > now {
                 return None;
@@ -202,18 +311,13 @@ fn extract(
                 }
                 continue;
             };
-            if started {
+            recent.push(text.clone());
+            if recent.len() > 10 {
+                recent.remove(1);
+            }
+            if started && !ended && bytes <= 2048 {
                 bytes += text.len();
-                if bytes > 2048 {
-                    return None;
-                }
                 messages.push(text);
-            } else {
-                // Retain the normal Guard window for restrictions only.
-                prior.push(text);
-                if prior.len() > 10 {
-                    prior.remove(1);
-                }
             }
         }
     }
@@ -226,7 +330,7 @@ fn extract(
         bounded,
     })
     .include
-    .then_some((messages, prior))
+    .then_some((messages, prior, resumed))
 }
 
 #[cfg(test)]
@@ -271,9 +375,49 @@ mod tests {
             user(&"x".repeat(2049)) + &start,
             job.clone() + &start + "partial",
         ] {
-            assert!(extract(&mut text.as_bytes(), ROOT, CHILD, 101, true).is_none());
+            assert!(extract(&mut text.as_bytes(), ROOT, CHILD, 101, true, None).is_none());
         }
-        assert!(extract(&mut (job + &start).as_bytes(), ROOT, CHILD, 99, true).is_none());
+        assert!(extract(&mut (job + &start).as_bytes(), ROOT, CHILD, 99, true, None).is_none());
+    }
+
+    #[test]
+    fn resumption_requires_a_new_matching_parent_turn() {
+        let mut link = json!({"type":"event_msg","payload":{"type":"item_completed",
+            "completed_at_ms":120,"thread_id":ROOT,"turn_id":"parent","item":{
+            "type":"SubAgentActivity","kind":"interacted","agent_thread_id":CHILD}}});
+        let prefix =
+            user("first") + &activity("started") + &activity("completed") + &user("second");
+        let text = format!("{prefix}{link}\n");
+        let active = ActiveTurn {
+            parent_turn: "parent".into(),
+            at: 125,
+        };
+        let read = |data: &str, t: Option<&ActiveTurn>| {
+            extract(&mut data.as_bytes(), ROOT, CHILD, 200, true, t)
+        };
+        assert!(read(&text, None).is_none());
+        assert!(read(
+            &text,
+            Some(&ActiveTurn {
+                parent_turn: "other".into(),
+                at: 125
+            })
+        )
+        .is_none());
+        assert!(read(
+            &text,
+            Some(&ActiveTurn {
+                parent_turn: "parent".into(),
+                at: 110
+            })
+        )
+        .is_none());
+        let (messages, prior, resumed) = read(&text, Some(&active)).unwrap();
+        assert!(resumed);
+        assert_eq!(messages, ["second"]);
+        assert_eq!(prior, ["first"]);
+        link["payload"]["item"]["kind"] = json!("completed");
+        assert!(read(&format!("{text}{link}\n"), Some(&active)).is_none());
     }
 
     #[tokio::test]

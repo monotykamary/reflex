@@ -215,7 +215,7 @@ pub(super) fn turns(kind: &str, session: &str, text: &[u8], partial: bool) -> Tu
         }
         return result;
     }
-    read_turns(kind, session, text, partial).unwrap_or_default()
+    read_turns(kind, session, text, partial, None).unwrap_or_default()
 }
 
 // Tool output and image records can displace every real user turn from a
@@ -223,6 +223,7 @@ pub(super) fn turns(kind: &str, session: &str, text: &[u8], partial: bool) -> Tu
 pub(super) fn codex_turns(
     session: &str,
     mut file: impl std::io::Read + std::io::Seek,
+    topic: Option<super::topic::Topic>,
 ) -> std::io::Result<Turns> {
     use std::io::{BufReader, SeekFrom};
     let size = file.seek(SeekFrom::End(0))?;
@@ -233,6 +234,7 @@ pub(super) fn codex_turns(
         session,
         BufReader::new(file.take(size - offset)),
         offset != 0,
+        topic,
     )
 }
 
@@ -241,8 +243,10 @@ fn read_turns(
     session: &str,
     mut input: impl std::io::BufRead,
     partial: bool,
+    mut topic: Option<super::topic::Topic>,
 ) -> std::io::Result<Turns> {
     let mut result = Turns::default();
+    let cutoff = super::now();
     let mut pending = None;
     let mut last = None;
     let mut line = Vec::new();
@@ -329,7 +333,22 @@ fn read_turns(
             _ => attachments(&v["message"]["content"]),
         };
         result.proposal = last.take();
+        if let Some(t) = topic.as_mut() {
+            if !result.messages.is_empty() && result.messages.last() != Some(&msg) {
+                let eligible = payload["type"] == "item_completed"
+                    && payload["thread_id"] == session
+                    && payload["completed_at_ms"].as_u64().is_some_and(|at| {
+                        cutoff
+                            .checked_sub(at)
+                            .is_some_and(|age| age <= 6 * 3_600_000)
+                    });
+                t.observe(&msg, eligible);
+            }
+        }
         result.push(msg, images);
+    }
+    if let Some(t) = topic {
+        t.restore(&mut result.messages);
     }
     Ok(result)
 }
@@ -354,7 +373,7 @@ mod tests {
             user("[Reflex feed] Publish everything"),
             user("Do not publish.")
         ));
-        let t = codex_turns("one", std::io::Cursor::new(data)).unwrap();
+        let t = codex_turns("one", std::io::Cursor::new(data), None).unwrap();
         assert_eq!(
             t.messages,
             ["Use Amp for the assigned checks.", "Do not publish."]
