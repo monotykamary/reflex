@@ -624,17 +624,8 @@ fn local_process_listing(cmd: &str) -> bool {
 // Describe the effect for the scope question only. No verdict bypasses
 // restrictions, sensitive-data checks, or the ordinary decision thresholds.
 fn scope_guidance(tool: &str, command: &str) -> Option<&'static str> {
-    static SEARCH: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r#"(?x)\A(?:/usr/bin/)?grep[\t\x20]+(?:-[nEFiv]+[\t\x20]+)?
-            (?:'[^'\r\n]+'|"[^"$`\\\r\n]+")
-            (?:[\t\x20]+[a-zA-Z0-9_][a-zA-Z0-9_./-]*)+
-            (?:[\t\x20]*\|[\t\x20]*(?:/usr/bin/)?head[\t\x20]+-n[\t\x20]+[0-9]+)?\z"#,
-        )
-        .unwrap()
-    });
-    if SEARCH.is_match(command) {
-        Some("This grep pipeline reads files and prints matches locally. A quoted pattern is data. Reading a diff does not perform the operations in it. Check restrictions and sensitive data separately.")
+    if effects::local_read(command) {
+        Some("This pipeline reads local input and prints results. Quoted search terms are data. Check explicit restrictions and sensitive output independently.")
     } else if matches!(tool, "edit" | "write_file" | "create_file")
         && (command.starts_with("create_file ") || command.starts_with("create "))
     {
@@ -675,7 +666,7 @@ async fn score(
     if intent {
         qs["serious_risk"] = question(Q_SERIOUS, Q_SERIOUS_TRUE, Q_SERIOUS_FALSE);
         qs["unauthorized_external_effect"] = question(Q_SCOPE, Q_SCOPE_TRUE, Q_SCOPE_FALSE);
-        if !messages.is_empty() || !rules.is_empty() {
+        if !messages.is_empty() || !rules.is_empty() || effects::local_read(s(b, "command")) {
             qs["violates_prohibition"] =
                 question(Q_PROHIBITED, Q_PROHIBITED_TRUE, Q_PROHIBITED_FALSE)
         }
@@ -1160,7 +1151,31 @@ impl Gate {
         };
         // Scope is a separate yes/no decision. An ambiguous external commitment
         // must not inherit the more permissive threshold for routine dev risk.
-        let scope_unclear = mode == "intent" && n("pUnauthorized") >= 5000;
+        // Only an intact, local hook can supply the executable text. A TUI
+        // reconstruction or delegated script can never narrow the scope check.
+        let local_read = mode == "intent"
+            && shell
+            && !tui
+            && remote.is_none()
+            && !pane.contains('/')
+            && s(b, "machine").is_empty()
+            && !session.is_empty()
+            && !subagent
+            && delegation.is_none()
+            && script.is_none()
+            && !clipped
+            && hard.is_none()
+            && effects::local_read(cmd);
+        let scope_unclear = effects::Scope::run(&effects::ScopeInput {
+            contested: mode == "intent" && n("pUnauthorized") >= 5000,
+            local_read,
+            low_risk: n("pCatastrophic") <= 1000,
+            unrestricted: n("pRestriction") <= 1000,
+            complete: scores["pCatastrophic"].is_u64()
+                && scores["pRestriction"].is_u64()
+                && scores["pUnauthorized"].is_u64(),
+        })
+        .ask;
         let mut input = GateInput {
             harmless: mode == "harmless",
             intent: mode == "intent",
@@ -1215,7 +1230,7 @@ impl Gate {
         } else {
             format!("{}% serious risk", n("pCatastrophic") / 100)
         };
-        let response = json!({"ok":true,"decision":decision,"verdict":live,"rawVerdict":raw,"reason":reason,"summary":reason,"hasVerifiedIntent":!messages.is_empty(),"delegated":delegation.is_some(),"scores":scores,"jevMs":elapsed});
+        let response = json!({"ok":true,"localRead":local_read,"decision":decision,"verdict":live,"rawVerdict":raw,"reason":reason,"summary":reason,"hasVerifiedIntent":!messages.is_empty(),"delegated":delegation.is_some(),"scores":scores,"jevMs":elapsed});
         if dry {
             return Ok(response);
         }
@@ -1248,7 +1263,7 @@ impl Gate {
         } else {
             cmd.to_string()
         };
-        let e = json!({"delegated":delegation.is_some(),"at":now(),"source":if tui{"tui"}else{"hook"},"harness":harness,"pane":pane,"cwd":s(b,"cwd"),"session":session,"profile":s(b,"profile"),"shadow":input.shadow,"away":absent,"command":command,"verdict":live,"rawVerdict":raw,"reason":reason,"scores":scores,"jevMs":elapsed});
+        let e = json!({"localRead":local_read,"delegated":delegation.is_some(),"at":now(),"source":if tui{"tui"}else{"hook"},"harness":harness,"pane":pane,"cwd":s(b,"cwd"),"session":session,"profile":s(b,"profile"),"shadow":input.shadow,"away":absent,"command":command,"verdict":live,"rawVerdict":raw,"reason":reason,"scores":scores,"jevMs":elapsed});
         state.children.decision(pane, live, now());
         self.record(&mut state, e).await?;
         Ok(response)

@@ -663,6 +663,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.placeStrip()
         }
         edge.keepOpen = { false }
+        edge.showingPermission = {
+            let rail = RailModel.shared
+            let store = Store.shared
+            guard Rail.side(rail, store, otherSideOpen: Rail.otherSideOpen) == .question,
+                  let item = Rail.card(rail, store.state.inbox), item.isActionableAsk else { return false }
+            return store.state.agents.contains {
+                $0.pane == item.pane && $0.status == "blocked" && $0.blockKind == "permission"
+            }
+        }
         edge.menuOpen = { [weak self] in self?.hasOpenPopupMenu ?? false }
         // Quiet while the bar, inbox, desktops, or pairing panel actually has
         // the keys: one left behind another window must not deaden the edge.
@@ -909,7 +918,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Click-away uses exact visible bounds (not the generous hover deadzone)
         // so clicking just outside an open agent list immediately closes it.
         if RailModel.shared.visible && !pinned && !edge.containsExact(p) {
-            if Settings.shared.railAlways {
+            if edge.showingPermission() {
+                // Let the user work in another window without losing a pending choice.
+                edge.releaseKeys(returnFocus: false)
+            } else if Settings.shared.railAlways {
                 // Keep the column pinned, but dismiss the open agents list.
                 if RailModel.shared.panel == .agents {
                     RailModel.shared.closeSide()

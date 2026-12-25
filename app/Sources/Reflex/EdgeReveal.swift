@@ -109,6 +109,7 @@ final class EdgeReveal {
     var menuOpen: () -> Bool = { false }
     /// Another Reflex panel (the bar, inbox, desktops, pairing) has the keys: leave them there.
     var othersKey: () -> Bool = { false }
+    var showingPermission: () -> Bool = { false }
     /// Whether the rail currently shows an interactive side surface (agent list
     /// or question card) that handles keyboard input. Keeps a pinned rail from
     /// stealing keys when the pointer merely brushes past the bare column.
@@ -230,7 +231,10 @@ final class EdgeReveal {
             let hovering = under || menu || debugHover
             if rail.hovering != hovering { rail.hovering = hovering }
             takeKeys(under: under, near: isNear, keepOpen: stay, menuOpen: menu, filtering: filtering)
-            if !Settings.shared.railAlways && !menu && now > holdUntil { hide() }
+            if PermissionRail.shouldHide(
+                pinned: Settings.shared.railAlways, menu: menu, elapsed: now > holdUntil,
+                permission: showingPermission()
+            ) { hide() }
             return
         }
         if Settings.shared.railAlways { return }

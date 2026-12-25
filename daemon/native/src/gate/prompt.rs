@@ -457,6 +457,25 @@ impl Prompt {
     }
 }
 impl Pane {
+    // Antigravity may omit the session label from its terminal. Only carry
+    // forward manual review. A missing label must never confer an approval.
+    fn hook_review(&self, session: &str, prompt: &Prompt, at: u64, kind: &str) -> bool {
+        if kind != "agy" || prompt.command.is_empty() {
+            return false;
+        }
+        let file = (prompt.tool == "edit").then(|| prompt.command.lines().next()).flatten();
+        self.decisions.iter().any(|(owner, cmd, when, verdict)| {
+            verdict == "ask" && (session.is_empty() || owner == session)
+                && at.saturating_sub(*when) < 90_000
+                && (cmd == &prompt.command || file.is_some_and(|header| {
+                    let Some((op, path)) = header.split_once(' ') else { return false };
+                    let Some((hook, target)) = cmd.split_once(' ') else { return false };
+                    path == target && matches!((op,hook), ("create","create_file") |
+                        ("edit","edit_file" | "overwrite_file"))
+                }))
+        })
+    }
+
     // On clipped Codex redraws the session label can disappear. Only reuse
     // the latest manual review on this pane, never an approval or keypress.
     fn manual_redraw(&self, session: &str, prompt: &Prompt, at: u64, kind: &str) -> bool {
@@ -703,6 +722,8 @@ impl Gate {
                 ) {
                     agent["status"] = json!("working");
                     agent["screen"] = json!("");
+                } else {
+                    agent["blockKind"] = json!("permission");
                 }
                 continue;
             }
@@ -721,7 +742,8 @@ impl Gate {
             let passive = s(&config, "mode") == "off" || yes(&config["shadow"]) || p.guard.vetoed();
             let waiting = p.pending_prompt(&session, &prompt, at);
             let approved_recently = p.recently_approved(&session, &prompt, at, is_claude);
-            let redraw = p.manual_redraw(&session, &prompt, at, s(agent, "kind"));
+            let redraw = p.manual_redraw(&session, &prompt, at, s(agent, "kind"))
+                || p.hook_review(&session, &prompt, at, s(agent, "kind"));
             let matched_ask = !waiting
                 && !approved_recently
                 && (redraw
@@ -748,6 +770,7 @@ impl Gate {
                 && prompt.clipped
                 && at.saturating_sub(seen_at) < 1500;
             if passive || matched_ask || sent_stuck {
+                p.evaluating = None;
                 p.review = Some(prompt.id.clone());
             } else if !waiting
                 && !hook_grace
@@ -787,6 +810,9 @@ impl Gate {
                 eligible.then_some(Evidence::Local),
                 Instant::now(),
             );
+            if visible {
+                agent["blockKind"] = json!("permission");
+            }
             if visible && redraw && matched_ask {
                 p.audited = Some(prompt.id.clone());
             } else if visible {
@@ -939,6 +965,11 @@ impl Gate {
         }
         p.evaluating = None;
         if p.pending_prompt(s(&frame, "session"), &prompt, now()) {
+            return;
+        }
+        // A hook can finish while a terminal evaluation is outstanding.
+        if p.hook_review(s(&frame, "session"), &prompt, now(), s(&frame, "kind")) {
+            p.review = Some(prompt.id);
             return;
         }
         let delivery = reflex_policies::Answer::run(&reflex_policies::AnswerInput {

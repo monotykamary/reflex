@@ -88,7 +88,6 @@ final class Store: ObservableObject {
     private var gateSyncedAt = Date.distantPast
     private var lastPending: [PendingInfo] = []
     private var seenItems: Set<Int>?
-    private var peekClear: Task<Void, Never>?
     /// When each pane last had a question in the inbox.
     private var askedAt: [String: (body: String, at: Date)] = [:]
     private var clearing: Set<Int> = []
@@ -636,11 +635,6 @@ final class Store: ObservableObject {
             return item.shouldSurface(seen: seenItems, lastAsked: last, now: now)
         }) {
             peek = fresh
-            peekClear?.cancel()
-            peekClear = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(6))
-                if !Task.isCancelled { self?.peek = nil }
-            }
         }
         seenItems = ids
         // Review opens the actual menu. Give that menu its own popup even

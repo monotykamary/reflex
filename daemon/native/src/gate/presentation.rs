@@ -151,3 +151,49 @@ mod tests {
         assert!(show("grep2", Some(Local), 6210));
     }
 }
+
+// Swift consumes the same 16-case contract in PermissionRailHarness. Explicit
+// dismissal and withdrawal remain separate from the passive idle deadline.
+#[cfg(test)]
+mod rail {
+    gdp_wired_macros::gdp_fun! {
+        pub fn RailTimeout {
+            inputs { pinned: Bool, menu: Bool, elapsed: Bool, permission: Bool }
+            returns { hide: bool = elapsed && !pinned && !menu && !permission }
+            law persist("a pending permission survives every idle timeout") {
+                permission => !out.hide
+            }
+            law transient("other notices still time out") {
+                (elapsed && !pinned && !menu && !permission) => out.hide
+            }
+            law respect("a menu, pinned rail or live hold prevents timeout") {
+                (menu || pinned || !elapsed) => !out.hide
+            }
+        }
+    }
+
+    #[test]
+    fn checked_mac_timeout_contract() {
+        let v = gdp_wired::prove_decision(&RailTimeout::machine(), &RailTimeout::laws());
+        assert!(v.proven && v.checked && v.assumes.is_empty(), "{v:?}");
+        let table: String = (0..16)
+            .map(|bits| {
+                let r = RailTimeout::run(&RailTimeoutInput {
+                    pinned: bits & 1 != 0,
+                    menu: bits & 2 != 0,
+                    elapsed: bits & 4 != 0,
+                    permission: bits & 8 != 0,
+                });
+                if r.hide {
+                    '1'
+                } else {
+                    '0'
+                }
+            })
+            .collect();
+        assert_eq!(
+            table,
+            include_str!("../../tests/fixtures/rail-timeout.txt").trim()
+        );
+    }
+}

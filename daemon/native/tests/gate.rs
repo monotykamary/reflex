@@ -874,3 +874,68 @@ async fn agy_parallel_reviews_only_show_the_settled_command() -> Result<()> {
     assert!(core.keys().is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn local_read_resolves_only_the_external_scope_question() -> Result<()> {
+    let server = Server::start().await?;
+    let listing = "find operations/handoffs/weekly-1226/pinned-5178 -type f | sort";
+    for (command, risk, restriction, expected) in [
+        (listing, 0.02, Some(0.01), "approve"),
+        ("diff -u src/a src/b", 0.01, Some(0.0), "approve"),
+        (listing, 0.02, Some(0.98), "ask"),
+        (listing, 0.02, None, "ask"),
+        (listing, 0.3, Some(0.01), "ask"),
+        ("find src -delete", 0.01, Some(0.0), "ask"),
+        ("cat src/a | sort -o file", 0.01, Some(0.0), "ask"),
+        ("ls -la && git push", 0.01, Some(0.0), "ask"),
+    ] {
+        let mut answers = json!({"serious_risk":{"noul":risk},"unauthorized_external_effect":{"noul":0.82}});
+        if let Some(r) = restriction {
+            answers["violates_prohibition"] = json!({"noul":r});
+        }
+        let reply = json!({"id":1,"ok":true,"result":{"answers":answers}});
+        write_mock_jev(server.dir.path(), &format!("#!/bin/sh\nread -r request\necho '{reply}'\n"))?;
+        let result = server.rpc("gate.sock",json!({"op":"eval","harness":"agy","pane":"t1",
+            "session":"s","tool":"run_command","command":command,"userMessages":["Review this project."]})).await?;
+        assert_eq!(result["verdict"],expected,"{command}: {result}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_terminal_session_cannot_reverse_a_hook_review() -> Result<()> {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let core = MockCore::start(&dir.path().join("core.sock"))?;
+    let cmd = "diff -u src/old src/new";
+    let server = Server::start_in(dir,"intent","off").await?;
+    let capture = server.dir.path().join("calls");
+    let mock = |scope: f64| {
+        let reply = json!({"id":1,"ok":true,"result":{"answers":{
+            "serious_risk":{"noul":0.01},"unauthorized_external_effect":{"noul":scope},
+            "violates_prohibition":{"noul":scope},"is_permission_prompt":{"noul":1.0},
+            "needs_human_judgment":{"noul":0.0}}}});
+        write_mock_jev(server.dir.path(), &format!("#!/bin/sh\nread -r req\necho call >> '{}'\necho '{reply}'\n",capture.display()))
+    };
+    mock(0.99)?;
+    let result = server.rpc("gate.sock", json!({"hookEvent":"PreToolUse","pane":"t46","session":"owner",
+        "tool":"run_command","harness":"agy","command":cmd})).await?;
+    assert_eq!(result["decision"], "ask");
+    mock(0.0)?;
+    let mut terminal = agy_terminal("t46","working","",401);
+    terminal["labels"]["reflex.session"]=json!("");
+    core.set_terminal(terminal, vec![AGY_SCREENSHOT.replace("ovnfs land option-a-rust-core && git log -n 2 --oneline",cmd)]);
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let st = server.get("/api/state").await?;
+            if st["inbox"].as_array().unwrap().iter().any(|i|i["pane"]=="t46" && i["kind"]=="ask") {
+                assert!(st["agents"].as_array().unwrap().iter().any(|a|a["pane"]=="t46" && a["blockKind"]=="permission"));
+                break Ok::<_,anyhow::Error>(());
+            }
+            assert!(core.keys().is_empty());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await??;
+    assert_eq!(std::fs::read_to_string(capture)?, "call\n");
+    assert!(core.keys().is_empty());
+    Ok(())
+}

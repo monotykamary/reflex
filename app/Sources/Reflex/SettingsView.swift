@@ -460,7 +460,7 @@ private struct RailPane: View {
                     RowLabel("Show the tab while agents are active", "A small tab at the edge: a ring per working agent, amber when one waits, green when done.")
                 }
                 Toggle(isOn: $s.surfaceQuestions) {
-                    RowLabel("Surface new questions", "When an agent asks something, the rail opens by itself for a few seconds.")
+                    RowLabel("Surface new questions", "The rail opens briefly for questions. Permission requests stay until answered, dismissed or withdrawn.")
                 }
                 Toggle(isOn: $s.railAlways) {
                     RowLabel("Keep the rail open", "Otherwise it opens when you hover the tab or rest on the edge.")
