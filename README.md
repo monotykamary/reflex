@@ -123,7 +123,7 @@ The audit log records the separate scores in basis points.
 
 ### Phone, Remote Desktops & Hardware Passthrough
 
-[Reflex for Android](docs/android.md) can also share your phone screen back to a Mac over Tailscale, with remote input and optional playback audio. [Download the signed APK](https://github.com/monotykamary/reflex/releases/download/v0.1.350/Reflex-Android-Control.apk).
+[Reflex for Android](docs/android.md) can also share your phone screen back to a Mac over Tailscale, with remote input and optional playback audio. [Download the signed APK](https://github.com/monotykamary/reflex/releases/download/v0.1.351/Reflex-Android-Control.apk).
 
 <p align="center">
   <img src="docs/assets/remote-voxl.svg" alt="Phone and voxl remote desktop streaming with camera and microphone passthrough over Tailscale HTTPS" width="100%" />
