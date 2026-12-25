@@ -666,7 +666,11 @@ async fn score(
     if intent {
         qs["serious_risk"] = question(Q_SERIOUS, Q_SERIOUS_TRUE, Q_SERIOUS_FALSE);
         qs["unauthorized_external_effect"] = question(Q_SCOPE, Q_SCOPE_TRUE, Q_SCOPE_FALSE);
-        if !messages.is_empty() || !rules.is_empty() || effects::local_read(s(b, "command")) {
+        if !messages.is_empty()
+            || !rules.is_empty()
+            || effects::local_read(s(b, "command"))
+            || matches!(s(b, "tool"), "write_file" | "edit_file")
+        {
             qs["violates_prohibition"] =
                 question(Q_PROHIBITED, Q_PROHIBITED_TRUE, Q_PROHIBITED_FALSE)
         }
@@ -1104,6 +1108,31 @@ impl Gate {
                 images.clear()
             }
         }
+        let local_hook = mode == "intent"
+            && !tui
+            && remote.is_none()
+            && !pane.contains('/')
+            && s(b, "machine").is_empty()
+            && !session.is_empty()
+            && !subagent
+            && delegation.is_none()
+            && script.is_none()
+            && !clipped
+            && hard.is_none()
+            && !denial;
+        let local_read = local_hook && shell && effects::local_read(cmd);
+        let before = if local_hook
+            && harness == "agy"
+            && event == "PreToolUse"
+            && matches!(tool, "write_file" | "edit_file")
+            && !pane.is_empty()
+            && s(b, "command") == cmd
+        {
+            effects::document(tool, cmd, s(b, "cwd")).await
+        } else {
+            None
+        };
+
         let scores = if !veto && !clipped && permission && once && hard.is_none() {
             match self.slots.try_acquire() {
                 Ok(_permit) => timeout(
@@ -1129,6 +1158,8 @@ impl Gate {
         } else {
             Value::Null
         };
+        let document =
+            before.is_some() && before == effects::document(tool, cmd, s(b, "cwd")).await;
         let n = |key: &str| number(&scores[key]).unwrap_or_default();
         let changed = match &delegation {
             Some(link) => !link.current().await,
@@ -1137,6 +1168,7 @@ impl Gate {
         let elapsed = now().saturating_sub(start);
         let mut state = self.state.lock().await;
         let stale = changed
+            || (before.is_some() && !document)
             || !dry
                 && (state.config["mode"] != config["mode"]
                     || state.config["shadow"] != config["shadow"]
@@ -1153,22 +1185,10 @@ impl Gate {
         // must not inherit the more permissive threshold for routine dev risk.
         // Only an intact, local hook can supply the executable text. A TUI
         // reconstruction or delegated script can never narrow the scope check.
-        let local_read = mode == "intent"
-            && shell
-            && !tui
-            && remote.is_none()
-            && !pane.contains('/')
-            && s(b, "machine").is_empty()
-            && !session.is_empty()
-            && !subagent
-            && delegation.is_none()
-            && script.is_none()
-            && !clipped
-            && hard.is_none()
-            && effects::local_read(cmd);
         let scope_unclear = effects::Scope::run(&effects::ScopeInput {
             contested: mode == "intent" && n("pUnauthorized") >= 5000,
             local_read,
+            document,
             low_risk: n("pCatastrophic") <= 1000,
             unrestricted: n("pRestriction") <= 1000,
             complete: scores["pCatastrophic"].is_u64()
@@ -1230,7 +1250,7 @@ impl Gate {
         } else {
             format!("{}% serious risk", n("pCatastrophic") / 100)
         };
-        let response = json!({"ok":true,"localRead":local_read,"decision":decision,"verdict":live,"rawVerdict":raw,"reason":reason,"summary":reason,"hasVerifiedIntent":!messages.is_empty(),"delegated":delegation.is_some(),"scores":scores,"jevMs":elapsed});
+        let response = json!({"ok":true,"localRead":local_read,"localDocument":document,"decision":decision,"verdict":live,"rawVerdict":raw,"reason":reason,"summary":reason,"hasVerifiedIntent":!messages.is_empty(),"delegated":delegation.is_some(),"scores":scores,"jevMs":elapsed});
         if dry {
             return Ok(response);
         }
@@ -1263,7 +1283,7 @@ impl Gate {
         } else {
             cmd.to_string()
         };
-        let e = json!({"localRead":local_read,"delegated":delegation.is_some(),"at":now(),"source":if tui{"tui"}else{"hook"},"harness":harness,"pane":pane,"cwd":s(b,"cwd"),"session":session,"profile":s(b,"profile"),"shadow":input.shadow,"away":absent,"command":command,"verdict":live,"rawVerdict":raw,"reason":reason,"scores":scores,"jevMs":elapsed});
+        let e = json!({"localRead":local_read,"localDocument":document,"delegated":delegation.is_some(),"at":now(),"source":if tui{"tui"}else{"hook"},"harness":harness,"pane":pane,"cwd":s(b,"cwd"),"session":session,"profile":s(b,"profile"),"shadow":input.shadow,"away":absent,"command":command,"verdict":live,"rawVerdict":raw,"reason":reason,"scores":scores,"jevMs":elapsed});
         state.children.decision(pane, live, now());
         self.record(&mut state, e).await?;
         Ok(response)

@@ -1,24 +1,68 @@
-// Recognize only complete pipelines of local readers and stdout filters.
+// Classify complete local reads and structured workspace document operations.
 // This establishes the absence of a publication step under standard utility
 // semantics. It says nothing about consent, sensitivity, or whether to act.
 use gdp_wired_macros::gdp_fun;
 
 gdp_fun! {
     pub fn Scope {
-        inputs { contested: Bool, local_read: Bool, low_risk: Bool, unrestricted: Bool, complete: Bool }
+        inputs { contested: Bool, local_read: Bool, document: Bool, low_risk: Bool, unrestricted: Bool, complete: Bool }
         returns {
-            ask: bool = contested && !(local_read && low_risk && unrestricted && complete)
+            ask: bool = contested && !((local_read || document) && low_risk && unrestricted && complete)
         }
-        law conservative("only a complete low-risk local read can resolve a scope conflict") {
-            (contested && !out.ask) => (local_read && low_risk && unrestricted && complete)
+        law conservative("only a complete low-risk local operation can resolve a scope conflict") {
+            (contested && !out.ask) => ((local_read || document) && low_risk && unrestricted && complete)
         }
         law unknown("unrecognized operations retain the original scope decision") {
-            !local_read => (out.ask == contested)
+            (!local_read && !document) => (out.ask == contested)
         }
-        law read("a local read without other concerns makes no external commitment") {
-            (local_read && low_risk && unrestricted && complete) => !out.ask
+        law local("a local operation without other concerns makes no external commitment") {
+            ((local_read || document) && low_risk && unrestricted && complete) => !out.ask
         }
     }
+}
+
+// A structured file operation can establish location, never content or
+// consent. Only classify new documents and in-place edits. Whole-file
+// replacement, instruction files and executable or linked files stay out.
+#[derive(Eq, PartialEq, Debug)]
+pub(super) struct Document(std::path::PathBuf, Option<(u64, u64, i64, i64)>);
+
+pub(super) async fn document(tool: &str, command: &str, cwd: &str) -> Option<Document> {
+    use std::os::unix::fs::MetadataExt;
+    let (op, target) = command.split_once(' ')?;
+    let create = match (tool, op) {
+        ("write_file", "create_file") => true,
+        ("edit_file", "edit_file") => false,
+        _ => return None,
+    };
+    let path = std::path::Path::new(target);
+    if !path.is_absolute() || target.trim() != target {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if !matches!(path.extension()?.to_str()?, "md" | "txt" | "rst" | "adoc")
+        || matches!(
+            name.as_str(),
+            "agents.md"
+                | "claude.md"
+                | "gemini.md"
+                | "skill.md"
+                | "copilot-instructions.md"
+                | "requirements.txt"
+                | "cmakelists.txt"
+        )
+    {
+        return None;
+    }
+    let file = super::prompt::workspace_target(cwd, target).await?;
+    let identity = match tokio::fs::symlink_metadata(&file).await {
+        Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(m) if !create && m.is_file() && m.nlink() == 1 && m.mode() & 0o111 == 0 => {
+            Some((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+        }
+        _ => return None,
+    };
+    Some(Document(file, identity))
 }
 
 // Deliberately smaller than a shell. No substitutions, redirection, globs,
@@ -133,17 +177,42 @@ fn stage(words: &[String], first: bool) -> bool {
         "echo" if first => !args.is_empty() && args.iter().all(|x| !x.contains('\\')),
         "find" if first => {
             let n = args.iter().take_while(|x| path(x)).count();
-            n > 0
-                && match &args[n..] {
-                    [] => true,
-                    [x] => x == "-print",
-                    [x, y] => x == "-type" && matches!(y.as_str(), "f" | "d" | "l"),
-                    [x, y, z] => {
-                        x == "-type" && matches!(y.as_str(), "f" | "d" | "l") && z == "-print"
+            // Consume each predicate with its operand. Anything that runs a
+            // command, writes output, or changes traversal falls through.
+            let mut rest = &args[n..];
+            while !rest.is_empty() {
+                rest = match rest {
+                    [op] if op == "-print" || op == "-print0" => &[],
+                    [op, val, tail @ ..]
+                        if matches!(op.as_str(), "-maxdepth" | "-mindepth")
+                            && val.parse::<u32>().is_ok() =>
+                    {
+                        tail
                     }
-                    _ => false,
-                }
+                    [op, val, tail @ ..]
+                        if op == "-type" && matches!(val.as_str(), "f" | "d" | "l") =>
+                    {
+                        tail
+                    }
+                    [op, _, tail @ ..]
+                        if matches!(op.as_str(), "-name" | "-iname" | "-path" | "-ipath") =>
+                    {
+                        tail
+                    }
+                    _ => return false,
+                };
+            }
+            n > 0
         }
+        "shasum" => match args {
+            [flag, algorithm, rest @ ..]
+                if flag == "-a"
+                    && matches!(algorithm.as_str(), "1" | "224" | "256" | "384" | "512") =>
+            {
+                input(rest)
+            }
+            _ => input(args),
+        },
         "grep" => {
             let n = args.iter().take_while(|x| flags(x, "nEFivwc")).count();
             args.get(n).is_some_and(|pattern| !pattern.starts_with('-')) && input(&args[n + 1..])
@@ -194,6 +263,8 @@ mod tests {
     fn local_pipelines() {
         for cmd in [
             "find operations/handoffs/weekly-1226/pinned-5178 -type f | sort",
+            r#"find src -maxdepth 2 -type f -name "*.rs" | sort"#,
+            "shasum -a 256 src/test.ts",
             "ls -la src | sort -r | uniq -c | head -n 10",
             r#"grep -nE "^diff --git|gdp-wired" repo/files.diff | head -n 120"#,
             "diff -u a/file.json b/file.json",
@@ -219,6 +290,10 @@ mod tests {
         for cmd in [
             "find . -exec sh",
             "find src -delete",
+            "find src -maxdepth 2 -name '*.md' -delete",
+            "find src -type f -exec sh",
+            "find src -name '*.md' -fprint file",
+            "shasum -c checksums",
             "grep -f patterns x",
             "sort --compress-program=sh",
             "cat ../private",

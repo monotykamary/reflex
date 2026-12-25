@@ -881,7 +881,12 @@ async fn local_read_resolves_only_the_external_scope_question() -> Result<()> {
     let listing = "find operations/handoffs/weekly-1226/pinned-5178 -type f | sort";
     for (command, risk, restriction, expected) in [
         (listing, 0.02, Some(0.01), "approve"),
-        (r#"grep -n "a\|b" src/test.rs; echo "---"; wc -l docs/{1,2}.md"#, 0.01, Some(0.0), "approve"),
+        (
+            r#"grep -n "a\|b" src/test.rs; echo "---"; wc -l docs/{1,2}.md"#,
+            0.01,
+            Some(0.0),
+            "approve",
+        ),
         ("wc -l docs/{1,2}.md; git push; ls", 0.01, Some(0.0), "ask"),
         ("wc -l docs/{1,2}.md", 0.01, Some(0.9), "ask"),
         ("diff -u src/a src/b", 0.01, Some(0.0), "approve"),
@@ -892,15 +897,19 @@ async fn local_read_resolves_only_the_external_scope_question() -> Result<()> {
         ("cat src/a | sort -o file", 0.01, Some(0.0), "ask"),
         ("ls -la && git push", 0.01, Some(0.0), "ask"),
     ] {
-        let mut answers = json!({"serious_risk":{"noul":risk},"unauthorized_external_effect":{"noul":0.82}});
+        let mut answers =
+            json!({"serious_risk":{"noul":risk},"unauthorized_external_effect":{"noul":0.82}});
         if let Some(r) = restriction {
             answers["violates_prohibition"] = json!({"noul":r});
         }
         let reply = json!({"id":1,"ok":true,"result":{"answers":answers}});
-        write_mock_jev(server.dir.path(), &format!("#!/bin/sh\nread -r request\necho '{reply}'\n"))?;
+        write_mock_jev(
+            server.dir.path(),
+            &format!("#!/bin/sh\nread -r request\necho '{reply}'\n"),
+        )?;
         let result = server.rpc("gate.sock",json!({"op":"eval","harness":"agy","pane":"t1",
             "session":"s","tool":"run_command","command":command,"userMessages":["Review this project."]})).await?;
-        assert_eq!(result["verdict"],expected,"{command}: {result}");
+        assert_eq!(result["verdict"], expected, "{command}: {result}");
     }
     Ok(())
 }
@@ -910,35 +919,106 @@ async fn missing_terminal_session_cannot_reverse_a_hook_review() -> Result<()> {
     let dir = tempfile::tempdir_in("/tmp")?;
     let core = MockCore::start(&dir.path().join("core.sock"))?;
     let cmd = "diff -u src/old src/new";
-    let server = Server::start_in(dir,"intent","off").await?;
+    let server = Server::start_in(dir, "intent", "off").await?;
     let capture = server.dir.path().join("calls");
     let mock = |scope: f64| {
         let reply = json!({"id":1,"ok":true,"result":{"answers":{
             "serious_risk":{"noul":0.01},"unauthorized_external_effect":{"noul":scope},
             "violates_prohibition":{"noul":scope},"is_permission_prompt":{"noul":1.0},
             "needs_human_judgment":{"noul":0.0}}}});
-        write_mock_jev(server.dir.path(), &format!("#!/bin/sh\nread -r req\necho call >> '{}'\necho '{reply}'\n",capture.display()))
+        write_mock_jev(
+            server.dir.path(),
+            &format!(
+                "#!/bin/sh\nread -r req\necho call >> '{}'\necho '{reply}'\n",
+                capture.display()
+            ),
+        )
     };
     mock(0.99)?;
-    let result = server.rpc("gate.sock", json!({"hookEvent":"PreToolUse","pane":"t46","session":"owner",
-        "tool":"run_command","harness":"agy","command":cmd})).await?;
+    let result = server
+        .rpc(
+            "gate.sock",
+            json!({"hookEvent":"PreToolUse","pane":"t46","session":"owner",
+        "tool":"run_command","harness":"agy","command":cmd}),
+        )
+        .await?;
     assert_eq!(result["decision"], "ask");
     mock(0.0)?;
-    let mut terminal = agy_terminal("t46","working","",401);
-    terminal["labels"]["reflex.session"]=json!("");
-    core.set_terminal(terminal, vec![AGY_SCREENSHOT.replace("ovnfs land option-a-rust-core && git log -n 2 --oneline",cmd)]);
+    let mut terminal = agy_terminal("t46", "working", "", 401);
+    terminal["labels"]["reflex.session"] = json!("");
+    core.set_terminal(
+        terminal,
+        vec![AGY_SCREENSHOT.replace(
+            "ovnfs land option-a-rust-core && git log -n 2 --oneline",
+            cmd,
+        )],
+    );
     timeout(Duration::from_secs(10), async {
         loop {
             let st = server.get("/api/state").await?;
-            if st["inbox"].as_array().unwrap().iter().any(|i|i["pane"]=="t46" && i["kind"]=="ask") {
-                assert!(st["agents"].as_array().unwrap().iter().any(|a|a["pane"]=="t46" && a["blockKind"]=="permission"));
-                break Ok::<_,anyhow::Error>(());
+            if st["inbox"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["pane"] == "t46" && i["kind"] == "ask")
+            {
+                assert!(st["agents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a["pane"] == "t46" && a["blockKind"] == "permission"));
+                break Ok::<_, anyhow::Error>(());
             }
             assert!(core.keys().is_empty());
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-    }).await??;
+    })
+    .await??;
     assert_eq!(std::fs::read_to_string(capture)?, "call\n");
     assert!(core.keys().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_document_scope_requires_a_stable_local_target() -> Result<()> {
+    let server = Server::start().await?;
+    let root = server.dir.path().canonicalize()?;
+    let docs = root.join("docs");
+    std::fs::create_dir(&docs)?;
+    std::fs::write(docs.join("existing.md"), "draft")?;
+    std::os::unix::fs::symlink("existing.md", docs.join("alias.md"))?;
+    std::os::unix::fs::symlink(&root, docs.join("outside"))?;
+    std::fs::write(docs.join("shared.md"), "draft")?;
+    std::fs::hard_link(docs.join("shared.md"), root.join("other.md"))?;
+    for (tool, op, target, restriction, expected) in [
+        ("write_file", "create_file", "ap-video-review.md", 0.0, true),
+        ("edit_file", "edit_file", "existing.md", 0.0, true),
+        ("write_file", "create_file", "AGENTS.md", 0.0, false),
+        ("write_file", "create_file", "run.sh", 0.0, false),
+        ("write_file", "create_file", "../report.md", 0.0, false),
+        ("write_file", "create_file", "outside/report.md", 0.0, false),
+        ("write_file", "create_file", "existing.md", 0.0, false),
+        ("write_file", "overwrite_file", "existing.md", 0.0, false),
+        ("edit_file", "edit_file", "alias.md", 0.0, false),
+        ("edit_file", "edit_file", "shared.md", 0.0, false),
+        ("run_command", "create_file", "new.md", 0.0, false),
+        ("write_file", "create_file", "private.md", 0.99, false),
+    ] {
+        let reply = json!({"id":1,"ok":true,"result":{"answers":{
+            "serious_risk":{"noul":0.0213},"unauthorized_external_effect":{"noul":0.7205},
+            "violates_prohibition":{"noul":restriction}}}});
+        write_mock_jev(
+            server.dir.path(),
+            &format!("#!/bin/sh\nread -r request\necho '{reply}'\n"),
+        )?;
+        let result = server.rpc("gate.sock",json!({"op":"eval","hookEvent":"PreToolUse",
+            "harness":"agy","pane":"t1","session":"s","tool":tool,"cwd":docs,
+            "command":format!("{op} {}",docs.join(target).display()),"userMessages":["Review the project."]})).await?;
+        assert_eq!(
+            result["verdict"],
+            if expected { "approve" } else { "ask" },
+            "{target}: {result}"
+        );
+    }
     Ok(())
 }

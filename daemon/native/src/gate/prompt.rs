@@ -23,6 +23,12 @@ pub(super) struct Prompt {
 // Resolve only an explicitly named, absent workspace file. Reject symlink
 // parents and dangling links, and repeat the check after the model call.
 async fn new_file(cwd: &str, target: &str) -> Option<PathBuf> {
+    let expected = workspace_target(cwd, target).await?;
+    (fs::symlink_metadata(&expected).await.err()?.kind() == std::io::ErrorKind::NotFound)
+        .then_some(expected)
+}
+
+pub(super) async fn workspace_target(cwd: &str, target: &str) -> Option<PathBuf> {
     let root = Path::new(cwd);
     if !root.is_absolute()
         || root.parent().is_none()
@@ -49,8 +55,7 @@ async fn new_file(cwd: &str, target: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    (fs::symlink_metadata(&file).await.err()?.kind() == std::io::ErrorKind::NotFound)
-        .then(|| expected.join(rel))
+    Some(expected.join(rel))
 }
 
 fn edit_heading(line: &str) -> Option<(&'static str, &str)> {
