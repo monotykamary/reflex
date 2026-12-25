@@ -116,6 +116,19 @@ pub(super) fn bind_mentions(p: &mut Value, agents: &[Value]) {
     }
 }
 
+// Repair stored routing from old peers without changing identity, read
+// state, ordering timestamps, snoozes or closed threads.
+pub(super) fn restore_direct(p: &mut Value) {
+    if p["userUrgency"] == "ignore" && p["status"] == "open"
+        && list(p, "mentions").iter().any(|m| m.as_str().is_some_and(user_alias))
+        && route(p, "user", &Value::Null, None) == Some("urgent")
+    {
+        p["userUrgency"] = json!("urgent");
+        p["userScore"] = json!(20000);
+        p["userReason"] = json!("explicit audience");
+    }
+}
+
 pub(super) fn route(p: &Value, pane: &str, a: &Value, score: Option<u32>) -> Option<&'static str> {
     let mentions = list(p, "mentions");
     let user = pane == "user";
@@ -144,8 +157,11 @@ pub(super) fn route(p: &Value, pane: &str, a: &Value, score: Option<u32>) -> Opt
         );
     let r = FeedRoute::run(&FeedRouteInput {
         open: p["status"] == "open",
-        author: p["authorPane"] == pane
-            || (user && s(p, "authorPane").is_empty() && p["authorKind"] == "user"),
+        // A pane-less CLI post defaults to "user". An explicit human
+        // destination takes precedence over that fallback, even over SSH.
+        author: !(user && direct)
+            && (p["authorPane"] == pane
+                || (user && s(p, "authorPane").is_empty() && p["authorKind"] == "user")),
         direct,
         broadcast,
         relevant,
@@ -520,6 +536,7 @@ impl State {
                 if s(&p, "originHost") == self.host {
                     continue;
                 }
+                restore_direct(&mut p);
                 self.data["posts"].as_array_mut().unwrap().push(p)
             }
             merged += 1
@@ -1044,5 +1061,30 @@ async fn terminal_response_and_stale_slide_position() -> Result<()> {
     let p = f.api("", &json!({"op":"show","id":id})).await?;
     assert_eq!(p["post"]["resolvedBy"], "terminal");
     assert_eq!(p["post"]["replies"][1]["via"], "terminal");
+    Ok(())
+}
+
+#[tokio::test]
+async fn pane_less_direct_posts_survive_reload_and_sync() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let old = json!({"id":"old","authorKind":"user","authorPane":"","mentions":["user"],"status":"open","userUrgency":"ignore","media":[],"replies":[]});
+    fs::write(d.path().join("feed.json"),json!({"posts":[old]}).to_string()).await?;
+    let feed = Feed::new(d.path(),"").await?;
+    let mut st = feed.state.lock().await;
+    assert!(active(&st.posts()[0],now()));
+    let mut peer = old.clone();
+    peer["id"] = json!("peer");
+    st.sync(&json!({"fromHost":"other.local","toName":"mac","posts":[peer]}))?;
+    assert_eq!(st.summary(now())["urgent"],2);
+    for alias in ["user","me","owner","human"] {
+        let p = st.post(&json!({"title":"Review","mentions":[alias]}))?;
+        assert_eq!(p["post"]["userUrgency"],"urgent");
+    }
+    for audience in [json!([]),json!(["t2"])] {
+        let mut p=old.clone();
+        p["mentions"]=audience;
+        restore_direct(&mut p);
+        assert!(!active(&p,now()));
+    }
     Ok(())
 }

@@ -169,7 +169,9 @@ impl Feed {
             }
             Err(e) => return Err(e.into()),
         };
-        ensure!(store["posts"].is_array(), "invalid feed store");
+        for post in store["posts"].as_array_mut().ok_or_else(|| anyhow!("invalid feed store"))? {
+            posts::restore_direct(post);
+        }
         if !store["prefs"].is_object() {
             store["prefs"] = json!({"rules":"","likedExamples":[],"dismissedExamples":[]})
         }

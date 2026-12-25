@@ -91,7 +91,7 @@ async fn remote(core: &str, machine: &str, args: Value) -> Result<Vec<u8>> {
     let r = terminal::rpc(
         core,
         "machine.exec",
-        json!({"on":machine,"argv":args,"timeout":"30"}),
+        json!({"on":machine,"argv":args,"timeout":30}),
     )
     .await?;
     ensure!(r["code"] == 0, "remote media unavailable");
@@ -278,4 +278,26 @@ fn byte_ranges() {
     assert!(range("bytes=9-", 9).is_err());
     assert_eq!(range("bytes=0-100", 9).unwrap(), Some((0, 9)));
     assert_eq!(range("bytes=0-1,4-6", 9).unwrap(), None)
+}
+
+#[tokio::test]
+async fn remote_media_uses_numeric_exec_timeout() -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("core.sock");
+    let server = tokio::net::UnixListener::bind(&path)?;
+    let mock = tokio::spawn(async move {
+        let (mut conn, _) = server.accept().await.unwrap();
+        let mut line = String::new();
+        BufReader::new(&mut conn).read_line(&mut line).await.unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["method"], "machine.exec");
+        assert_eq!(request["params"]["timeout"], 30);
+        let reply = json!({"result":{"code":0,"stdout":STANDARD.encode("4096:1:2")}});
+        conn.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+    });
+    let result = stat(path.to_str().unwrap(), "mini", "/clip.mp4").await;
+    mock.await?;
+    assert_eq!(result?, "4096:1:2");
+    Ok(())
 }

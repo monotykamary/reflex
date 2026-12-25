@@ -258,7 +258,7 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
     let target = text(b, "machine");
     if path == "/api/profiles" && !target.is_empty() {
         use base64::{engine::general_purpose::STANDARD, Engine};
-        let r=terminal::rpc(&cfg.core,"machine.exec",json!({"on":target,"argv":["sh","-c","PATH=$HOME/.local/bin:$PATH reflex profile ls"],"timeout":"10"})).await?;
+        let r=terminal::rpc(&cfg.core,"machine.exec",json!({"on":target,"argv":["sh","-c","PATH=$HOME/.local/bin:$PATH reflex profile ls"],"timeout":10})).await?;
         ensure!(r["code"] == 0, "profile listing failed");
         let data = String::from_utf8(STANDARD.decode(text(&r, "stdout"))?)?;
         let names: Vec<_> = data

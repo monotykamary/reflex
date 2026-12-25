@@ -529,7 +529,10 @@ mod tests {
             ] {
                 f.turn_end(&mut server, &wrong).await?;
             }
-            client.write_all(b"+").await?;
+            // Only adapters that receive a payload write an acknowledgement.
+            if !matches!(*kind, "codex" | "claude") {
+                client.write_all(b"+").await?;
+            }
             f.turn_end(&mut server, &q).await?;
             drop(server);
             let mut response = String::new();
