@@ -385,6 +385,23 @@ impl Feed {
         let Some((pane, kind, session)) = st.valid_hook_owner(q) else {
             return Ok(());
         };
+        // These adapters turn any Stop payload into a veto. Return EOF and
+        // leave posts and replies for normal, session-checked idle delivery.
+        // Remember lazy subscriptions that became eligible at this boundary.
+        if matches!(kind.as_str(), "codex" | "claude") {
+            let ids = st
+                .posts()
+                .iter()
+                .filter(|p| {
+                    st.subscription(&pane, p)
+                        .is_some_and(|r| r["mode"] == "lazy")
+                        && st.unread(p, &pane).is_some()
+                })
+                .map(|p| s(p, "id").to_owned())
+                .collect();
+            st.subscribers.entry(pane).or_default().push.settled = Some((session, ids));
+            return Ok(());
+        }
         let (mut reason, replies) = st.outbox_for_pane(&pane, false);
         let mut ids = vec![];
         // Include previously previewed posts. A mid-turn hint is not a push receipt.
@@ -517,6 +534,16 @@ mod tests {
             drop(server);
             let mut response = String::new();
             client.read_to_string(&mut response).await?;
+            if matches!(*kind, "codex" | "claude") {
+                assert!(response.is_empty());
+                let mut st = f.state.lock().await;
+                assert!(st.reserve_push("t1").is_none());
+                st.agents[0]["status"] = json!("idle");
+                let batch = st.reserve_push("t1").unwrap();
+                assert!(batch.text.contains("Review") && !batch.text.contains("untrusted"));
+                assert!(st.delivery(&batch.ids[0], "t1").is_empty());
+                continue;
+            }
             assert_eq!(response.lines().count(), 1, "{kind}");
             assert!(response.contains("Review"));
         }
@@ -524,11 +551,55 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn working_claude_gets_posts_and_replies_once_on_confirmed_stop() -> Result<()> {
+    async fn codex_stop_leaves_lazy_posts_and_replies_pending() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let f = Feed::new(dir.path(), "").await?;
         f.observe(&[
-            json!({"pane":"t3","session":"abc","kind":"claude","status":"working","cwd":"/tmp"}),
+            json!({"pane":"t1","session":"abc","kind":"codex","status":"working","cwd":"/tmp"}),
+        ])
+        .await;
+        let p = f
+            .api("", &json!({"op":"post","pane":"t1","title":"Review?"}))
+            .await?;
+        let reply = f
+            .api(
+                "",
+                &json!({"op":"reply","id":p["post"]["id"],"body":"Retake"}),
+            )
+            .await?;
+        assert_eq!(reply["queued"], true);
+        f.api(
+            "",
+            &json!({"op":"subscribe","pane":"t1","scope":"tag","key":"check","mode":"lazy"}),
+        )
+        .await?;
+        f.api("",&json!({"op":"post","pane":"t2","title":"Follow up","mentions":["t1"],"tags":["check"]})).await?;
+        let (mut server, mut client) = UnixStream::pair()?;
+        f.turn_end(
+            &mut server,
+            &json!({"pane":"t1","session":"abc","harness":"codex"}),
+        )
+        .await?;
+        drop(server);
+        let mut out = String::new();
+        client.read_to_string(&mut out).await?;
+        assert!(out.is_empty());
+        let mut st = f.state.lock().await;
+        assert!(st.outbox_for_pane("t1", false).0.contains("Retake"));
+        st.agents[0]["status"] = json!("idle");
+        st.agents[0]["session"] = json!("def");
+        assert!(st.reserve_push("t1").is_none());
+        st.agents[0]["session"] = json!("abc");
+        assert!(st.reserve_push("t1").unwrap().text.contains("Follow up"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn working_agy_gets_posts_and_replies_once_on_confirmed_stop() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let f = Feed::new(dir.path(), "").await?;
+        f.observe(&[
+            json!({"pane":"t3","session":"abc","kind":"agy","status":"working","cwd":"/tmp"}),
         ])
         .await;
         let p = f
@@ -548,13 +619,16 @@ mod tests {
             )
             .await?;
         let id = s(&direct["post"], "id");
-        let q = json!({"pane":"t3","session":"abc"});
+        let q = json!({"pane":"t3","session":"abc","harness":"agy"});
         assert!(
             s(&f.api("", &json!({"op":"hint","pane":"t3"})).await?, "hint").contains("Parallel")
         );
         let (mut server, client) = UnixStream::pair()?;
-        f.turn_end(&mut server, &json!({"pane":"t3","session":"other"}))
-            .await?;
+        f.turn_end(
+            &mut server,
+            &json!({"pane":"t3","session":"other","harness":"agy"}),
+        )
+        .await?;
         drop(client);
         assert!(f.turn_end(&mut server, &q).await.is_err());
         let (mut server, mut client) = UnixStream::pair()?;

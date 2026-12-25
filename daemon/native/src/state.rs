@@ -83,6 +83,12 @@ fn find<'a>(agents: &'a [Value], pane: &str) -> Option<&'a Value> {
     agents.iter().find(|a| a["pane"] == pane)
 }
 use crate::gate::menu_options as menu;
+fn follow_up(a: &Value) -> Option<(String, Vec<Value>)> {
+    if a["kind"] != "codex" || !matches!(text(a, "status"), "working" | "blocked") {
+        return None;
+    }
+    crate::gate::codex_question(text(a, "screen"), text(a, "pane"))
+}
 impl Model {
     fn time(&self) -> u64 {
         self.started.map_or(0, |s| s.elapsed().as_millis() as u64)
@@ -108,7 +114,7 @@ impl Model {
                 question: i["kind"] == "ask",
                 completion: i["kind"] == "ready",
                 present: here.is_some(),
-                blocked: here.is_some_and(|a| a["status"] == "blocked"),
+                blocked: here.is_some_and(|a| a["status"] == "blocked" || follow_up(a).is_some()),
                 working: here.is_some_and(|a| a["status"] == "working"),
             })
             .keep
@@ -117,9 +123,30 @@ impl Model {
             let pane = text(a, "pane");
             let screen = text(a, "screen");
             let prior = find(&self.agents, pane);
+            if let Some((body, options)) = follow_up(a) {
+                if prior.is_some_and(|p| p["session"] == a["session"])
+                    && self.inbox.iter().any(|i| {
+                        i["pane"] == pane
+                            && i["kind"] == "ask"
+                            && i["body"] == body
+                            && i["options"].as_array() == Some(&options)
+                    })
+                {
+                    continue;
+                }
+                self.inbox
+                    .retain(|i| i["pane"] != pane || i["kind"] != "ask");
+                let agent = format!(
+                    "codex · {}",
+                    text(a, "cwd").rsplit('/').next().unwrap_or_default()
+                );
+                self.post(json!({"kind":"ask","pane":pane,"agent":agent,"title":"needs you","body":body,"options":options, "followUp":true}));
+                continue;
+            }
             let options = menu(screen, pane);
             let same = prior.is_some_and(|p| {
-                p["status"] == "blocked"
+                follow_up(p).is_none()
+                    && p["status"] == "blocked"
                     && p["seq"] == a["seq"]
                     && p["session"] == a["session"]
                     && (p["screen"] == a["screen"]
@@ -325,12 +352,21 @@ async fn execute(app: &App, d: &Value) -> Result<String> {
             .await?;
             let expected = text(a, "expectedQuestion");
             let live = text(&raw, "text");
-            ensure!(
-                !expected.is_empty()
-                    && (live.trim_end().ends_with(expected.trim_end())
-                        || crate::gate::same_prompt(expected, live, text(a, "pane"))),
-                "question changed; open the terminal"
-            );
+            if a["followUp"] == true {
+                ensure!(
+                    crate::gate::codex_question(live, text(a, "pane"))
+                        .is_some_and(|(body, opts)| body == expected
+                            && opts.iter().any(|o| o["action"]["key"] == a["key"])),
+                    "question changed; open the terminal"
+                );
+            } else {
+                ensure!(
+                    !expected.is_empty()
+                        && (live.trim_end().ends_with(expected.trim_end())
+                            || crate::gate::same_prompt(expected, live, text(a, "pane"))),
+                    "question changed; open the terminal"
+                );
+            }
             "/api/keys"
         }
         _ => bail!("unknown action"),
@@ -517,6 +553,9 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
             let mut action = opt["action"].clone();
             if action["type"] == "press" {
                 action["expectedQuestion"] = i["body"].clone();
+                if i["followUp"] == true {
+                    action["followUp"] = json!(true);
+                }
             }
             let d = s.enqueue(action, label.clone(), item, app.cfg.undo);
             drop(s);
@@ -644,6 +683,50 @@ mod tests {
         s.enqueue(json!({}), "y".into(), 42, 0);
         s.drain(a["id"].as_u64());
         assert!(s.drain(None).is_empty());
+    }
+    #[test]
+    fn codex_followups_survive_work_and_expire_on_change() {
+        let mut m = Model::default();
+        let queue="• Queued follow-up inputs\n? 2 questions · 12s\n⇧← to answer\n› Ask Codex\n? for shortcuts";
+        let question="• Working (5m 34s • esc to interrupt)\n• Queued follow-up inputs\n\nDo you authorize\npublication?\n\n› 1. Scoped actions only\n  2. Preparation only\n  3. Other\n\nenter submit   ^] skip   ⇧⇥ main prompt";
+        let agent = |screen: &str| json!({"pane":"t1","kind":"codex","status":"working","session":"abc","screen":screen});
+        m.polled(vec![agent(queue)]);
+        assert_eq!(m.inbox[0]["options"][0]["action"]["key"], "shift-left");
+        let id = m.inbox[0]["id"].clone();
+        m.polled(vec![agent(&queue.replace("12s", "1m 3s"))]);
+        assert_eq!(m.inbox[0]["id"], id);
+        m.polled(vec![agent(question)]);
+        assert_eq!(m.inbox.len(), 1);
+        assert_eq!(m.agents[0]["status"], "working");
+        let first = m.inbox[0].clone();
+        assert_ne!(first["id"], id);
+        assert!(text(&first, "body").starts_with("Do you authorize publication?"));
+        assert_eq!(first["options"][1]["action"]["key"], "2");
+        m.polled(vec![agent(
+            &question
+                .replace("34s", "35s")
+                .replace("› 1.", "  1.")
+                .replace("  2.", "› 2."),
+        )]);
+        assert_eq!(m.inbox[0], first);
+        m.polled(vec![agent(
+            &question.replace("publication", "a new action"),
+        )]);
+        assert_ne!(m.inbox[0]["id"], first["id"]);
+        for historical in [
+            question.replace("›", " "),
+            question.replace("submit", "cancel"),
+            format!("{question}\n› composer"),
+            queue.replace("⇧←", "⇧→"),
+        ] {
+            m.polled(vec![agent(&historical)]);
+            assert!(m.inbox.is_empty());
+        }
+        m.polled(vec![agent(question)]);
+        let mut idle = agent("");
+        idle["status"] = json!("idle");
+        m.polled(vec![idle]);
+        assert_eq!(m.inbox[0]["kind"], "ready");
     }
     #[test]
     fn repeat_menu_keeps_one_card_but_new_turn_invalidates_old_click() {

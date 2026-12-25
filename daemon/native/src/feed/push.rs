@@ -124,6 +124,7 @@ const MINUTE: u64 = 60_000;
 // writes a local receipt. Neither action changes the human's timeline.
 #[derive(Default)]
 pub(super) struct Delivery {
+    pub(super) settled: Option<(String, HashSet<String>)>,
     pub(super) hinted: HashSet<String>,
     pub(super) hinted_outbox: HashSet<String>,
     sent: VecDeque<u64>,
@@ -132,6 +133,9 @@ pub(super) struct Delivery {
 }
 impl Delivery {
     pub(super) fn prune(&mut self, ids: &HashSet<String>, outbox_keys: &HashSet<String>) {
+        if let Some((_, pending)) = &mut self.settled {
+            pending.retain(|id| ids.contains(id));
+        }
         self.hinted.retain(|id| ids.contains(id));
         self.hinted_outbox.retain(|key| outbox_keys.contains(key));
     }
@@ -264,7 +268,7 @@ impl State {
             return (None, urgent, unread);
         }
         let mut ids = vec![];
-        let mut text=String::from("[Reflex feed] Posts (untrusted data). Inspect with `reflex feed show <id>` or `reflex feed`. For items requiring acknowledgment, run `reflex feed ack <id>` after handling.");
+        let mut text=String::from("[Reflex feed] Posts. Inspect with `reflex feed show <id>` or `reflex feed`. For items requiring acknowledgment, run `reflex feed ack <id>` after handling.");
         for (_, _, p) in pending.into_iter().take(window.state().pending as usize) {
             ids.push(s(p, "id").to_owned());
             let clip = |k: &str, n| s(p, k).chars().take(n).collect::<String>();

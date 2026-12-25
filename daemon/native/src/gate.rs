@@ -411,7 +411,7 @@ impl Gate {
 
 pub(crate) use decision::start_key_reader;
 pub use decision::{decide, decision_wire, supports_images};
-pub use prompt::{menu_options, same_prompt};
+pub use prompt::{codex_question, menu_options, same_prompt};
 
 impl Gate {
     pub async fn desktop_allowed(&self, pane: &str) -> bool {

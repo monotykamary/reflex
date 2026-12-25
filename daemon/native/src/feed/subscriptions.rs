@@ -67,7 +67,15 @@ impl State {
         };
         match s(rule, "mode") {
             "eager" => true,
-            "lazy" => hook,
+            "lazy" => {
+                hook || self
+                    .subscribers
+                    .get(pane)
+                    .and_then(|sub| sub.push.settled.as_ref())
+                    .is_some_and(|(session, ids)| {
+                        self.agent(pane)["session"] == *session && ids.contains(s(p, "id"))
+                    })
+            }
             "digest" => {
                 // Fixed windows anchored at subscription time. A late poll
                 // drains completed windows without including the current one.

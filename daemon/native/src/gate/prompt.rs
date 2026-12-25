@@ -179,6 +179,9 @@ impl Prompt {
 
     pub(super) fn parse(agent: &Value) -> Option<Self> {
         let screen = s(agent, "screen");
+        if agent["kind"] == "codex" && codex_question(screen, s(agent, "pane")).is_some() {
+            return None;
+        }
         let lines: Vec<_> = screen
             .lines()
             .map(str::trim)
@@ -541,7 +544,9 @@ impl Gate {
                 }
                 let kind = s(a, "kind");
                 let pane = s(a, "pane");
-                if focused_permission(kind, &screen, pane) {
+                if kind == "codex" && codex_question(&screen, pane).is_some() {
+                    a["screen"] = json!(screen);
+                } else if focused_permission(kind, &screen, pane) {
                     a["status"] = json!("blocked");
                     a["blockKind"] = json!("permission");
                     a["screen"] = json!(screen);
@@ -1424,6 +1429,84 @@ pub fn focused_permission(kind: &str, screen: &str, pane: &str) -> bool {
         }
         _ => false,
     }
+}
+
+// Codex can keep working while a follow-up waits. Only a live footer
+// distinguishes these menus from numbered lists in the transcript.
+pub fn codex_question(screen: &str, pane: &str) -> Option<(String, Vec<Value>)> {
+    use std::sync::LazyLock;
+    static COUNT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^\? ([1-9]\d*) questions?(?: · (?:\d+[hms] ?)+)?$").unwrap()
+    });
+    static FOOTER: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+        r"(?i)^enter submit .*?\bskip\b.*? (?:main prompt|prev question)(?: \S+ (?:next question|queued messages))?$").unwrap()
+    });
+    if !screen.contains("submit") && !screen.contains("⇧← to answer") {
+        return None;
+    }
+    let rows: Vec<_> = screen.trim_end().lines().map(str::trim).collect();
+    let compact: Vec<_> = rows.iter().copied().filter(|r| !r.is_empty()).collect();
+    if let Some(at) = compact
+        .iter()
+        .rposition(|r| *r == "• Queued follow-up inputs")
+    {
+        let tail = &compact[at..];
+        if (4..=9).contains(&tail.len())
+            && tail[2] == "⇧← to answer"
+            && (tail[3] == "›" || tail[3].starts_with("› "))
+            && !tail[4..]
+                .iter()
+                .any(|r| r.starts_with('›') || r.contains("submit"))
+        {
+            let count = COUNT.captures(tail[1])?;
+            let body = if &count[1] == "1" {
+                "Codex has a question for you.".into()
+            } else {
+                format!("Codex has {} questions for you.", &count[1])
+            };
+            return Some((
+                body,
+                vec![
+                    json!({"key":"r","label":"Review questions","action":{"type":"press","key":"shift-left","pane":pane}}),
+                ],
+            ));
+        }
+    }
+    let end = rows.iter().rposition(|r| r.ends_with(". Other"))?;
+    let footer = rows[end + 1..]
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !FOOTER.is_match(&footer) {
+        return None;
+    }
+    let first = rows[..end].iter().rposition(|r| {
+        r.trim_start_matches(['›', '❯'])
+            .trim_start()
+            .starts_with("1. ")
+    })?;
+    let options = menu_options(&rows[first..].join("\n"), pane);
+    if options.len() < 2 || options.last()?["label"] != "Other" {
+        return None;
+    }
+    let mut title = rows[..first]
+        .iter()
+        .rev()
+        .skip_while(|r| r.is_empty())
+        .take_while(|r| !r.is_empty() && **r != "• Queued follow-up inputs")
+        .copied()
+        .collect::<Vec<_>>();
+    if title.is_empty() {
+        return None;
+    }
+    title.reverse();
+    let mut body = title.join(" ");
+    for opt in &options {
+        body.push_str(&format!("\n{}. {}", s(opt, "key"), s(opt, "label")));
+    }
+    Some((body, options))
 }
 
 pub fn focused_question(screen: &str, pane: &str) -> bool {

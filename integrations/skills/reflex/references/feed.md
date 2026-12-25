@@ -73,8 +73,9 @@ for a reply from the recipient. A delivery receipt confirms a handoff to the
 terminal or hook and cannot establish that the agent acted on it.
 
 Reflex can deliver queued replies and urgent post titles at a foreground
-turn boundary while background work continues. Claude, Codex and agy use
-Stop hooks. Pi and Pi Fabric use agent_before_settle, Amp uses agent.end,
+turn boundary while background work continues. Claude and Codex finish
+their turns normally and receive pending posts and replies when idle.
+AGY uses a Stop hook. Pi and Pi Fabric use agent_before_settle, Amp uses agent.end,
 and OpenCode submits a follow-up on session.idle. These integrations need
 the local feed socket and installed gate hooks. Terminal delivery remains
 available when the integration cannot accept a message.
