@@ -480,7 +480,7 @@ impl Pane {
                 && (session.is_empty() || owner == session)
                 && at.saturating_sub(*when) < 90_000
                 && (cmd == &prompt.command
-                    || (prompt.tool == "permission"
+                    || (matches!(prompt.tool, "Bash" | "permission")
                         && cmd.bytes().filter(compact).eq(prompt.command.bytes().filter(compact)))
                     || file.is_some_and(|(op, path)| {
                         let Some((hook, target)) = cmd.split_once(' ') else { return false };
@@ -1388,7 +1388,7 @@ mod tests {
     fn agy_soft_wrap_can_only_preserve_review() {
         let mut pane = Pane::default();
         let mut p = Prompt::parse(&menu()).unwrap();
-        p.tool = "permission".into();
+        p.tool = "Bash";
         p.command = "wc -l src/test -parity.rs".into();
         pane.decisions.push_front(("root".into(), "wc -l src/test-parity.rs".into(), 1, "ask".into()));
         assert!(pane.hook_review("", &p, 2, "agy"));

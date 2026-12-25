@@ -201,7 +201,9 @@ fn reconstruct_command(cmd_lines: &[&str], rule_width: usize) -> String {
 
 fn command_clipped(cmd: &str) -> bool {
     cmd.is_empty()
-        || cmd.contains('…')
+        || cmd.contains(['…', '⋯'])
+        || cmd.to_ascii_lowercase().contains("lines hidden")
+        || cmd.to_ascii_lowercase().contains("line hidden")
         || cmd.contains("...")
         || cmd.to_ascii_lowercase().contains("more line")
         || cmd.chars().any(|c| c != '\n' && c.is_control())
@@ -704,6 +706,10 @@ esc to cancel                 Gemini Neon · high · 1 subagent · /agents · �
         assert!(m.run && !m.edit && m.focused && m.choices && !m.clipped && m.has_footer);
         assert!(focused_permission(screen, "p1"));
 
+        for omission in ["⋯ (15 lines hidden)", "(1 line hidden)", "… (2 lines hidden)"] {
+            let hidden = screen.replace(&m.command, &format!("python3 -c 'x = 1\n{omission}"));
+            assert!(parse(&hidden, "p1").unwrap().clipped);
+        }
         // Spinner and subagent counter ticks keep the active prompt identical.
         let ticked = screen
             .replace("○ Running", "● Running")
