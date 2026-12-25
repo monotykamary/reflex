@@ -525,7 +525,18 @@ async fn context(b: &Value, dry: bool, messages: Vec<String>) -> (Turns, Vec<Str
                 })
         }
     });
-    if matching && path.is_file() {
+    if matching && path.is_file() && kind == "codex" {
+        let session = session.to_owned();
+        if let Ok(Ok(verified)) = tokio::task::spawn_blocking(move || {
+            super::transcript::codex_turns(&session, std::fs::File::open(path)?)
+        })
+        .await
+        {
+            if !verified.messages.is_empty() {
+                turns = verified;
+            }
+        }
+    } else if matching && path.is_file() {
         if let Ok(mut file) = fs::File::open(path).await {
             use tokio::io::AsyncSeekExt;
             let size = file.metadata().await.map(|m| m.len()).unwrap_or(0);

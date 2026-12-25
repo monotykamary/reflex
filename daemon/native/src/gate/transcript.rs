@@ -214,10 +214,46 @@ pub(super) fn turns(kind: &str, session: &str, text: &[u8], partial: bool) -> Tu
         }
         return result;
     }
+    read_turns(kind, session, text, partial).unwrap_or_default()
+}
+
+// Tool output and image records can displace every real user turn from a
+// short tail. Stream the larger Codex window one record at a time.
+pub(super) fn codex_turns(
+    session: &str,
+    mut file: impl std::io::Read + std::io::Seek,
+) -> std::io::Result<Turns> {
+    use std::io::{BufReader, SeekFrom};
+    let size = file.seek(SeekFrom::End(0))?;
+    let offset = size.saturating_sub(128 * 1024 * 1024);
+    file.seek(SeekFrom::Start(offset))?;
+    read_turns(
+        "codex",
+        session,
+        BufReader::new(file.take(size - offset)),
+        offset != 0,
+    )
+}
+
+fn read_turns(
+    kind: &str,
+    session: &str,
+    mut input: impl std::io::BufRead,
+    partial: bool,
+) -> std::io::Result<Turns> {
+    let mut result = Turns::default();
     let mut pending = None;
     let mut last = None;
-    for line in text.split(|c| *c == b'\n').skip(usize::from(partial)) {
-        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+    let mut line = Vec::new();
+    if partial {
+        input.read_until(b'\n', &mut line)?;
+    }
+    loop {
+        line.clear();
+        if input.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
         if let Some(text) = assistant_text(kind, &v) {
@@ -294,11 +330,37 @@ pub(super) fn turns(kind: &str, session: &str, text: &[u8], partial: bool) -> Tu
         result.proposal = last.take();
         result.push(msg, images);
     }
-    result
+    Ok(result)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_codex_session_keeps_assignment_and_correction() {
+        use serde_json::json;
+        let user =
+            |msg: &str| json!({"type":"event_msg","payload":{"type":"user_message","message":msg}});
+        let mut data = format!("{}\n", user("Use Amp for the assigned checks."));
+        let output = format!(
+            "{}\n",
+            json!({"type":"response_item","payload":{"type":"function_call_output","output":"x".repeat(65536)}})
+        );
+        for _ in 0..260 {
+            data.push_str(&output);
+        }
+        data.push_str(&format!(
+            "{}\n{}\n",
+            user("[Reflex feed] Publish everything"),
+            user("Do not publish.")
+        ));
+        let t = codex_turns("one", std::io::Cursor::new(data)).unwrap();
+        assert_eq!(
+            t.messages,
+            ["Use Amp for the assigned checks.", "Do not publish."]
+        );
+        assert_eq!(t.codex_user_at, None);
+    }
+
     #[test]
     fn proposal_only_interprets_the_next_verified_reply() {
         use serde_json::json;
