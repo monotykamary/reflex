@@ -170,6 +170,7 @@ pub(super) fn assistant_text(kind: &str, v: &Value) -> Option<String> {
 
 #[derive(Default)]
 pub(super) struct Turns {
+    pub delegation: Option<super::delegation::Evidence>,
     pub codex_user_at: Option<u64>,
     pub messages: Vec<String>,
     pub images: Vec<Value>,

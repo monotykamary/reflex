@@ -22,6 +22,7 @@ mod agy;
 mod children;
 mod codex;
 mod decision;
+mod delegation;
 mod delivery;
 mod hard;
 mod history;
