@@ -14,20 +14,16 @@ public func stableReels<Item: Identifiable>(_ unseen: [Item], history: [Item] = 
         + history.compactMap { pending.removeValue(forKey: $0.id) }
 }
 
-/// A prompt can arrive while reading the very first card. Ordinary posts
-/// only need a notice when the reader has already moved down the feed.
+/// Only new posts above the reader count as arrivals.
 public struct ReelArrivals {
     public private(set) var posts = Set<String>()
-    public private(set) var prompts = Set<String>()
 
     public init() {}
 
     public mutating func refresh(previous: [String], current: [String], active: String?,
-                                 unseen: Set<String>, live: Set<String> = [], overflow: Set<String> = []) {
+                                 unseen: Set<String>, overflow: Set<String> = []) {
         posts.formIntersection(unseen)
-        prompts.formIntersection(live)
         guard let active, let index = previous.firstIndex(of: active), current.contains(active) else { return }
-        prompts.formUnion(live.subtracting(previous))
         if index > 0 {
             posts.formUnion(unseen.subtracting(previous).subtracting(overflow))
         }
@@ -39,7 +35,6 @@ public struct ReelArrivals {
         if id == first { self = Self() }
         else {
             posts.remove(id)
-            prompts.remove(id)
         }
     }
 }

@@ -119,6 +119,7 @@ export type ReelState = {
 export type FeedState = {
   kind: 'feed'
   reels: ReelState[]
+  review: {card: ReelState; index: number; count: number; select(index: number): void} | null
   header: string
   empty: 'loading' | 'empty'
   stageClass: string
@@ -185,6 +186,31 @@ function EmptyFeed({state}: {state: FeedState['empty']}) {
   )
 }
 
+function PromptReview({review}: {review: NonNullable<FeedState['review']>}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const el = dialog.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  const {card, index, count, select} = review
+  return (
+    <dialog ref={dialog} className="feed-review" aria-label="Needs you" onCancel={() => select(-1)}>
+      <div className="feed-review-controls">
+        <button type="button" onClick={() => select(-1)}>Done</button>
+        {count > 1 && <>
+          <button type="button" disabled={!index} onClick={() => select(index - 1)}>Previous</button>
+          <span>{index + 1}/{count}</span>
+          <button type="button" disabled={index + 1 === count} onClick={() => select(index + 1)}>Next</button>
+        </>}
+      </div>
+      <div key={card.id} className={card.classes}>
+        <FragmentView className="reel-chrome" html={card.chrome} />
+      </div>
+    </dialog>
+  )
+}
+
 export function Feed({screen: s}: {screen: FeedState}) {
   useLayoutEffect(() => s.mounted(), [s])
   return (
@@ -199,6 +225,7 @@ export function Feed({screen: s}: {screen: FeedState}) {
           )}
         </div>
       </div>
+      {s.review && <PromptReview review={s.review} />}
       <div className="feed-desk-nav" aria-label="Scroll feed">
         {([-1, 1] as const).map((step) => (
           <button

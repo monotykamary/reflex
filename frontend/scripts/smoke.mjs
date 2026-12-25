@@ -282,6 +282,8 @@ try {
     body: 'Command · 7 lines hidden. Open terminal to review.', options: []}]
   state.pending = []
   publish([])
+  const promptNotice = page.locator('[data-feed-prompts]')
+  await promptNotice.click()
   await page.getByText('Command · 7 lines hidden. Open terminal to review.', {exact: true}).waitFor()
   assert.equal(await page.locator('.reel-live [data-dismiss],.reel-live [data-item]').count(), 0)
   // Real xterm cells include wide glyphs, wrapped links and named OSC 8 links.
@@ -323,7 +325,8 @@ try {
   const latest = page.locator('[data-feed-new]')
   const toTop = page.getByRole('button', {name: 'Scroll to top'})
   assert.equal(await latest.isVisible(), false)
-  assert.equal(await page.locator('.reel').count(), 1)
+  assert.equal(await page.locator('#feedTrack .reel').count(), 0)
+  await page.getByRole('button', {name: 'Done', exact: true}).click()
   state.inbox = []
   publish([{...post('long-question'), media: [], body: 'A long question with details. '.repeat(90),
     options: [1, 2, 3].map(key => ({key: String(key), label: 'A choice with a long description that wraps'}))}])
@@ -555,20 +558,25 @@ try {
   const audioDraft = page.locator('[data-reel-id="second"] .reel-overlay [data-feed-draft]').first()
   await audioDraft.focus()
   await page.waitForFunction(() => !window.playing.size)
-  const promptNotice = page.locator('[data-feed-prompts]')
+  const viewport = () => page.locator('#feedTrack').evaluate(track => [
+    track.scrollTop, track.scrollHeight, track.querySelector('[data-reel-id="second"]')?.getBoundingClientRect().top,
+  ])
+  const beforePrompt = await viewport()
   const permission = {id: 107, pane: 'demo', kind: 'ask', agent: 'codex', title: 'Allow command?',
     body: 'Review the command', options: [{key: '1', label: 'Yes'}]}
   state.inbox = [permission]
   stateSocket.send(JSON.stringify(state))
   await promptNotice.waitFor()
   await page.waitForTimeout(250)
-  assert.equal(await promptNotice.textContent(), '↑ Needs you · 1')
+  assert.equal(await promptNotice.textContent(), 'Needs you · 1')
   assert.ok(await audioDraft.evaluate(el => document.activeElement === el))
   assert.equal(await latest.isVisible(), false)
-  assert.equal(await page.locator('#feedPos').textContent(), '3/3')
+  assert.equal(await page.locator('#feedPos').textContent(), '2/2')
+  assert.deepEqual(await viewport(), beforePrompt)
   state.inbox = []
   stateSocket.send(JSON.stringify(state))
   await promptNotice.waitFor({state: 'hidden'})
+  assert.deepEqual(await viewport(), beforePrompt)
   assert.ok(await audioDraft.evaluate(el => document.activeElement === el))
   await play.click()
   await active('second')
@@ -611,9 +619,10 @@ try {
   stateSocket.send(JSON.stringify(state))
   await promptNotice.waitFor()
   await active('third')
+  assert.equal(await page.locator('#feedPos').textContent(), '1/2')
   await promptNotice.click()
-  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '1/3')
-  assert.equal(await promptNotice.isVisible(), false)
+  await page.getByRole('dialog', {name: 'Needs you'}).waitFor()
+  assert.equal(await page.locator('#feedPos').textContent(), '1/2')
   state.inbox = []
   stateSocket.send(JSON.stringify(state))
   await active('third')

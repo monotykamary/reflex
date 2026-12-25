@@ -7,6 +7,7 @@ struct Entry: Identifiable { let id: Int }
 final class Probe: ObservableObject {
     @Published var position: Int? = 0
     @Published var entries = (0..<40).map(Entry.init)
+    @Published var requests = 0
     @Published var shown = true
     @Published var readEnd = false
     var capsuleFrames: [CGRect] = []
@@ -54,6 +55,11 @@ struct TestFeed: View {
                         }
                         .onDisappear { probe.frames[item.id] = nil }
                 }
+            }
+        }
+        .overlay(alignment: .top) {
+            if probe.requests > 0 {
+                ReelNotice("Needs you · \(probe.requests)") {}
             }
         }
         .coordinateSpace(name: "viewport")
@@ -152,6 +158,13 @@ func exercise() {
     }
     precondition(movingSamples > 0, "No intermediate frames observed")
     check(4)
+    let replyFrame = probe.replyFrames[4]!
+    for count in [1, 2, 1, 0] {
+        probe.requests = count
+        check(4)
+        precondition(probe.position == 4 && probe.entries.count == 40)
+        precondition(probe.replyFrames[4] == replyFrame)
+    }
     let update = [Entry(id: 40)] + probe.entries.reversed()
     probe.entries = stableReels(update, order: probe.entries.map(\.id))
     check(4)
@@ -309,21 +322,12 @@ enum Machines { static func machine(of pane: String) -> String { "" } }
 
 func checkFeedNotices() {
     var arrivals = ReelArrivals()
-    arrivals.refresh(previous: ["a"], current: ["request", "a"], active: "a",
-                     unseen: [], live: ["request"])
-    precondition(arrivals.prompts == ["request"] && arrivals.posts.isEmpty)
-    arrivals.refresh(previous: ["request", "a"], current: ["new", "request", "a", "old"],
-                     active: "a", unseen: ["new", "old"], live: ["request"], overflow: ["old"])
-    precondition(arrivals.prompts == ["request"] && arrivals.posts == ["new"])
-    arrivals.visit("request", first: "new")
-    precondition(arrivals.prompts.isEmpty && arrivals.posts == ["new"])
+    arrivals.refresh(previous: ["first", "a"], current: ["new", "first", "a", "old"],
+                     active: "a", unseen: ["new", "old"], overflow: ["old"])
+    precondition(arrivals.posts == ["new"])
     arrivals.visit("new", first: "new")
     precondition(arrivals.posts.isEmpty)
     arrivals.refresh(previous: ["a"], current: ["b", "a"], active: "a", unseen: ["b"])
     precondition(arrivals.posts.isEmpty)
-    arrivals.refresh(previous: ["b", "a"], current: ["request", "b", "a"], active: "a",
-                     unseen: ["b"], live: ["request"])
-    arrivals.refresh(previous: ["request", "b", "a"], current: ["b", "a"], active: "a", unseen: [])
-    precondition(arrivals.prompts.isEmpty)
 }
 checkFeedNotices()

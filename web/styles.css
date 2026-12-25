@@ -4086,6 +4086,34 @@ html.feed-mode #feedTop {
   transition: background 0.22s var(--out), border-color 0.22s var(--out), color 0.22s var(--out), opacity 0.22s var(--out), transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.feed-review {
+  margin: auto;
+  padding: 0;
+  width: min(460px, 96vw);
+  height: min(740px, 90dvh);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--bg);
+  color: var(--ink);
+}
+.feed-review::backdrop { background: #0008; }
+.feed-review-controls {
+  position: absolute;
+  inset: 12px 14px auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  z-index: 2;
+}
+.feed-review-controls button {
+  border-radius: 18px;
+  background: #1362cf;
+  color: white;
+  padding: 9px 13px;
+}
+.feed-review-controls button:first-child { margin-right: auto; }
+.feed-review-controls button:disabled { opacity: 0.4; }
+
 .reel-feed {
   position: relative;
   width: 100%;

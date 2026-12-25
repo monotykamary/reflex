@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
 final class InboxModel: ObservableObject {
     static let shared = InboxModel()
     @Published var shown = false
-    @Published var selected: Int?
+    @Published var reviewingPrompt: Int?
     /// True while a feed video is presented in fullscreen (hides Inbox + edge rail).
     @Published var videoFullScreen = false
     /// Session-wide mute preference for inline video reels (audio reels auto-unmute on play).
@@ -78,18 +78,6 @@ enum InboxText {
     }
 }
 
-private enum InboxReelItem: Identifiable, Hashable {
-    case live(ItemInfo)
-    case post(FeedPostInfo)
-
-    var id: String {
-        switch self {
-        case .live(let i): return "live_\(i.id)"
-        case .post(let p): return p.id
-        }
-    }
-}
-
 // Only the active slide offers a player to the floating header. Observe
 // playback changes inside the button so they don't invalidate the pager.
 private struct HeaderPlayer: Equatable {
@@ -137,7 +125,7 @@ struct InboxView: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @FocusState private var replyFocusedPostId: String?
     @State private var activeReelId: String?
-    @State private var reels: [InboxReelItem] = []
+    @State private var reels: [FeedPostInfo] = []
     @State private var backlog = Set<String>()
     @State private var arrivals = ReelArrivals()
     @State private var refreshed = false
@@ -151,20 +139,20 @@ struct InboxView: View {
         store.state.inbox.filter(\.isLivePrompt).sorted { $0.at > $1.at }
     }
 
-    private var unseen: [InboxReelItem] {
-        let posts = store.feed.posts.filter { $0.priority == true }
-        return liveAsks.map(InboxReelItem.live) + posts.map(InboxReelItem.post)
+    private var reviewedPrompt: ItemInfo? {
+        guard let id = model.reviewingPrompt else { return nil }
+        return liveAsks.first { $0.id == id }
     }
 
-    // Reconcile only when feed data or prompts change. Paging, playback and
-    // header updates all read the same snapshot, including confirmed replies.
+    // Only posts occupy pages. Inserting even a temporary prompt above the
+    // current slot changes the pager geometry during scrolling and typing.
     private func updateReels(opening: Bool = false) {
         guard model.shown else { return }
         let old = opening ? [] : reels.map(\.id)
-        let fresh = unseen
+        let fresh = store.feed.posts.filter { $0.priority == true }
         let older = opening ? [] : fresh.filter { backlog.contains($0.id) }
         let items = stableReels(opening ? fresh : fresh.filter { !backlog.contains($0.id) },
-                                history: older + store.feed.posts.filter { $0.priority != true }.map(InboxReelItem.post), order: old)
+                                history: older + store.feed.posts.filter { $0.priority != true }, order: old)
         backlog = Set(store.feed.overflow ?? [])
         reels = items
         if opening {
@@ -173,8 +161,7 @@ struct InboxView: View {
         }
         if items.isEmpty { model.hudHidden = false }
         arrivals.refresh(previous: old, current: items.map(\.id), active: activeReelId,
-                         unseen: Set(store.feed.posts.filter { $0.priority == true }.map(\.id)),
-                         live: Set(liveAsks.map { "live_\($0.id)" }), overflow: Set(older.map(\.id)))
+                         unseen: Set(fresh.map(\.id)), overflow: Set(older.map(\.id)))
         if !items.contains(where: { $0.id == activeReelId }) {
             let index = activeReelId.flatMap { old.firstIndex(of: $0) } ?? 0
             activeReelId = items.isEmpty ? nil : items[min(index, items.count - 1)].id
@@ -190,18 +177,18 @@ struct InboxView: View {
         !refreshed && reels.isEmpty
     }
 
-    private var currentReel: InboxReelItem? {
+    private var currentReel: FeedPostInfo? {
         reels.first { $0.id == activeReelId }
     }
 
     private var readingPost: FeedPostInfo? {
-        guard ready, case .post(let post) = currentReel,
+        guard ready, reviewedPrompt == nil, let post = currentReel,
               post.status == "open", post.read == false else { return nil }
         return post
     }
 
     private var hasStoryBar: Bool {
-        guard case .post(let post) = currentReel else { return false }
+        guard let post = currentReel else { return false }
         return post.visualMedia.count > 1
     }
 
@@ -222,8 +209,9 @@ struct InboxView: View {
                     entry, nearby in
                     reelRow(entry, nearby: ready && nearby)
                 }
-                .opacity(ready ? 1 : 0)
-                .allowsHitTesting(ready)
+                .opacity(ready && reviewedPrompt == nil ? 1 : 0)
+                .allowsHitTesting(ready && reviewedPrompt == nil)
+                .accessibilityHidden(reviewedPrompt != nil)
                 if !ready {
                     ReelPlaceholder()
                         .padding(.horizontal, ReelLayout.inset)
@@ -231,8 +219,12 @@ struct InboxView: View {
                         .padding(.bottom, ReelLayout.inset)
                 }
 
-                if ready && reels.isEmpty { emptyStage }
-                floatingHeader
+                if let prompt = reviewedPrompt {
+                    promptReview(prompt)
+                } else {
+                    if ready && reels.isEmpty { emptyStage }
+                    floatingHeader
+                }
             }
             .frame(width: InboxView.width, height: stageHeight)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -255,6 +247,7 @@ struct InboxView: View {
                     // reconcile against the page the reader has reached.
                     updateReels(opening: true)
                 } else {
+                    model.reviewingPrompt = nil
                     refreshed = false
                     activeReelId = nil
                     arrivals = ReelArrivals()
@@ -283,9 +276,11 @@ struct InboxView: View {
                 // A visible cached card already belongs to the reader.
                 updateReels(opening: canStartAtTop)
             }
-            .onChange(of: liveAsks) { _, _ in
-                updateReels()
-                replies.refresh(liveAsks, agents: store.state.agents)
+            .onChange(of: liveAsks) { _, requests in
+                if let id = model.reviewingPrompt, !requests.contains(where: { $0.id == id }) {
+                    model.reviewingPrompt = nil
+                }
+                replies.refresh(requests, agents: store.state.agents)
             }
             .task(id: model.shown) {
                 while model.shown && !Task.isCancelled {
@@ -300,14 +295,10 @@ struct InboxView: View {
         Replies.session(of: item, in: store.state.agents) == nil ? nil : replies.text[item.id]
     }
 
-    @ViewBuilder
-    private func reelRow(_ entry: InboxReelItem, nearby: Bool) -> some View {
-        let resolvedActiveId: String = activeReelId ?? reels.first?.id ?? ""
-        let isActive = ready && model.shown && entry.id == resolvedActiveId
-        switch entry {
-        case .live where !nearby:
-            EmptyView()
-        case .live(let item):
+    private func promptReview(_ item: ItemInfo) -> some View {
+        let requests = liveAsks
+        let index = requests.firstIndex { $0.id == item.id } ?? 0
+        return ZStack(alignment: .top) {
             LivePromptReelCard(
                 item: item,
                 harness: HarnessLogo.harness(for: item, agent: store.state.agents.first { $0.pane == item.pane }) ?? "",
@@ -317,45 +308,67 @@ struct InboxView: View {
                 answer: { store.answer(item: item, key: $0) },
                 open: { if !item.pane.isEmpty { openPane(item.pane) } }
             )
-        case .post(let post):
-            let live = nearby && store.liveAgent(for: post) != nil
-                && (post.machine.isEmpty || !BoatLifetime.shared.needsWake(post.machine))
-            FeedReelCard(
-                isAuthorLive: live,
-                canResumeAuthor: nearby && !live && store.canResumeAuthor(post),
-                isSending: nearby && store.sendingFeedPostIds.contains(post.id),
-                isOpeningAuthor: nearby && store.openingFeedPostIds.contains(post.id),
-                nearby: nearby,
-                post: post,
-                now: nowMs,
-                isActive: isActive,
-                isReplyFocused: replyFocusedPostId == post.id,
-                replyFocus: $replyFocusedPostId,
-                onReply: { text, key, images, resolve, media, mediaIndex, mediaCount, mediaTimeMs, onResult in
-                    store.replyFeed(
-                        post: post,
-                        text: text,
-                        choiceKey: key,
-                        images: images,
-                        resolve: resolve,
-                        mediaPath: media?.path,
-                        mediaDisplayPath: media?.displayPath,
-                        mediaTimeMs: mediaTimeMs,
-                        mediaIndex: mediaIndex,
-                        mediaCount: mediaCount,
-                        onResult: onResult
-                    )
-                },
-                onOpen: { onError in
-                    Task {
-                        if let err = await store.openFeedAuthor(post, openPane: openPane) {
-                            onError(err)
-                        }
+            .id(item.id)
+            HStack {
+                ReelNotice("Back to feed") { model.reviewingPrompt = nil }
+                Spacer()
+                if requests.count > 1 {
+                    ReelNavigation(index: index, count: requests.count,
+                                   scrollToTop: { model.reviewingPrompt = requests.first?.id },
+                                   step: stepPrompt)
+                }
+            }
+            .padding(ReelLayout.inset)
+        }
+    }
+
+    private func stepPrompt(_ delta: Int) {
+        let requests = liveAsks
+        guard let index = requests.firstIndex(where: { $0.id == model.reviewingPrompt }),
+              requests.indices.contains(index + delta) else { return }
+        model.reviewingPrompt = requests[index + delta].id
+    }
+
+    @ViewBuilder
+    private func reelRow(_ post: FeedPostInfo, nearby: Bool) -> some View {
+        let isActive = ready && model.shown && reviewedPrompt == nil && post.id == (activeReelId ?? reels.first?.id)
+        let live = nearby && store.liveAgent(for: post) != nil
+            && (post.machine.isEmpty || !BoatLifetime.shared.needsWake(post.machine))
+        FeedReelCard(
+            isAuthorLive: live,
+            canResumeAuthor: nearby && !live && store.canResumeAuthor(post),
+            isSending: nearby && store.sendingFeedPostIds.contains(post.id),
+            isOpeningAuthor: nearby && store.openingFeedPostIds.contains(post.id),
+            nearby: nearby,
+            post: post,
+            now: nowMs,
+            isActive: isActive,
+            isReplyFocused: replyFocusedPostId == post.id,
+            replyFocus: $replyFocusedPostId,
+            onReply: { text, key, images, resolve, media, mediaIndex, mediaCount, mediaTimeMs, onResult in
+                store.replyFeed(
+                    post: post,
+                    text: text,
+                    choiceKey: key,
+                    images: images,
+                    resolve: resolve,
+                    mediaPath: media?.path,
+                    mediaDisplayPath: media?.displayPath,
+                    mediaTimeMs: mediaTimeMs,
+                    mediaIndex: mediaIndex,
+                    mediaCount: mediaCount,
+                    onResult: onResult
+                )
+            },
+            onOpen: { onError in
+                Task {
+                    if let err = await store.openFeedAuthor(post, openPane: openPane) {
+                        onError(err)
                     }
                 }
-            )
-            .equatable()
-        }
+            }
+        )
+        .equatable()
     }
 
     // MARK: Floating Adaptive Header & Empty Stage
@@ -369,10 +382,13 @@ struct InboxView: View {
         let commentsOpen = model.commentsOpenPostId != nil
         let hideChrome = model.hudHidden || commentsOpen
         return HStack(spacing: 6) {
-            if !hideChrome, currentIndex > 0 {
-                if let prompt = reels.first(where: { arrivals.prompts.contains($0.id) }) {
-                    ReelNotice("↑ Needs you · \(arrivals.prompts.count)") { activeReelId = prompt.id }
+            if !hideChrome, let prompt = liveAsks.first {
+                ReelNotice("Needs you · \(liveAsks.count)") {
+                    replyFocusedPostId = nil
+                    model.reviewingPrompt = prompt.id
                 }
+            }
+            if !hideChrome, currentIndex > 0 {
                 if let post = reels.first(where: { arrivals.posts.contains($0.id) }) {
                     let count = arrivals.posts.count
                     ReelNotice(count == 1 ? "↑ New post" : "↑ \(count) new posts") { activeReelId = post.id }
@@ -492,6 +508,23 @@ struct InboxView: View {
     }
 
     private func handle(_ press: KeyPress) -> KeyPress.Result {
+        if let item = reviewedPrompt {
+            switch press.key {
+            case .escape: model.reviewingPrompt = nil
+            case .downArrow: stepPrompt(1)
+            case .upArrow: stepPrompt(-1)
+            case .return: if !item.pane.isEmpty { openPane(item.pane) }
+            default:
+                let key = press.characters.lowercased()
+                if key == "j" { stepPrompt(1) }
+                else if key == "k" { stepPrompt(-1) }
+                else if (key == "r" && item.isQueuedCodexQuestion) ||
+                            (key.count == 1 && "123456789".contains(key) && item.options.contains { $0.key == key }) {
+                    store.answer(item: item, key: key)
+                } else { return .ignored }
+            }
+            return .handled
+        }
         if press.key == .escape {
             if FullscreenVideoPresenter.shared.isPresenting {
                 FullscreenVideoPresenter.shared.dismiss()
@@ -529,13 +562,8 @@ struct InboxView: View {
             model.playToggleTick += 1
             return .handled
         case .return:
-            switch currentReel {
-            case .live(let item):
-                if !item.pane.isEmpty { openPane(item.pane) }
-            case .post(let post):
+            if let post = currentReel {
                 Task { _ = await store.openFeedAuthor(post, openPane: openPane) }
-            case nil:
-                break
             }
             return .handled
         default: break
@@ -550,24 +578,20 @@ struct InboxView: View {
         case "f":
             model.expandMediaTick += 1
         case "c":
-            if case .post(let p) = currentReel {
+            if let p = currentReel {
                 withAnimation(Motion.spring) {
                     model.commentsOpenPostId = model.commentsOpenPostId == p.id ? nil : p.id
                 }
             }
         case "r":
-            if case .live(let item) = currentReel, item.isQueuedCodexQuestion {
-                store.answer(item: item, key: "r")
-            } else if case .post(let p) = currentReel {
+            if let p = currentReel {
                 if model.hudHidden {
                     withAnimation(Motion.micro) { model.hudHidden = false }
                 }
                 replyFocusedPostId = p.id
             }
         case let d where d.count == 1 && "123456789".contains(d):
-            if case .live(let item) = currentReel, item.options.contains(where: { $0.key == d }) {
-                store.answer(item: item, key: d)
-            } else if case .post(let post) = currentReel, post.status == "open",
+            if let post = currentReel, post.status == "open",
                       let opt = post.options.first(where: { $0.key == d }) {
                 store.replyFeed(post: post, text: opt.label, choiceKey: opt.key, resolve: true)
             }

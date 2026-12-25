@@ -355,6 +355,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   let feedMuted = true
   let feedHudHidden = false
   let feedActiveReelId = ''
+  let reviewingPrompt: number | null = null
   let feedNeedsScrollRestore = false
   let feedScrollRestoreUntil = 0
   let feedScrollRestoreTimers = []
@@ -3209,18 +3210,20 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   function buildFeedItems() {
     const entries = (feedData?.posts ?? []).map(post => ({type: 'post' as const, id: post.id, post}))
     const posts = entries.filter(item => item.post.priority)
-    const prompts = (state?.inbox || []).filter(asks).map(item => ({
-      type: 'live' as const, id: `live_${item.id}`, item,
-    }))
-    const unseen = [...prompts, ...posts]
-    return readingOrder.reconcile(entries.filter(item => !item.post.priority), unseen, feedActiveReelId, feedData?.overflow)
+    return readingOrder.reconcile(entries.filter(item => !item.post.priority), posts, feedActiveReelId, feedData?.overflow)
+  }
+
+  function reviewPrompt(id: number | null) {
+    reviewingPrompt = id
+    render()
   }
 
   function syncNewPosts(stage: Element) {
     const prompt = stage?.querySelector?.<HTMLButtonElement>('[data-feed-prompts]')
     if (prompt) {
-      prompt.hidden = !readingOrder.prompts.size
-      prompt.textContent = `↑ Needs you · ${readingOrder.prompts.size}`
+      const count = state?.inbox.filter(asks).length ?? 0
+      prompt.hidden = !count
+      prompt.textContent = `Needs you · ${count}`
     }
     const button = stage?.querySelector?.<HTMLButtonElement>('[data-feed-new]')
     if (!button) return
@@ -4204,6 +4207,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     cancelFeedScrollRestore()
     playback.release()
     readingOrder.reset()
+    reviewingPrompt = null
     feedMounted = false
     renderedReels.clear()
     feedHudHidden = false
@@ -4259,9 +4263,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
     const items = buildFeedItems()
     const focused = document.activeElement?.closest<HTMLElement>('[data-feed-reply-form]')?.dataset.feedReplyForm || ''
-    const reels = items.map((entry) =>
-      entry.type === 'live' ? liveSnapshot(entry.item, state) : postSnapshot(entry.post, force, focused),
-    )
+    // Live requests never occupy scroll slots, even while being reviewed.
+    const reels = items.map(entry => postSnapshot(entry.post, force, focused))
+    const prompts = (state?.inbox || []).filter(asks)
+    const selected = prompts.findIndex(item => item.id === reviewingPrompt)
+    if (selected < 0) reviewingPrompt = null
     const previous = renderedReels
     const oldIds = [...previous.keys()]
     const oldIndex = oldIds.indexOf(feedActiveReelId)
@@ -4288,6 +4294,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       kind: 'feed',
       settings: settingsSnapshot(),
       reels,
+      review: selected < 0 ? null : {
+        card: liveSnapshot(prompts[selected], state), index: selected, count: prompts.length,
+        select: index => reviewPrompt(prompts[index]?.id ?? null),
+      },
       retire: retireReel,
       header: renderFeedHeaderHtml(reels.length),
       stageClass: `feed-stage${hasStoryBar(reels[position]) ? ' has-story-bar' : ''}${feedHudHidden && reels.length ? ' hud-hidden' : ''}${feedRepliesOpen.size ? ' comments-open' : ''}`,
@@ -5995,6 +6005,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   })
 
   document.addEventListener('keydown', (e) => {
+    if (reviewingPrompt !== null) return
     if (e.key === 'Escape' && docReaderOpen) {
       closeDocReader()
       return
@@ -6219,9 +6230,13 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (media && Number.isFinite(seconds)) media.currentTime = seconds
       return
     }
-    if (target.closest('[data-feed-new], [data-feed-prompts], [data-feed-top]')) {
-      const notices = target.closest('[data-feed-prompts]') ? readingOrder.prompts :
-        target.closest('[data-feed-new]') ? readingOrder.arrivals : null
+    if (target.closest('[data-feed-prompts]')) {
+      const request = state?.inbox.find(asks)
+      if (request) reviewPrompt(request.id)
+      return
+    }
+    if (target.closest('[data-feed-new], [data-feed-top]')) {
+      const notices = target.closest('[data-feed-new]') ? readingOrder.arrivals : null
       const id = [...renderedReels.keys()].find(key => !notices || notices.has(key))
       const track = $('shell')?.querySelector<HTMLElement>('#feedTrack')
       if (!track || !id || isActiveFeedVideoFullscreen()) return
@@ -6533,6 +6548,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       await Promise.allSettled(ids.map((item) => api('/api/dismiss', {item})))
       void refreshState()
     } else if (act.dataset.open) {
+      if (reviewingPrompt !== null) reviewPrompt(null)
       openSession(act.dataset.open)
     }
   })
