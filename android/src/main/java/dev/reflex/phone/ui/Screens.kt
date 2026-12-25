@@ -51,7 +51,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Add
@@ -64,21 +63,14 @@ import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DesktopMac
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -109,7 +101,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalView
@@ -131,12 +122,12 @@ import dev.reflex.phone.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class ReflexTab(val label: String, val icon: ImageVector) {
-    AGENTS("Agents", Icons.AutoMirrored.Rounded.ListAlt),
-    FEED("Feed", Icons.Rounded.SmartDisplay),
-    MACS("Desktops", Icons.Rounded.DesktopMac),
-    PROFILES("Profiles", Icons.Rounded.PersonOutline),
-    SETTINGS("Settings", Icons.Rounded.Settings),
+enum class ReflexTab(val label: String, @androidx.annotation.DrawableRes val icon: Int) {
+    AGENTS("Agents", R.drawable.nav_agents),
+    FEED("Feed", R.drawable.nav_feed),
+    MACS("Desktops", R.drawable.nav_desktops),
+    PROFILES("Profiles", R.drawable.nav_profiles),
+    SETTINGS("Settings", R.drawable.nav_settings),
 }
 
 @Immutable
@@ -251,7 +242,7 @@ fun ReflexWorkspaceApp(
         }
 
         val needsYouCount = ws.livePrompts.size
-        val unreadFeedCount = remember(feed) { feed.count { it.unread || it.isActionableAsk } }
+        val feedBadgeCount = needsYouCount + (ws.feedOpen ?: feed.count { it.status == "open" })
         val anyDesktopRunning = remember(ws.desktops) { ws.desktops.any { it.phase == "running" } }
         val fullscreenDesktopActive = ws.activeDesktopUrl != null
 
@@ -355,7 +346,7 @@ fun ReflexWorkspaceApp(
                         if (activeTab != ReflexTab.FEED) ReflexBottomNavBar(
                             activeTab = activeTab,
                             needsYouCount = needsYouCount,
-                            unreadFeedCount = unreadFeedCount,
+                            feedBadgeCount = feedBadgeCount,
                             anyDesktopRunning = anyDesktopRunning,
                             onSelect = { tab ->
                                 if (activeTab != ReflexTab.FEED) returnTab = activeTab
@@ -633,37 +624,28 @@ private fun PairYourMacOnboarding(host: NativeHostActions) {
 }
 
 // ---------------------------------------------------------------------------
-// Floating Glass 5-Tab Bottom Navigation Bar
+// Mobile bottom navigation
 // ---------------------------------------------------------------------------
 
 @Composable
 private fun ReflexBottomNavBar(
     activeTab: ReflexTab,
     needsYouCount: Int,
-    unreadFeedCount: Int,
+    feedBadgeCount: Int,
     anyDesktopRunning: Boolean,
     onSelect: (ReflexTab) -> Unit,
 ) {
     val p = LocalMeniscus.current
     val view = LocalView.current
-    val activePillBg = if (p.isDark) Color(0x2E5C8CFF) else Color(0x1F3B6CF6)
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-    ) {
+    val activePillBg = p.toneWorking.copy(alpha = 0.12f)
+    Column(Modifier.fillMaxWidth().background(p.canvasBg)) {
+        HorizontalDivider(color = p.line, thickness = 1.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
-                .meniscusGlass(
-                    shape = RoundedCornerShape(999.dp),
-                    fill = if (p.isDark) Color(0xE0141720) else Color(0xF2FFFFFF),
-                    elevation = 14.dp,
-                )
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .height(57.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ReflexTab.entries.forEach { tab ->
@@ -672,18 +654,18 @@ private fun ReflexBottomNavBar(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(if (selected) activePillBg else Color.Transparent)
                         .clickable {
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             onSelect(tab)
                         },
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                 ) {
                     Box(contentAlignment = Alignment.TopEnd) {
                         Icon(
-                            imageVector = tab.icon,
+                            painter = painterResource(tab.icon),
                             contentDescription = tab.label,
                             tint = if (selected) p.toneWorking else p.inkMuted,
                             modifier = Modifier
@@ -694,8 +676,8 @@ private fun ReflexBottomNavBar(
                             tab == ReflexTab.AGENTS && needsYouCount > 0 -> {
                                 NavCountBadge(needsYouCount, p.toneBlocked, Color(0xFF141418))
                             }
-                            tab == ReflexTab.FEED && unreadFeedCount > 0 -> {
-                                NavCountBadge(unreadFeedCount, p.toneWorking, Color.White)
+                            tab == ReflexTab.FEED && feedBadgeCount > 0 -> {
+                                NavCountBadge(feedBadgeCount, p.toneBlocked, Color(0xFF141418))
                             }
                             tab == ReflexTab.MACS && anyDesktopRunning -> {
                                 Box(
@@ -710,8 +692,9 @@ private fun ReflexBottomNavBar(
                     Text(
                         text = tab.label,
                         color = if (selected) p.toneWorking else p.inkMuted,
-                        fontSize = 10.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
                 }
@@ -830,16 +813,18 @@ private fun AgentsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Image(
                 painter = painterResource(R.drawable.reflex),
                 contentDescription = "Reflex",
                 modifier = Modifier
                     .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp)),
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClickLabel = "Refresh") { bridge.refreshNow() },
             )
             Text(
+                maxLines = 1,
                 text = "Reflex",
                 color = p.ink,
                 fontSize = 20.sp,
@@ -847,6 +832,7 @@ private fun AgentsScreen(
                 letterSpacing = (-0.4).sp,
             )
 
+            Spacer(Modifier.weight(1f))
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -870,7 +856,8 @@ private fun AgentsScreen(
                         !ws.connected && ws.loading -> "Connecting…"
                         !ws.connected -> "Offline"
                         workingCount > 0 -> "$workingCount working"
-                        else -> "${ws.agents.size} live"
+                        ws.agents.size == 1 -> "1 agent"
+                        else -> "${ws.agents.size} agents"
                     },
                     color = p.inkMuted,
                     fontSize = 11.5.sp,
@@ -879,7 +866,6 @@ private fun AgentsScreen(
                 )
             }
 
-            Spacer(Modifier.weight(1f))
 
             Box(
                 modifier = Modifier
@@ -904,10 +890,10 @@ private fun AgentsScreen(
                     .clip(CircleShape)
                     .background(p.surfaceCard)
                     .border(0.75.dp, p.line, CircleShape)
-                    .clickable { bridge.refreshNow() },
+                    .clickable { onOpenNewSheet("spawn", null) },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = p.inkMuted, modifier = Modifier.size(17.dp))
+                Icon(Icons.Rounded.Add, contentDescription = "New or resume session", tint = p.inkMuted, modifier = Modifier.size(17.dp))
             }
         }
 
@@ -2199,7 +2185,8 @@ private fun SessionTerminalOverlay(
 
     val activeAgent = remember(ws.agents, paneId) { ws.agents.firstOrNull { it.id == paneId } }
     val title = activeAgent?.displayTitle ?: terminal.paneTitle.ifBlank { paneId }
-    val harness = activeAgent?.baseHarness ?: terminal.harness
+    val theme = TerminalThemes.resolve(prefs.terminalTheme, p.isDark)
+    val headerInk = if (theme.isLight) p.toneWorking else theme.foreground
     val status = activeAgent?.status ?: if (terminal.connected) "working" else "idle"
 
     fun pasteClipboard() {
@@ -2231,7 +2218,8 @@ private fun SessionTerminalOverlay(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(p.surfaceCard)
+                .background(theme.background)
+                .background(Color.Black.copy(alpha = if (theme.isLight) 0.06f else 0.14f))
                 .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -2243,46 +2231,40 @@ private fun SessionTerminalOverlay(
                     .clickable { onCloseOverlay() },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = p.ink, modifier = Modifier.size(21.dp))
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = headerInk, modifier = Modifier.size(21.dp))
             }
 
-            // Centered clickable title -> dropdown session switcher
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { showSwitcher = true }
+                        .clickable(onClickLabel = "Switch session") { showSwitcher = true }
                         .padding(horizontal = 8.dp, vertical = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        HarnessLogoTile(harness = harness, size = 19.dp, cornerRadius = 5.dp)
-                        Text(
-                            text = profileText(title, p.isDark),
-                            color = p.ink,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 190.dp),
-                        )
-                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Switch session", tint = p.inkMuted, modifier = Modifier.size(16.dp))
-                    }
+                    Text(
+                        text = profileText(title, p.isDark),
+                        color = headerInk,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        AgentBead(status = status, size = 5.5.dp)
-                        val connText = when {
+                        AgentBead(status = status, size = 7.dp)
+                        val connection = when {
                             terminal.connecting -> "Connecting…"
-                            terminal.connected -> "Live"
+                            terminal.connected -> null
                             else -> "Offline"
                         }
-                        val meta = listOfNotNull(statusWord(status), activeAgent?.remoteHost, connText).joinToString(" · ")
-                        Text(meta, color = p.inkMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val meta = listOfNotNull(statusWord(status), activeAgent?.remoteHost, connection).joinToString(" · ")
+                        Text(meta, color = theme.foreground.copy(alpha = 0.72f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (terminal.connected) {
+                            Box(Modifier.size(6.dp).background(p.toneDone, CircleShape))
+                        }
                     }
                 }
 
@@ -2332,7 +2314,7 @@ private fun SessionTerminalOverlay(
                 Icon(
                     imageVector = if (keyDeckVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
                     contentDescription = if (keyDeckVisible) "Hide keyboard" else "Show keyboard",
-                    tint = if (keyDeckVisible) p.toneWorking else p.inkMuted,
+                    tint = if (keyDeckVisible) theme.swatchAccent else headerInk.copy(alpha = 0.8f),
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -2346,7 +2328,7 @@ private fun SessionTerminalOverlay(
                         .clickable { showMoreMenu = true },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.MoreHoriz, contentDescription = "More options", tint = p.ink, modifier = Modifier.size(21.dp))
+                    Icon(Icons.Rounded.MoreHoriz, contentDescription = "More options", tint = headerInk, modifier = Modifier.size(21.dp))
                 }
                 DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                     if (!terminal.owns && (terminal.macOpen || terminal.observingOther)) {

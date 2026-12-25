@@ -79,6 +79,7 @@ public struct FeedReelsScreen: View {
     @State private var currentID: String? = nil
     @State private var muted: Bool = true
     @State private var hudHidden: Bool = false
+    @State private var commentsExpanded = false
     @State private var commentsOpenPostId: String? = nil
     @State private var headerPlayer: MobileHeaderPlayer? = nil
     @State private var slideDrafts: [String: String] = [:]
@@ -223,15 +224,20 @@ public struct FeedReelsScreen: View {
                     withAnimation(Motion.micro) { currentID = posts[idx].id }
                 }
             }
-            .sheet(
-                isPresented: Binding(
-                    get: { !showSideComments && commentsPost != nil },
-                    set: { open in
-                        if !open { commentsOpenPostId = nil }
-                    }
-                )
-            ) {
-                if let post = commentsPost {
+            .accessibilityHidden(!showSideComments && commentsPost != nil)
+            .onChange(of: commentsOpenPostId) { _, _ in commentsExpanded = false }
+
+            // The reel extends beneath both safe areas. Anchor the drawer to
+            // the reader's usable bounds so its composer stays above the keyboard.
+            if !showSideComments, let post = commentsPost {
+                let fraction: CGFloat = post.visualMedia.isEmpty ? 0.74 : 0.63
+                let normalHeight = (outer.size.height + safeTop + safeBottom) * fraction - safeBottom
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(post.visualMedia.isEmpty ? 0.12 : 0.001)
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture { dismissComments() }
+                        .accessibilityHidden(true)
                     MobileInstagramCommentsSheet(
                         store: store,
                         post: post,
@@ -247,16 +253,28 @@ public struct FeedReelsScreen: View {
                         onSend: { text, images in
                             submitReply(post: post, text: text, choiceKey: nil, resolve: false, attachActiveMedia: true, images: images)
                         },
-                        onClose: {
-                            commentsOpenPostId = nil
-                        }
+                        onClose: dismissComments,
+                        expanded: $commentsExpanded
                     )
-                    .presentationDetents([.fraction(post.visualMedia.isEmpty ? 0.74 : 0.63), .large])
-                    .presentationDragIndicator(.visible)
-                    .presentationCornerRadius(24)
-                    .presentationBackground(.ultraThinMaterial)
+                    .frame(height: commentsExpanded ? outer.size.height : min(outer.size.height, max(240, normalHeight)))
+                    .background {
+                        UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22)
+                            .fill(scheme == .dark ? Color(red: 0.082, green: 0.082, blue: 0.094) : Color.white)
+                            .ignoresSafeArea(edges: .bottom)
+                            .shadow(color: .black.opacity(0.28), radius: 20, y: -10)
+                    }
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape, dismissComments)
+                    .transition(reduce ? .opacity : .move(edge: .bottom))
                 }
+                .frame(width: outer.size.width, height: outer.size.height, alignment: .bottom)
             }
+        }
+    }
+
+    private func dismissComments() {
+        withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
+            commentsOpenPostId = nil
         }
     }
 
@@ -1341,7 +1359,7 @@ private struct MobileFeedReelCard: View {
     // MARK: - Right-Side Overlaid Vertical Instagram/TikTok Action Rail (Matches Mac/Web Reels)
 
     private var rightVerticalActionRail: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             // 1. Harness Logo Avatar + Open / Resume pip (matches reference screenshot!)
             if !post.authorPane.isEmpty {
                 let isLiveAgent = store.state.railAgents.contains(where: { $0.pane == post.authorPane })
@@ -1350,7 +1368,7 @@ private struct MobileFeedReelCard: View {
                         ZStack {
                             Circle()
                                 .fill(isCinema ? Color.black.opacity(0.54) : MeniscusPalette.cardBg(scheme))
-                                .frame(width: 44, height: 44)
+                                .frame(width: 35, height: 35)
                                 .overlay(
                                     Circle().strokeBorder(
                                         isCinema ? Color.white.opacity(0.32) : Color.primary.opacity(0.14),
@@ -1361,7 +1379,7 @@ private struct MobileFeedReelCard: View {
 
                             HarnessLogoBadge(
                                 kind: resolvedAuthorHarness,
-                                size: 24,
+                                size: 21,
                                 showTile: false,
                                 monochromeTint: isCinema ? .white : nil
                             )
@@ -1370,7 +1388,7 @@ private struct MobileFeedReelCard: View {
                             Image(systemName: isLiveAgent ? "arrow.up.right" : "arrow.uturn.forward")
                                 .font(.system(size: 8.5, weight: .heavy))
                                 .foregroundStyle(.white)
-                                .frame(width: 17, height: 17)
+                                .frame(width: 15, height: 15)
                                 .background(Tone.working, in: Circle())
                                 .overlay(
                                     Circle().strokeBorder(isCinema ? Color.black : MeniscusPalette.canvasBg(scheme), lineWidth: 1.5)
@@ -1432,14 +1450,14 @@ private struct MobileFeedReelCard: View {
                     Image(systemName: symbol)
                         .font(.system(size: 16.5, weight: .semibold))
                         .foregroundStyle(tint != nil || isCinema ? Color.white : Color.primary)
-                        .frame(width: 42, height: 42)
+                        .frame(width: 35, height: 35)
                         .background {
                             if let tint {
                                 Circle().fill(tint.opacity(0.92))
                             } else if isCinema {
                                 Circle().fill(Color.black.opacity(0.46))
                             } else {
-                                Circle().fill(.regularMaterial)
+                                Circle().fill(MeniscusPalette.cardBg(scheme))
                             }
                         }
                         .overlay(
@@ -1549,13 +1567,7 @@ private struct MobileFeedReelCard: View {
                 .onSubmit { sendInlineDraft() }
 
                 Button(action: sendInlineDraft) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 26))
-                        .foregroundStyle(
-                            canSend
-                                ? Tone.working
-                                : (isCinema ? Color.white.opacity(0.32) : Color.secondary.opacity(0.34))
-                        )
+                    ReelSendIcon()
                 }
                 .buttonStyle(Pressable())
                 .disabled(!canSend)
@@ -1653,6 +1665,16 @@ private struct ReplyPhoto {
     }
 }
 
+private struct ReelSendIcon: View {
+    var body: some View {
+        Image(systemName: "arrow.up")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .frame(width: 30, height: 30)
+            .background(Tone.working, in: Circle())
+    }
+}
+
 private struct MobileInstagramCommentsSheet: View {
     let store: ReflexMobileStore
     let post: FeedPostInfo
@@ -1667,6 +1689,7 @@ private struct MobileInstagramCommentsSheet: View {
     @State private var attachment: ReplyPhoto?
     @State private var photoFailed = false
     let onClose: () -> Void
+    var expanded: Binding<Bool>? = nil
 
     @Environment(\.colorScheme) private var scheme
     @FocusState private var composerFocused: Bool
@@ -1688,23 +1711,47 @@ private struct MobileInstagramCommentsSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                HStack {
-                    Spacer()
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
-                            .background(Color.primary.opacity(0.08), in: Circle())
+            HStack {
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Color.primary.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Close comments")
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, expanded == nil ? 14 : 21)
+            .padding(.bottom, 10)
+            .overlay(alignment: .top) {
+                if let expanded {
+                    Button {
+                        withAnimation { expanded.wrappedValue.toggle() }
+                    } label: {
+                        Capsule().fill(Color.secondary.opacity(0.25))
+                            .frame(width: 36, height: 4)
+                            .padding(.top, 9)
+                            .frame(width: 140, height: 44, alignment: .top)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(Pressable())
-                    .accessibilityLabel("Close comments")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(expanded.wrappedValue ? "Collapse comments" : "Expand comments")
+                    .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { drag in
+                        if drag.translation.height > 40 {
+                            if expanded.wrappedValue {
+                                withAnimation { expanded.wrappedValue = false }
+                            } else {
+                                onClose()
+                            }
+                        } else if drag.translation.height < -40 {
+                            withAnimation { expanded.wrappedValue = true }
+                        }
+                    })
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
 
             Divider().opacity(0.4)
 
@@ -1781,9 +1828,7 @@ private struct MobileInstagramCommentsSheet: View {
                     }
                     let canSend = pickedPhoto == nil && (attachment != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button(action: sendIfReady) {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 24))
-                            .foregroundStyle(canSend ? Tone.working : Color.secondary.opacity(0.32))
+                        ReelSendIcon()
                     }
                     .buttonStyle(Pressable())
                     .disabled(!canSend)
@@ -1919,32 +1964,25 @@ private struct MobileInstagramCommentsSheet: View {
 
 private struct MobileReelBackdrop: View {
     let kind: String
-    @Environment(\.colorScheme) private var scheme
 
-    private var accent: Color {
+    private var colors: (Color, Color) {
         switch kind {
-        case "decision", "question": return Tone.blocked
-        case "review": return Tone.route
-        case "blocker": return Color.red
-        case "discovery", "ready": return Tone.done
-        default: return Tone.working
+        case "decision", "question": return (Tone.blocked.opacity(0.16), Tone.working.opacity(0.10))
+        case "review", "artifact": return (Tone.route.opacity(0.16), Tone.working.opacity(0.10))
+        case "blocker": return (Color.red.opacity(0.17), Tone.blocked.opacity(0.10))
+        case "handoff": return (Tone.done.opacity(0.15), Tone.working.opacity(0.10))
+        default: return (Tone.working.opacity(0.14), Tone.route.opacity(0.11))
         }
     }
 
     var body: some View {
-        ZStack {
-            RadialGradient(
-                colors: [accent.opacity(scheme == .dark ? 0.22 : 0.10), .clear],
-                center: UnitPoint(x: 0.16, y: 0.16),
-                startRadius: 16,
-                endRadius: 310
-            )
-            RadialGradient(
-                colors: [Tone.working.opacity(scheme == .dark ? 0.12 : 0.06), .clear],
-                center: UnitPoint(x: 0.86, y: 0.78),
-                startRadius: 16,
-                endRadius: 270
-            )
+        GeometryReader { bounds in
+            // CSS radial gradients use the distance to the farthest corner.
+            let radius = hypot(bounds.size.width * 0.82, bounds.size.height * 0.82)
+            RadialGradient(colors: [colors.1, .clear], center: UnitPoint(x: 0.86, y: 0.78),
+                           startRadius: 0, endRadius: radius * 0.52)
+            RadialGradient(colors: [colors.0, .clear], center: UnitPoint(x: 0.18, y: 0.18),
+                           startRadius: 0, endRadius: radius * 0.54)
         }
     }
 }

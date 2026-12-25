@@ -9,7 +9,10 @@ plistlib.dump(d,open('Parity.xctestrun','wb'))
 PY
 out=$(mktemp -d "$PWD/run.XXXXXXXX")
 echo "$out" >"latest-${1:-phone}"
-xcodebuild test-without-building -xctestrun Parity.xctestrun -destination "platform=iOS Simulator,id=$id" -parallel-testing-enabled NO -only-testing:MobileUITests/Mobile/testVisualParity -resultBundlePath "$out/results.xcresult" >"$out/log" 2>&1 || { tail -10 "$out/log"; exit 1; }
+status=0
+xcodebuild test-without-building -xctestrun Parity.xctestrun -destination "platform=iOS Simulator,id=$id" -parallel-testing-enabled NO -only-testing:MobileUITests/Mobile/testVisualParity -resultBundlePath "$out/results.xcresult" >"$out/log" 2>&1 || status=$?
+# A failed position assertion is precisely when reviewers need the screenshots.
+if ((status)); then tail -12 "$out/log"; fi
 xcrun xcresulttool export attachments --path "$out/results.xcresult" --output-path "$out/screens"
 cd "$out/screens"
 python3 - <<'PY'
@@ -23,4 +26,4 @@ for screen in ['agents','feed','comments','terminal']:
     for platform in ['web','ios']:
         assert os.path.isfile(platform+'-'+screen+'.png')
 PY
-grep -F 'TEST EXECUTE SUCCEEDED' "$out/log"
+exit "$status"

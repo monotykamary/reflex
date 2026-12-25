@@ -52,3 +52,9 @@ swiftc rows.swift -o rows
 ```
 
 The checker expects line 90 in each live capture. After scrolling back, it expects an earlier last line. OCR can miss text, so inspect any flagged image and confirm the prompt is visible under line 90. The script cannot verify cursor shape or identify every missing row.
+
+## Comparing successive builds
+
+Run `(cd review && python3 ../compare.py)` with ImageMagick on PATH. Each result is the mean absolute channel difference from the corresponding web capture, on a scale from 0 to 255. The script removes the fixed system insets for the three portrait devices above and the extra WebView Shell toolbar. It rejects a viewport mismatch. Change the inset constants if the test devices change.
+
+Use the same fixtures, device models and appearance for both runs. Lower values indicate closer colors and placement at the pixel level. Review the overlays as well. A large blank area can dominate the score, and a single-pixel text shift can raise it even when text is legible. The score cannot establish complete parity.

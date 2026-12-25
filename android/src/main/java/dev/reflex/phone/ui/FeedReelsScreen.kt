@@ -116,11 +116,11 @@ private fun feedKindTone(kind: String, p: MeniscusPalette): Color = when (kind.l
 private fun Modifier.reelAdaptiveBackdrop(kind: String, p: MeniscusPalette): Modifier {
     val base = p.canvasBg
     val (c1, c2) = when (kind.lowercase()) {
-        "decision", "ask" -> p.toneBlocked.copy(alpha = if (p.isDark) 0.24f else 0.18f) to p.toneWorking.copy(alpha = if (p.isDark) 0.14f else 0.11f)
-        "blocker" -> p.toneDanger.copy(alpha = if (p.isDark) 0.26f else 0.18f) to p.toneBlocked.copy(alpha = if (p.isDark) 0.14f else 0.11f)
-        "discovery", "review" -> p.toneRoute.copy(alpha = if (p.isDark) 0.24f else 0.17f) to p.toneWorking.copy(alpha = if (p.isDark) 0.14f else 0.11f)
-        "handoff" -> p.toneDone.copy(alpha = if (p.isDark) 0.22f else 0.16f) to p.toneWorking.copy(alpha = if (p.isDark) 0.14f else 0.11f)
-        else -> p.toneWorking.copy(alpha = if (p.isDark) 0.22f else 0.15f) to p.toneRoute.copy(alpha = if (p.isDark) 0.14f else 0.11f)
+        "decision", "ask", "question" -> p.toneBlocked.copy(alpha = 0.16f) to p.toneWorking.copy(alpha = 0.10f)
+        "blocker" -> p.toneDanger.copy(alpha = 0.17f) to p.toneBlocked.copy(alpha = 0.10f)
+        "artifact", "review" -> p.toneRoute.copy(alpha = 0.16f) to p.toneWorking.copy(alpha = 0.10f)
+        "handoff" -> p.toneDone.copy(alpha = 0.15f) to p.toneWorking.copy(alpha = 0.10f)
+        else -> p.toneWorking.copy(alpha = 0.14f) to p.toneRoute.copy(alpha = 0.11f)
     }
     return this
         .background(base)
@@ -129,14 +129,14 @@ private fun Modifier.reelAdaptiveBackdrop(kind: String, p: MeniscusPalette): Mod
                 brush = Brush.radialGradient(
                     colors = listOf(c1, Color.Transparent),
                     center = Offset(size.width * 0.18f, size.height * 0.18f),
-                    radius = size.maxDimension * 0.62f,
+                    radius = Offset(size.width, size.height).getDistance() * 0.82f * 0.54f,
                 ),
             )
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(c2, Color.Transparent),
-                    center = Offset(size.width * 0.85f, size.height * 0.78f),
-                    radius = size.maxDimension * 0.60f,
+                    center = Offset(size.width * 0.86f, size.height * 0.78f),
+                    radius = Offset(size.width, size.height).getDistance() * 0.82f * 0.52f,
                 ),
             )
         }
@@ -521,7 +521,7 @@ private fun ReelBottomChrome(
         modifier = Modifier
             .fillMaxWidth()
             .background(scrimBrush)
-            .padding(start = 14.dp, end = 12.dp, top = if (cinemaMode) 28.dp else 10.dp, bottom = 10.dp)
+            .padding(start = 16.dp, end = 16.dp, top = if (cinemaMode) 28.dp else 10.dp, bottom = 12.dp)
             .imePadding(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -551,9 +551,9 @@ private fun ReelBottomChrome(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(kindTone.copy(alpha = if (cinemaMode) 0.28f else 0.16f))
-                            .border(0.6.dp, kindTone.copy(alpha = 0.55f), CircleShape)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                            .background(kindTone.copy(alpha = if (cinemaMode) 0.28f else 0.09f))
+                            .border(0.6.dp, kindTone.copy(alpha = if (cinemaMode) 0.55f else 0.20f), CircleShape)
+                            .padding(horizontal = 7.dp, vertical = 1.dp),
                     ) {
                         Text(
                             text = feedKindLabel(post.kind),
@@ -748,7 +748,7 @@ private fun ReelBottomChrome(
             // Right-side vertical floating action rail
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 val railFill = if (cinemaMode) Color(0x99181A22) else p.surfaceCard.copy(alpha = 0.94f)
                 val railRim = if (cinemaMode) Color.White.copy(alpha = 0.22f) else p.line
@@ -804,21 +804,21 @@ private fun ReelBottomChrome(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier.clickable { onOpenAuthor() },
                 ) {
-                    Box(modifier = Modifier.size(44.dp)) {
+                    Box(modifier = Modifier.size(35.dp)) {
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(35.dp)
                                 .clip(CircleShape)
                                 .background(railFill)
                                 .border(1.dp, railRim, CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
-                            HarnessLogoTile(harness = post.authorKind.ifBlank { post.author }, size = 28.dp, cornerRadius = 14.dp)
+                            HarnessLogoTile(harness = post.authorKind.ifBlank { post.author }, size = 22.dp, cornerRadius = 11.dp)
                         }
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .size(18.dp)
+                                .size(15.dp)
                                 .clip(CircleShape)
                                 .background(p.toneWorking)
                                 .border(1.5.dp, if (cinemaMode) Color(0xFF08090C) else p.canvasBg, CircleShape),
@@ -835,10 +835,10 @@ private fun ReelBottomChrome(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier.clickable { onOpenReplies() },
                 ) {
-                    Box(modifier = Modifier.size(44.dp)) {
+                    Box(modifier = Modifier.size(35.dp)) {
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(35.dp)
                                 .clip(CircleShape)
                                 .background(railFill)
                                 .border(1.dp, railRim, CircleShape),
@@ -902,7 +902,7 @@ private fun ReelBottomChrome(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .size(18.dp)
+                                .size(15.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.75f))
                                 .clickable { reply.images = attachedImages.filterIndexed { i, _ -> i != idx } },
@@ -985,16 +985,16 @@ private fun ReelBottomChrome(
             val canSend = !uploadingImage && (replyDraft.isNotBlank() || attachedImages.isNotEmpty())
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(30.dp)
                     .clip(CircleShape)
-                    .background(if (canSend) p.toneWorking else if (cinemaMode) Color.White.copy(alpha = 0.14f) else p.surfaceElevated)
+                    .background(p.toneWorking)
                     .clickable(enabled = canSend) { submitInlineReply() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowUpward,
                     contentDescription = "Send reply",
-                    tint = if (canSend) Color.White else fgMuted,
+                    tint = Color.White,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -1204,9 +1204,9 @@ private fun FeedRepliesSheet(
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         onDismissRequest = onDismiss,
-        containerColor = if (p.isDark) Color(0xFF191A1E) else Color.White,
+        containerColor = p.surfaceCard,
         dragHandle = null,
-        scrimColor = Color.Black.copy(alpha = if (slide == null) 0.36f else 0.08f),
+        scrimColor = Color.Black.copy(alpha = if (slide == null) 0.12f else 0.08f),
         contentColor = p.ink,
     ) {
         Column(
@@ -1355,9 +1355,9 @@ private fun FeedRepliesSheet(
                     val canSend = !uploading && (draft.isNotBlank() || attached.isNotEmpty())
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
-                            .background(if (canSend) p.toneWorking else p.surfaceElevated)
+                            .background(p.toneWorking)
                             .clickable(enabled = canSend) {
                                 bridge.replyFeed(post.id, draft, images = attached.map { it.path },
                                     mediaPath = slide?.path, mediaDisplayPath = slide?.displayPath,
@@ -1370,7 +1370,7 @@ private fun FeedRepliesSheet(
                         Icon(
                             imageVector = Icons.Rounded.ArrowUpward,
                             contentDescription = "Send",
-                            tint = if (canSend) Color.White else p.inkDim,
+                            tint = Color.White,
                             modifier = Modifier.size(18.dp),
                         )
                     }

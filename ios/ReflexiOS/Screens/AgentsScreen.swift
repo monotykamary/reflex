@@ -147,6 +147,8 @@ public struct AgentsScreen: View {
                 VStack(alignment: .leading, spacing: 14) {
                     // 1. Reflex Brand Header
                     reflexHeader
+                        .padding(.bottom, 5)
+                        .overlay(alignment: .bottom) { Divider().padding(.horizontal, -16).offset(y: 5) }
 
                     // 2. Search Bar
                     if !allAgents.isEmpty {
@@ -245,7 +247,7 @@ public struct AgentsScreen: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 10)
+                .padding(.top, 12)
                 .padding(.bottom, 146)
             }
             .background(MeniscusPalette.canvasBg(scheme).ignoresSafeArea())
@@ -300,17 +302,10 @@ public struct AgentsScreen: View {
         HStack(spacing: 10) {
             ReflexBrandMark(size: 28)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Reflex")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
-                if !store.serverName.isEmpty {
-                    Text(store.isDemoMode ? "\(store.serverName) · Demo" : store.serverName)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
+            Text("Reflex")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(.primary)
+                .accessibilityHint(store.serverName)
 
             Spacer(minLength: 6)
 
@@ -323,7 +318,7 @@ public struct AgentsScreen: View {
                 Text(
                     !store.connected
                         ? "Offline"
-                        : (store.workingCount > 0 ? "\(store.workingCount) working" : "Ready")
+                        : (store.workingCount > 0 ? "\(store.workingCount) working" : (allAgents.count == 1 ? "1 agent" : "\(allAgents.count) agents"))
                 )
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .monospacedDigit()
@@ -711,7 +706,7 @@ public struct AgentsScreen: View {
             Spacer()
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 19)
         .meniscusContentCard(radius: 16)
     }
 
@@ -850,7 +845,7 @@ public struct AgentsScreen: View {
 
                 // Image attachment picker
                 PhotosPicker(selection: $inlinePickedPhoto, matching: .images, photoLibrary: .shared()) {
-                    Image(systemName: inlineAttachedImages.isEmpty ? "photo" : "photo.fill")
+                    Image(systemName: inlineAttachedImages.isEmpty ? "paperclip" : "photo.fill")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(inlineAttachedImages.isEmpty ? Color.secondary : Tone.working)
                         .frame(width: 26, height: 28)
@@ -919,8 +914,9 @@ public struct AgentsScreen: View {
             }
             .padding(.leading, 8)
             .padding(.trailing, 7)
-            .frame(height: 44)
-            .meniscusGlassCapsule()
+            .frame(height: 46)
+            .background(MeniscusPalette.cardBg(scheme), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1)))
         }
         .onChange(of: inlinePickedPhoto) { _, item in
             guard let item else { return }
@@ -1049,7 +1045,7 @@ private struct AgentTreeRow: View {
                 .foregroundStyle(.secondary.opacity(0.55))
         }
         .padding(.horizontal, 13)
-        .padding(.vertical, 11)
+        .padding(.vertical, 14)
         .background(isSelected ? Tone.working.opacity(scheme == .dark ? 0.12 : 0.08) : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)

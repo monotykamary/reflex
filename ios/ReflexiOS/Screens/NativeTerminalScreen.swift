@@ -565,7 +565,6 @@ public struct NativeTerminalScreen: View {
         let fgMuted: SwiftUI.Color = isLightTheme ? SwiftUI.Color(hex: 0x1E2333).opacity(0.62) : .white.opacity(0.62)
         let headerBg: SwiftUI.Color = isLightTheme ? SwiftUI.Color.black.opacity(0.05) : SwiftUI.Color.black.opacity(0.32)
         let cur = liveAgent
-        let baseKind = HarnessIdentity.baseKind(cur.kind)
         let statusWord = HarnessIdentity.statusWord(cur.status)
 
         return HStack(spacing: 8) {
@@ -573,8 +572,7 @@ public struct NativeTerminalScreen: View {
                 Button(action: onBack) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 14.5, weight: .semibold))
-                        .frame(width: 30, height: 30)
-                        .background(fg.opacity(0.08), in: Circle())
+                        .frame(width: 36, height: 44)
                 }
                 .foregroundStyle(fg)
                 .buttonStyle(Pressable())
@@ -585,33 +583,21 @@ public struct NativeTerminalScreen: View {
                 MeniscusHaptics.shared.keyTap()
                 showSwitcher = true
             } label: {
-                HStack(spacing: 8) {
-                    HarnessLogoBadge(
-                        kind: cur.kind,
-                        size: 26,
-                        monochromeTint: isLightTheme ? SwiftUI.Color(hex: 0x1E2333) : .white
-                    )
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 4) {
-                            Text(cur.title.isEmpty ? cur.name : cur.title)
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(fg)
-                                .lineLimit(1)
-                            if store.state.railAgents.count > 1 {
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(fgMuted)
-                            }
-                        }
-
-                        HStack(spacing: 5) {
-                            AgentBead(status: cur.status, size: 6.5)
-                            Text("\(baseKind.isEmpty ? cur.kind : baseKind) · \(cur.folder) · \(statusWord)\(cur.remote ? " · \(cur.machine)" : "")")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(fgMuted)
-                                .lineLimit(1)
-                        }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(cur.title.isEmpty ? cur.name : cur.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(isLightTheme ? Tone.working : fg.opacity(0.88))
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        AgentBead(status: cur.status, size: 7)
+                        Text(statusWord + (cur.remote ? " · " + cur.machine : ""))
+                            .font(.system(size: 11))
+                            .foregroundStyle(fgMuted)
+                            .lineLimit(1)
+                        Circle()
+                            .fill(controller.connected ? Tone.done : Tone.blocked)
+                            .frame(width: 6, height: 6)
+                            .accessibilityLabel(controller.connected ? "Connected" : "Offline")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -628,9 +614,9 @@ public struct NativeTerminalScreen: View {
                 Image(systemName: showKeyDeck ? "keyboard.chevron.compact.down" : "keyboard")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(showKeyDeck ? Tone.working : fg.opacity(0.84))
-                    .frame(width: 30, height: 30)
+                    .frame(width: 36, height: 44)
                     .background(
-                        (showKeyDeck ? Tone.working.opacity(0.16) : fg.opacity(0.06)),
+                        (showKeyDeck ? Tone.working.opacity(0.16) : SwiftUI.Color.clear),
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                     )
             }
@@ -728,13 +714,12 @@ public struct NativeTerminalScreen: View {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(fg.opacity(0.88))
-                    .frame(width: 30, height: 30)
-                    .background(fg.opacity(0.07), in: Circle())
+                    .frame(width: 36, height: 44)
             }
             .accessibilityLabel("Terminal options")
         }
         .padding(.horizontal, 12)
-        .frame(height: 48)
+        .frame(height: 60)
         .background(headerBg)
     }
 

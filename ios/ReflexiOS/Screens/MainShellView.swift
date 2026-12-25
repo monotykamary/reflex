@@ -435,57 +435,62 @@ public struct MainShellView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Meniscus Liquid Glass 5-Tab Bottom Capsule Bar
             if store.selectedTab != .feed {
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 4) {
-                        ForEach(MobileTab.allCases) { tab in
-                            let on = store.selectedTab == tab
-                            Button {
-                                MeniscusHaptics.shared.keyTap()
-                                withAnimation(Motion.pick(Motion.swap, reduce: reduce)) {
-                                    store.selectedTab = tab
-                                }
-                            } label: {
-                                VStack(spacing: 2.5) {
-                                    ZStack(alignment: .topTrailing) {
-                                        Image(systemName: tab.symbol)
-                                            .font(.system(size: 17, weight: on ? .semibold : .regular))
-                                        if tab == .agents && store.blockedCount > 0 {
-                                            Circle()
-                                                .fill(Tone.blocked)
-                                                .frame(width: 7, height: 7)
-                                                .offset(x: 4, y: -2)
-                                        } else if tab == .feed && store.feed.open > 0 {
-                                            Circle()
-                                                .fill(Tone.working)
-                                                .frame(width: 7, height: 7)
-                                                .offset(x: 4, y: -2)
+                HStack(spacing: 4) {
+                    ForEach(MobileTab.allCases) { tab in
+                        let on = store.selectedTab == tab
+                        let count = tab == .agents ? store.livePrompts.count
+                            : (tab == .feed ? store.livePrompts.count + store.feed.open : 0)
+                        Button {
+                            MeniscusHaptics.shared.keyTap()
+                            withAnimation(Motion.pick(Motion.swap, reduce: reduce)) {
+                                store.selectedTab = tab
+                            }
+                        } label: {
+                            VStack(spacing: 3) {
+                                Image("nav_" + tab.rawValue.lowercased())
+                                    .resizable()
+                                    .frame(width: 21, height: 21)
+                                    .accessibilityHidden(true)
+                                    .overlay(alignment: .topTrailing) {
+                                        if count > 0 {
+                                            Text(count > 99 ? "99+" : String(count))
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundStyle(Color.black)
+                                                .padding(.horizontal, 4)
+                                                .frame(minWidth: 16, minHeight: 16)
+                                                .background(Tone.blocked, in: Capsule())
+                                                .fixedSize()
+                                                .offset(x: 11, y: -3)
+                                                .accessibilityHidden(true)
                                         }
                                     }
-                                    Text(tab.rawValue)
-                                        .font(.system(size: 9.5, weight: on ? .semibold : .medium))
-                                }
-                                .foregroundStyle(on ? Tone.working : Color.primary.opacity(0.62))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 50)
-                                .background {
-                                    if on {
-                                        Capsule()
-                                            .fill(Tone.working.opacity(0.14))
-                                            .matchedGeometryEffect(id: "tab-active", in: tabGlassNS)
-                                    }
+                                Text(tab.rawValue)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .foregroundStyle(on ? Tone.working : Color.primary.opacity(0.62))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                            .contentShape(Rectangle())
+                            .background {
+                                if on {
+                                    RoundedRectangle(cornerRadius: 14)
+                                        .fill(Tone.working.opacity(0.12))
+                                        .matchedGeometryEffect(id: "tab-active", in: tabGlassNS)
                                 }
                             }
-                            .buttonStyle(.plain)
                         }
+                        .accessibilityValue(count > 0 ? String(count) : "")
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .meniscusGlassCapsule()
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 6)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial)
+                .overlay(alignment: .top) { Divider() }
             }
         }
     }

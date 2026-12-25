@@ -33,12 +33,31 @@ final class Mobile: XCTestCase {
         XCTAssertTrue(comments.waitForExistence(timeout: 10))
         capture("ios-feed")
         comments.tap()
-        XCTAssertTrue(app.buttons["Close comments"].waitForExistence(timeout: 5))
+        let close = app.buttons["Close comments"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
         capture("ios-comments")
+        // The web sheet extends to both edges, including in portrait on iPad mini.
+        XCTAssertLessThan(app.frame.maxX - close.frame.maxX, 24)
+        let initialTop = close.frame.minY
+        // The empty text thread covers the lower 74% of the viewport.
+        XCTAssertEqual(close.frame.midY, app.frame.height * 0.26 + 35, accuracy: 12)
+        XCTAssertGreaterThan(app.buttons["Send comment"].frame.midY, app.frame.height - 86)
+        let expand = app.buttons["Expand comments"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 3))
+        expand.tap()
+        let collapse = app.buttons["Collapse comments"]
+        XCTAssertTrue(collapse.waitForExistence(timeout: 3))
+        XCTAssertLessThan(close.frame.minY, initialTop - 40)
+        collapse.tap()
+        XCTAssertTrue(expand.waitForExistence(timeout: 3))
+        close.tap()
+        XCTAssertTrue(comments.waitForExistence(timeout: 3))
       } else {
         if screen == "terminal" {
           XCTAssertTrue(app.buttons["Show KeyDeck"].waitForExistence(timeout: 10))
           XCTAssertFalse(app.keyboards.firstMatch.exists)
+        } else {
+          XCTAssertTrue(app.buttons["Feed"].firstMatch.waitForExistence(timeout: 5))
         }
         capture("ios-" + screen)
       }
