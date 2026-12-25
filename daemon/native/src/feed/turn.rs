@@ -339,14 +339,20 @@ async fn exchange_hook_ack(stream: &mut UnixStream, reason: &str) -> Result<()> 
 impl Feed {
     pub(super) async fn mid_turn(&self, stream: &mut UnixStream, q: &Value) -> Result<()> {
         let mut st = self.state.lock().await;
-        let Some((pane, _kind, _session)) = st.valid_hook_owner(q) else {
+        let Some((pane, kind, _session)) = st.valid_hook_owner(q) else {
             return Ok(());
         };
         if let Some(sub) = st.subscribers.get_mut(&pane) {
             sub.fg_idle.clear(TurnEvent::PreInvoke);
         }
         let (mut reason, replies) = st.outbox_for_pane(&pane, false);
-        let (batch, urgent, unread) = st.mid_turn_batch(&pane);
+        // Codex calls after each tool. Keep ordinary posts on the idle
+        // path and avoid scanning the entire feed on every completion.
+        let (batch, urgent, unread) = if kind == "codex" {
+            (None, 0, 0)
+        } else {
+            st.mid_turn_batch(&pane)
+        };
         let mut hint_ids = vec![];
         if let Some(batch) = batch {
             reason.push_str(&batch.text);
@@ -550,6 +556,58 @@ mod tests {
             assert_eq!(response.lines().count(), 1, "{kind}");
             assert!(response.contains("Review"));
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn codex_mid_turn_delivers_only_replies_once_after_ack() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let f = Feed::new(dir.path(), "").await?;
+        f.observe(&[
+            json!({"pane":"t1","session":"abc","kind":"codex","status":"working","cwd":"/tmp"}),
+        ])
+        .await;
+        let p = f
+            .api("", &json!({"op":"post","pane":"t1","title":"Review?"}))
+            .await?;
+        f.api(
+            "",
+            &json!({"op":"post","pane":"t2","title":"Ordinary post","mentions":["t1"]}),
+        )
+        .await?;
+        let q = json!({"pane":"t1","session":"abc","harness":"codex"});
+        for i in 1..=6 {
+            f.api("", &json!({"op":"reply","id":p["post"]["id"],"body":format!("Revision {i}"),"resolve":false})).await?;
+        }
+        let (mut server, client) = UnixStream::pair()?;
+        drop(client);
+        f.mid_turn(
+            &mut server,
+            &json!({"pane":"t1","session":"other","harness":"codex"}),
+        )
+        .await?;
+        assert!(f.mid_turn(&mut server, &q).await.is_err());
+        let (mut server, mut client) = UnixStream::pair()?;
+        client.write_all(b"+").await?;
+        f.mid_turn(&mut server, &q).await?;
+        f.mid_turn(&mut server, &q).await?;
+        f.turn_end(&mut server, &q).await?;
+        drop(server);
+        let mut out = String::new();
+        client.read_to_string(&mut out).await?;
+        assert_eq!(out.lines().count(), 1);
+        assert!(!out.contains("Ordinary post"));
+        for i in 1..=6 {
+            assert_eq!(out.matches(&format!("Revision {i}")).count(), 1);
+        }
+        let st = f.state.lock().await;
+        assert!(st.outbox_for_pane("t1", false).0.is_empty());
+        assert!(st
+            .stop_batch_info("t1")
+            .0
+            .unwrap()
+            .text
+            .contains("Ordinary post"));
         Ok(())
     }
 

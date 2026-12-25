@@ -64,9 +64,15 @@ fn json_hook(p: &Path, kind: &str, cmd: &str, sub: &str, legacy: bool) -> Result
                 "PermissionRequest",
                 "PermissionDenied",
                 "PreToolUse",
+                "PostToolUse",
                 "Stop",
             ] {
-                if kind == "codex" && !matches!(event, "PermissionRequest" | "Stop") {
+                let supported = if kind == "codex" {
+                    matches!(event, "PermissionRequest" | "PostToolUse" | "Stop")
+                } else {
+                    event != "PostToolUse"
+                };
+                if !supported {
                     continue;
                 }
                 if !h.contains_key(event) && !install {

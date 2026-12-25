@@ -144,6 +144,8 @@ assert os.path.islink(cx_link), "codex profile symlink should stay intact"
 cx = json.load(open(os.path.join(home, ".codex/hooks.json")))
 assert len(cx["hooks"]["SessionStart"]) == 1, cx
 assert len(cx["hooks"]["Stop"]) == 1
+assert len(cx["hooks"]["PostToolUse"]) == 1
+assert cx["hooks"]["PostToolUse"][0]["hooks"][0]["command"].endswith("reflex-gate codex")
 assert len(agy["reflex-gate"]["Stop"]) == 1
 assert os.path.isfile(os.path.join(home, ".local/lib/reflex/turn.mjs"))
 cx_perm = cx["hooks"]["PermissionRequest"]
@@ -289,6 +291,7 @@ assert "PermissionDenied" not in cl["hooks"], cl
 cx = json.load(open(os.path.join(home, ".codex/hooks.json")))
 assert len(cx["hooks"]["SessionStart"]) == 1, cx
 assert "PermissionRequest" not in cx["hooks"], cx
+assert "PostToolUse" not in cx["hooks"], cx
 PY
 
 # 4. pi and opencode TS plugins stay completely inert outside Reflex terminals.
@@ -471,6 +474,26 @@ with hook("agy") as proc:
         conn.sendall(b'{"reason":"<reflex-feed reply to=\\"f_1\\">Fix hero</reflex-feed>"}\n')
         assert conn.recv(1)==b"+"
     assert json.loads(proc.stdout.read())=={"injectSteps":[{"systemMessage":{"systemMessage":"<reflex-feed reply to=\"f_1\">Fix hero</reflex-feed>"}}]}
+
+# Codex replies add context without a decision or tool output rewrite.
+cx_post={"hook_event_name":"PostToolUse","tool_name":"Bash","session_id":"abc","tool_response":{"output":"ok"}}
+for extra in [{"agent_id":"child"},{"session_id":""}]:
+    assert hook("codex").communicate(json.dumps({**cx_post,**extra}),timeout=2)[0]==""
+for reply in [False,True]:
+    with hook("codex") as proc:
+        proc.stdin.write(json.dumps(cx_post))
+        proc.stdin.close()
+        with sock.accept()[0] as conn:
+            conn.settimeout(2)
+            assert json.loads(conn.makefile().readline())==dict(op="mid_turn",pane="t9",session="abc",harness="codex")
+            if reply:
+                conn.sendall(b'{"reason":"Check revision"}\n')
+                assert conn.recv(1)==b"+"
+        out=proc.stdout.read()
+        if reply:
+            assert json.loads(out)=={"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Check revision"}}
+        else:
+            assert out==""
 
 # Mid-turn push: Claude PreToolUse delivers mid_turn via additionalContext and ignores subagents.
 cl_pre={"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"},"session_id":"abc","cwd":sys.argv[1]}

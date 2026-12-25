@@ -325,22 +325,31 @@ impl Feed {
         pane: &str,
         text: &str,
         target: &Value,
+        foreground_idle: bool,
     ) -> Result<bool> {
-        let ok = crate::terminal::api(&self.core, "/api/send", &json!({"pane":pane,"text":text}))
-            .await
-            .is_ok_and(|x| x["ok"] == true);
+        let ok = crate::terminal::send_feed(
+            &self.core,
+            pane,
+            text,
+            s(target, "authorSession"),
+            foreground_idle,
+        )
+        .await
+        .is_ok();
         self.record(id, rid, pane, false, (!ok).then_some(text), target)
             .await?;
         Ok(ok)
     }
     pub(super) async fn dispatch_batch(&self, batch: OutboxBatch) -> Result<bool> {
-        let ok = crate::terminal::api(
+        let ok = crate::terminal::send_feed(
             &self.core,
-            "/api/send",
-            &json!({"pane":batch.pane,"text":batch.text}),
+            &batch.pane,
+            &batch.text,
+            &batch.session,
+            batch.foreground_idle,
         )
         .await
-        .is_ok_and(|x| x["ok"] == true);
+        .is_ok();
         let mut st = self.state.lock().await;
         let t = now();
         for item in batch.items {
@@ -444,7 +453,10 @@ impl Feed {
         let mut batches: Vec<OutboxBatch> = vec![];
         for (_, key, id, rid, pane, text, target) in due {
             let idx = *by_pane.entry(pane.clone()).or_insert_with(|| {
+                let agent = st.agent(&pane);
                 batches.push(OutboxBatch {
+                    session: s(agent, "session").to_owned(),
+                    foreground_idle: st.is_fg_idle(&pane, agent),
                     pane: pane.clone(),
                     items: vec![],
                     text: String::new(),
@@ -488,6 +500,8 @@ pub(super) struct OutboxItem {
     pub(super) target: Value,
 }
 pub(super) struct OutboxBatch {
+    session: String,
+    foreground_idle: bool,
     pub(super) pane: String,
     pub(super) items: Vec<OutboxItem>,
     pub(super) text: String,

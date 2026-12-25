@@ -5,6 +5,14 @@ use std::io::{Seek, SeekFrom};
 fn yes(v: &Value) -> bool {
     v == true || matches!(v.as_str(), Some("1" | "true" | "yes" | "on"))
 }
+// Remote helpers only parse transcripts. Only the owning daemon can
+// produce delegation evidence, so the shared field must stay None here.
+mod delegation {
+    pub(super) enum Evidence {}
+}
+#[allow(dead_code)]
+#[path = "../../../daemon/native/src/gate/topic.rs"]
+mod topic;
 #[path = "../../../daemon/native/src/gate/transcript.rs"]
 mod transcript;
 

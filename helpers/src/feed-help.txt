@@ -35,6 +35,7 @@ Post options:
   --tag TAG            Topic tag (repeatable)
   --thread ID          Link to an earlier post thread
   --supersedes ID      Replace an earlier open post
+  --reply-to PANE      Route thread replies to a live pane, including machine/pane
   --pane PANE          Override author pane id
   --cwd DIR            Override workspace directory
   --machine NAME       Override machine name

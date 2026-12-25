@@ -62,6 +62,12 @@ impl Aliases {
                 p[k] = json!(self.pane(s(raw, k), origin, peer))
             }
         }
+        if !s(raw, "replyPane").is_empty() && raw["replyTarget"].is_object() {
+            let addr = self.pane(s(raw, "replyPane"), origin, peer);
+            p["replyTarget"]["machine"] = json!(machine(&addr));
+            p["replyTarget"]["authorPane"] = json!(addr);
+            p["replyPane"] = json!(addr);
+        }
         if let Some(bindings) = p["mentionPanes"].as_object_mut() {
             for panes in bindings.values_mut().filter_map(Value::as_array_mut) {
                 for pane in panes {
@@ -151,6 +157,14 @@ impl State {
                     *value = json!(format!("{peer}{suffix}"));
                     true
                 };
+                if let Some(addr) = p.get_mut("replyPane") {
+                    if rewrite(addr) {
+                        let addr = s(p, "replyPane").to_owned();
+                        p["replyTarget"]["machine"] = json!(machine(&addr));
+                        p["replyTarget"]["authorPane"] = json!(addr);
+                        changed = true;
+                    }
+                }
                 for k in ["authorPane", "parentPane", "childPane", "machine"] {
                     if let Some(v) = p.get_mut(k) {
                         changed |= rewrite(v)

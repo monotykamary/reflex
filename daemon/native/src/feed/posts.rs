@@ -321,6 +321,15 @@ impl State {
                 p["childPane"] = child["pane"].clone()
             }
         }
+        let reply_pane = s(q, "replyPane");
+        if !reply_pane.is_empty() {
+            let dest = self.agent(reply_pane);
+            if dest.is_null() || dest["status"] == "finished" {
+                return Ok(fail("reply destination must be a live pane"));
+            }
+            p["replyPane"] = json!(reply_pane);
+            p["replyTarget"] = recipients::recipient(dest);
+        }
         bind_mentions(&mut p, &self.agents);
         let urgency = route(&p, "user", &Value::Null, None).unwrap_or("ignore");
         p["userUrgency"] = json!(urgency);
@@ -873,7 +882,7 @@ impl Feed {
         let Some(idx) = st.find(id) else {
             return Ok(fail("post not found"));
         };
-        let target_machine = s(&st.posts()[idx], "machine").to_owned();
+        let target_machine = s(recipients::reply_target(&st.posts()[idx]), "machine").to_owned();
         drop(st);
         if !q["images"].is_null() && !q["images"].is_array() {
             return Ok(fail("expected an array of images"));
@@ -894,7 +903,7 @@ impl Feed {
             return Ok(fail("post not found"));
         };
         if !media::verified(
-            s(&st.posts()[idx], "machine") == target_machine,
+            s(recipients::reply_target(&st.posts()[idx]), "machine") == target_machine,
             images.len() == raw.len(),
         ) {
             return Ok(fail("image verification failed"));
@@ -1005,7 +1014,7 @@ impl Feed {
         let mut pane = String::new();
         let (mut delivered, mut resumed, mut queued) = (false, false, false);
         for recipient in recipients {
-            if !images.is_empty() && recipient["machine"] != target["machine"] {
+            if !images.is_empty() && recipient["machine"] != target_machine {
                 continue;
             }
             let (addr, sent, launched) = self.deliver(id, &reply, &recipient, &prompt).await?;

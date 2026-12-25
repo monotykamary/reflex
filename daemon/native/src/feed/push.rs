@@ -326,13 +326,6 @@ impl State {
 impl Feed {
     async fn send_batch(&self, b: &Batch) -> Result<()> {
         let pane = &b.pane;
-        if terminal::is_core(pane) {
-            let t = rpc(&self.core, "terminal.get", json!({"terminal":pane})).await?;
-            ensure!(
-                terminal::ready_for_feed(&t, &b.session, b.foreground_idle),
-                "agent unavailable"
-            );
-        }
         {
             let mut st = self.state.lock().await;
             let a = st.agent(pane).clone();
@@ -356,18 +349,7 @@ impl Feed {
                 }
             }
         }
-        let result = if terminal::is_core(pane) {
-            rpc(
-                &self.core,
-                "terminal.send",
-                json!({"terminal":pane,"text":b.text}),
-            )
-            .await?
-        } else {
-            terminal::api(&self.core, "/api/send", &json!({"pane":pane,"text":b.text})).await?
-        };
-        ensure!(result["ok"] != false, "send rejected");
-        Ok(())
+        terminal::send_feed(&self.core, pane, &b.text, &b.session, b.foreground_idle).await
     }
     pub(super) async fn push(&self, b: Batch) {
         let sent = self.send_batch(&b).await.is_ok();

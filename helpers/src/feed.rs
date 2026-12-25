@@ -238,6 +238,11 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
                 };
                 q[k].as_array_mut().unwrap().push(json!(val()?));
             }
+            ("post", "--reply-to") => {
+                let addr = val()?.trim();
+                ensure!(!addr.is_empty(), "--reply-to requires a live pane");
+                q["replyPane"] = json!(addr)
+            }
             ("post", "--cwd") => cwd = val()?.trim().into(),
             (
                 "post",
@@ -455,7 +460,12 @@ pub fn run(args: &[String]) -> Result<()> {
                 first(p, &["id"]),
                 first(p, &["kind"]),
                 first(p, &["title"])
-            )
+            );
+            if let Some(addr) = p["replyPane"].as_str() {
+                println!("  Replies go to {addr}");
+            } else if first(p, &["authorPane", "authorSession"]).is_empty() {
+                eprintln!("No automatic reply destination. Use --reply-to PANE for a live inbox.");
+            }
         }
         "rename" => println!(
             "{}: {} -> {}",
@@ -647,6 +657,9 @@ mod tests {
     }
     #[test]
     fn arguments() {
+        let routed = request(&["post", "review", "--reply-to", "mini/t7", "--pane", "t2"]);
+        assert_eq!(routed["replyPane"], "mini/t7");
+        assert_eq!(routed["pane"], "t2");
         let q = request(&[
             "post",
             "review",

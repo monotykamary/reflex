@@ -308,6 +308,24 @@ pub(super) fn run(h: &str, args: &[String]) -> Result<Option<Value>> {
         .any(|a| matches!(a.as_str(), "--pre" | "--away-only"));
     let body: Value = serde_json::from_reader(std::io::stdin().take(4 << 20))?;
     let raw_event = field(&body, &["hook_event_name", "hookEventName"]);
+    if h == "codex" && raw_event == "PostToolUse" {
+        // Deliver replies alongside the tool result. Never replace the result
+        // or ask the permission gate to decide on an already completed tool.
+        let session = s(&body, "session_id");
+        if session.is_empty() || !s(&body, "agent_id").is_empty() {
+            return Ok(None);
+        }
+        let q = json!({"op":"mid_turn","pane":pane(),"harness":h,"session":session});
+        if let Some((socket, reason)) = feed_exchange(&q, 200) {
+            emit_and_ack(
+                socket,
+                &json!({"hookSpecificOutput":{
+                    "hookEventName":raw_event, "additionalContext":reason
+                }}),
+            )?;
+        }
+        return Ok(None);
+    }
     if h == "agy" && raw_event == "PreInvocation" {
         let session = field(&body, &["conversationId", "conversation_id"]);
         let root = field(&body, &["rootConversationId", "root_conversation_id"]);

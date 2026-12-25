@@ -18,6 +18,14 @@ gdp_fun! {
 pub(super) fn recipient(a: &Value) -> Value {
     json!({"authorPane":a["pane"],"authorName":a["name"],"authorKind":a["kind"],"authorSession":a["session"],"authorProfile":a["profile"],"cwd":a["cwd"],"machine":machine(s(a,"pane"))})
 }
+pub(super) fn reply_target(post: &Value) -> &Value {
+    if !s(post, "replyPane").is_empty() && post["replyTarget"]["authorPane"] == post["replyPane"] {
+        &post["replyTarget"]
+    } else {
+        post
+    }
+}
+
 fn is_self(p: &Value, r: &Value) -> bool {
     r["author"] == p["authorPane"]
         || (!s(p, "authorSession").is_empty()
@@ -26,6 +34,8 @@ fn is_self(p: &Value, r: &Value) -> bool {
 }
 impl State {
     pub(super) fn recipients(&self, p: &Value, r: &Value) -> Vec<Value> {
+        let thread = p;
+        let p = reply_target(thread);
         let mut out = vec![];
         let author = is_self(p, r);
         let has_author = !s(p, "authorPane").is_empty() || !s(p, "authorSession").is_empty();
@@ -34,7 +44,7 @@ impl State {
         }
         let mut seen = HashSet::new();
         let mut participants = vec![];
-        for prev in list(p, "replies").iter().rev() {
+        for prev in list(thread, "replies").iter().rev() {
             let pane = s(prev, "author");
             if pane == "user" || pane.is_empty() || p["authorPane"] == pane || !seen.insert(pane) {
                 continue;
@@ -168,7 +178,7 @@ impl Feed {
             self.record(id, rid, &pane, true, None, t).await?;
             true
         } else if allowed.prompt {
-            self.dispatch(id, rid, &pane, prompt, t).await?
+            self.dispatch(id, rid, &pane, prompt, t, !core_idle).await?
         } else {
             self.record(id, rid, &pane, false, Some(prompt), t).await?;
             false
@@ -180,4 +190,38 @@ impl Feed {
 fn direct_laws() {
     let v = gdp_wired::prelude::prove_decision(&Direct::machine(), &Direct::laws());
     assert!(v.proven && v.checked)
+}
+
+#[tokio::test]
+async fn explicit_inbox_keeps_the_original_author_and_follows_the_peer() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let feed = Feed::new(dir.path(), "").await?;
+    let mut st = feed.state.lock().await;
+    st.agents =
+        vec![json!({"pane":"t3","kind":"codex","session":"abc","status":"working","cwd":"/repo"})];
+    assert_eq!(
+        st.post(&json!({"title":"bad","replyPane":"missing"}))?["ok"],
+        false
+    );
+    let post =
+        st.post(&json!({"title":"review","mentions":["user"],"replyPane":"t3"}))?["post"].clone();
+    assert_eq!(post["authorPane"], "");
+    assert_eq!(post["userUrgency"], "urgent");
+    let reply = json!({"author":"user"});
+    let to = st.recipients(&post, &reply);
+    assert_eq!(to.len(), 1);
+    assert_eq!(st.target(&to[0]), "t3");
+    let alias = peers::Aliases::default();
+    let mut raw = post.clone();
+    raw["originHost"] = json!("other");
+    let remote = alias.translate(&raw, "other", "other");
+    assert_eq!(reply_target(&remote)["authorPane"], "other/t3");
+    assert_eq!(reply_target(&remote)["machine"], "other");
+    drop(st);
+    let r = feed
+        .api("/api/feed/reply", &json!({"id":post["id"],"body":"hi"}))
+        .await?;
+    assert_eq!(r["queued"], true);
+    assert_eq!(r["pane"], "t3");
+    Ok(())
 }

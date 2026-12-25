@@ -65,7 +65,7 @@ fn literal_write(command: &str) -> bool {
     while let Some(arg) = args.next() {
         match arg {
             "--body" | "-b" | "--kind" | "-k" | "--tag" | "-t" | "--for" | "--mention"
-            | "--option" | "-o" | "--choice" | "-c" => {
+            | "--reply-to" | "--thread" | "--option" | "-o" | "--choice" | "-c" => {
                 let Some(value) = args.next() else {
                     return false;
                 };

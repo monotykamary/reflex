@@ -865,6 +865,92 @@ mod tests {
     }
 }
 
+// Background messages must not submit a user's draft. "idle" only means
+// the previous turn finished. Codex draws the placeholder on an empty line.
+fn empty_codex_composer(screen: &str) -> bool {
+    let rows: Vec<_> = screen
+        .trim_end()
+        .lines()
+        .rev()
+        .take(10)
+        .map(str::trim)
+        .collect();
+    let Some(index) = rows.iter().position(|l| l.starts_with('›')) else {
+        return false;
+    };
+    // A nonblank continuation row is part of a multiline draft.
+    (index == 0 || rows[index - 1].is_empty())
+        && matches!(rows[index], "› Ask Codex to do anything" | "›")
+        && screen.lines().rev().take(10).all(|l| {
+            !l.contains("⇧← to answer")
+                && !l.contains("enter submit")
+                && !l.contains("ctrl+enter to send now")
+        })
+}
+
+pub(crate) async fn send_feed(
+    core: &str,
+    pane: &str,
+    message: &str,
+    session: &str,
+    foreground_idle: bool,
+) -> Result<()> {
+    if !is_core(pane) {
+        let r = api(core, "/api/send", &json!({"pane":pane,"text":message})).await?;
+        ensure!(r["ok"] == true, "send rejected");
+        return Ok(());
+    }
+    if let Some((name, _)) = pane.split_once('/') {
+        wake(core, name, Some(pane)).await;
+        activity(pane);
+    }
+    let t = rpc(core, "terminal.get", json!({"terminal":pane})).await?;
+    ensure!(
+        ready_for_feed(&t, session, foreground_idle),
+        "agent unavailable"
+    );
+    if kind(&t) == "codex" {
+        let frame = rpc(core, "terminal.read", json!({"terminal":pane,"lines":0})).await?;
+        ensure!(
+            empty_codex_composer(text(&frame, "text")),
+            "composer occupied"
+        );
+    }
+    let mut params = json!({"terminal":pane,"text":message});
+    let state = text(&t["status"], "state");
+    if matches!(state, "working" | "idle") {
+        params["if"] = json!(state);
+    }
+    let r = rpc(core, "terminal.send", params).await?;
+    ensure!(r["ok"] != false, "send rejected");
+    Ok(())
+}
+
+#[test]
+fn codex_composer_defers_drafts_and_menus() {
+    let screen = "output\n\n› Ask Codex to do anything\n\n GPT-6 · ~/project\n ? for shortcuts";
+    assert!(empty_codex_composer(screen));
+    for text in [
+        "Did we ",
+        "Let's continue working on longer",
+        "1. Approve",
+        "draft\n more",
+    ] {
+        assert!(!empty_codex_composer(
+            &screen.replace("Ask Codex to do anything", text)
+        ));
+    }
+    assert!(!empty_codex_composer(&format!("{screen}\n› Did we")));
+    assert!(!empty_codex_composer(&format!("⇧← to answer\n{screen}")));
+    assert!(!empty_codex_composer("still drawing"));
+    assert!(!empty_codex_composer(
+        "›
+  second line
+
+  footer"
+    ));
+}
+
 /// Recheck the live process before sending an unsolicited feed notification,
 /// allowing a verified foreground-idle AGY pane whose terminal status stays
 /// "working" only because background tasks are running.
