@@ -22,21 +22,26 @@ gdp_fun! {
 }
 
 // Deliberately smaller than a shell. No substitutions, redirection, globs,
-// variables, command lists, escapes outside single quotes, or option injection.
-fn pipeline(text: &str) -> Option<Vec<Vec<String>>> {
+// variables, conditional execution, or option injection. Validate each stage
+// independently, including all commands following literal separators.
+fn parse_read(text: &str) -> Option<()> {
     if text.len() > 8192 || text.contains(['\r', '\n', '\0']) {
         return None;
     }
-    let mut stages = vec![Vec::new()];
+    let mut words = Vec::new();
+    let mut first = true;
+    let mut count = 0;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             ' ' | '\t' => continue,
-            '|' => {
-                if stages.last()?.is_empty() || stages.len() >= 12 {
+            '|' | ';' => {
+                count += 1;
+                if count >= 12 || !stage(&words, first) {
                     return None;
                 }
-                stages.push(Vec::new());
+                words.clear();
+                first = c == ';';
                 continue;
             }
             _ => {}
@@ -48,13 +53,22 @@ fn pipeline(text: &str) -> Option<Vec<Vec<String>>> {
                 if ch == c {
                     break;
                 }
-                if ch.is_control() || (c == '"' && matches!(ch, '$' | '`' | '\\' | '!')) {
+                // Keep regex escapes literal. Reject escaped quotes and shell syntax.
+                if c == '"'
+                    && ch == '\\'
+                    && !chars
+                        .peek()
+                        .is_some_and(|x| x.is_ascii_alphanumeric() || "|.()[]^+*?".contains(*x))
+                {
+                    return None;
+                }
+                if ch.is_control() || (c == '"' && matches!(ch, '$' | '`' | '!')) {
                     return None;
                 }
                 word.push(ch);
             }
         } else {
-            let literal = |ch: char| ch.is_ascii_alphanumeric() || "-._/".contains(ch);
+            let literal = |ch: char| ch.is_ascii_alphanumeric() || "-._/{},".contains(ch);
             if !literal(c) {
                 return None;
             }
@@ -66,13 +80,33 @@ fn pipeline(text: &str) -> Option<Vec<Vec<String>>> {
         if word.is_empty()
             || chars
                 .peek()
-                .is_some_and(|ch| !matches!(ch, ' ' | '\t' | '|'))
+                .is_some_and(|ch| !matches!(ch, ' ' | '\t' | '|' | ';'))
         {
             return None;
         }
-        stages.last_mut()?.push(word);
+        // Expand a single bounded numeric list only in unquoted operands.
+        // Each result is checked as a separate argument (including uniq output).
+        if c != '\'' && c != '"' && word.contains(['{', '}', ',']) {
+            let (prefix, rest) = word.split_once('{')?;
+            let (list, suffix) = rest.split_once('}')?;
+            if words.is_empty()
+                || !list.contains(',')
+                || prefix.contains([',', '}'])
+                || suffix.contains([',', '{', '}'])
+            {
+                return None;
+            }
+            for (i, n) in list.split(',').enumerate() {
+                if i >= 64 || n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                words.push(format!("{prefix}{n}{suffix}"));
+            }
+        } else {
+            words.push(word);
+        }
     }
-    Some(stages)
+    stage(&words, first).then_some(())
 }
 
 fn path(x: &str) -> bool {
@@ -96,6 +130,7 @@ fn stage(words: &[String], first: bool) -> bool {
     let paths = |xs: &[String]| !xs.is_empty() && xs.iter().all(|x| path(x));
     let input = |xs: &[String]| if first { paths(xs) } else { xs.is_empty() };
     match program.as_str() {
+        "echo" if first => !args.is_empty() && args.iter().all(|x| !x.contains('\\')),
         "find" if first => {
             let n = args.iter().take_while(|x| path(x)).count();
             n > 0
@@ -110,7 +145,7 @@ fn stage(words: &[String], first: bool) -> bool {
                 }
         }
         "grep" => {
-            let n = args.iter().take_while(|x| flags(x, "nEFivw")).count();
+            let n = args.iter().take_while(|x| flags(x, "nEFivwc")).count();
             args.get(n).is_some_and(|pattern| !pattern.starts_with('-')) && input(&args[n + 1..])
         }
         "diff" if first => {
@@ -144,7 +179,7 @@ fn stage(words: &[String], first: bool) -> bool {
 }
 
 pub(super) fn local_read(command: &str) -> bool {
-    pipeline(command).is_some_and(|parts| parts.iter().enumerate().all(|(i, p)| stage(p, i == 0)))
+    parse_read(command).is_some()
 }
 
 #[cfg(test)]
@@ -162,6 +197,8 @@ mod tests {
             "ls -la src | sort -r | uniq -c | head -n 10",
             r#"grep -nE "^diff --git|gdp-wired" repo/files.diff | head -n 120"#,
             "diff -u a/file.json b/file.json",
+            "wc -l src/test-{1,2,30}.rs docs/{1,2}.md",
+            r#"grep -n "abc\|xyz" src/a | head -n 5; echo "---"; grep -c "a\.b" docs/b"#,
             "cat src/main.rs | grep 'hello' | wc -l",
         ] {
             assert!(local_read(cmd), "{cmd}");
@@ -194,7 +231,14 @@ mod tests {
             "cat file | sudo tee x",
             "uniq a b",
             "cat src/*",
-            "ls;ls",
+            "ls;ls; git push",
+            "ls;;ls",
+            "ls | ; ls",
+            "uniq file{1,2}",
+            "wc src/{1,-x}",
+            "ls; echo $(cmd); ls",
+            r#"grep "a\"; sh; echo " src"#,
+            "ls; cat x > out; ls",
             "sort -o file",
             "cat x | grep --help",
             "diff --from-file a b",

@@ -463,16 +463,25 @@ impl Pane {
         if kind != "agy" || prompt.command.is_empty() {
             return false;
         }
-        let file = (prompt.tool == "edit").then(|| prompt.command.lines().next()).flatten();
+        let file = (prompt.tool == "edit")
+            .then(|| prompt.command.lines().next()?.split_once(' '))
+            .flatten();
+        // A soft wrap inside a filename can look like a space or a newline.
+        // This comparison can only retain review. Never reconstruct an
+        // executable command, authorize input, or rewrite the displayed text.
+        let compact = |c: &u8| !c.is_ascii_whitespace();
         self.decisions.iter().any(|(owner, cmd, when, verdict)| {
-            verdict == "ask" && (session.is_empty() || owner == session)
+            verdict == "ask"
+                && (session.is_empty() || owner == session)
                 && at.saturating_sub(*when) < 90_000
-                && (cmd == &prompt.command || file.is_some_and(|header| {
-                    let Some((op, path)) = header.split_once(' ') else { return false };
-                    let Some((hook, target)) = cmd.split_once(' ') else { return false };
-                    path == target && matches!((op,hook), ("create","create_file") |
-                        ("edit","edit_file" | "overwrite_file"))
-                }))
+                && (cmd == &prompt.command
+                    || (prompt.tool == "permission"
+                        && cmd.bytes().filter(compact).eq(prompt.command.bytes().filter(compact)))
+                    || file.is_some_and(|(op, path)| {
+                        let Some((hook, target)) = cmd.split_once(' ') else { return false };
+                        path == target && matches!((op, hook),
+                            ("create", "create_file") | ("edit", "edit_file" | "overwrite_file"))
+                    }))
         })
     }
 
@@ -1369,6 +1378,20 @@ mod tests {
         for f in [".config", "../bad", "/tmp/file.rs", "link/escape", "foo…rs"] {
             assert_eq!(new_file(root.to_str().unwrap(), f).await, None);
         }
+    }
+    #[test]
+    fn agy_soft_wrap_can_only_preserve_review() {
+        let mut pane = Pane::default();
+        let mut p = Prompt::parse(&menu()).unwrap();
+        p.tool = "permission".into();
+        p.command = "wc -l src/test -parity.rs".into();
+        pane.decisions.push_front(("root".into(), "wc -l src/test-parity.rs".into(), 1, "ask".into()));
+        assert!(pane.hook_review("", &p, 2, "agy"));
+        assert!(!pane.hook_review("other", &p, 2, "agy"));
+        assert!(!pane.hook_review("", &p, 90001, "agy"));
+        assert!(!pane.hook_review("", &p, 2, "codex"));
+        pane.decisions[0].3 = "approve".into();
+        assert!(!pane.hook_review("", &p, 2, "agy"));
     }
     #[test]
     fn sessionless_redraw_reuses_only_the_current_manual_review() {

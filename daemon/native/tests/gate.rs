@@ -881,6 +881,9 @@ async fn local_read_resolves_only_the_external_scope_question() -> Result<()> {
     let listing = "find operations/handoffs/weekly-1226/pinned-5178 -type f | sort";
     for (command, risk, restriction, expected) in [
         (listing, 0.02, Some(0.01), "approve"),
+        (r#"grep -n "a\|b" src/test.rs; echo "---"; wc -l docs/{1,2}.md"#, 0.01, Some(0.0), "approve"),
+        ("wc -l docs/{1,2}.md; git push; ls", 0.01, Some(0.0), "ask"),
+        ("wc -l docs/{1,2}.md", 0.01, Some(0.9), "ask"),
         ("diff -u src/a src/b", 0.01, Some(0.0), "approve"),
         (listing, 0.02, Some(0.98), "ask"),
         (listing, 0.02, None, "ask"),
