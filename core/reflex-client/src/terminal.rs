@@ -204,7 +204,7 @@ impl TerminalSessionEngine {
                     if cols != self.pty_cols || rows != self.pty_rows {
                         self.pty_cols = cols;
                         self.pty_rows = rows;
-                        self.parser.screen_mut().set_size(rows, cols);
+                        self.resize_screen(rows, cols);
                         self.echo.reset();
                     }
                 }
@@ -276,6 +276,21 @@ impl TerminalSessionEngine {
         Ok(outbound)
     }
 
+    fn resize_screen(&mut self, rows: u16, cols: u16) {
+        // vt100 truncates the bottom on shrink. Move displaced lines into
+        // scrollback first so a keyboard resize cannot erase the live prompt.
+        let screen = self.parser.screen_mut();
+        let shift = (screen.cursor_position().0 + 1).saturating_sub(rows);
+        if shift > 0 && !screen.alternate_screen() {
+            // Keep the stream parser intact even mid-escape or mid-UTF-8.
+            let mut layout = vt100::Parser::new(1, 1, 0);
+            std::mem::swap(layout.screen_mut(), screen);
+            layout.process(format!("\x1b[{shift}S\x1b[{shift}A").as_bytes());
+            std::mem::swap(layout.screen_mut(), screen);
+        }
+        screen.set_size(rows, cols);
+    }
+
     /// Requests a viewport resize. Consults the proven `TerminalOwnership` machine so
     /// observing viewers and replaying sessions NEVER emit `resize`.
     pub fn request_resize(&mut self, cols: u16, rows: u16) -> Option<OutboundTermCommand> {
@@ -291,7 +306,7 @@ impl TerminalSessionEngine {
         if self.ownership.state().sent_resize {
             self.pty_cols = cols;
             self.pty_rows = rows;
-            self.parser.screen_mut().set_size(rows, cols);
+            self.resize_screen(rows, cols);
             self.echo.reset();
             let gen = self.ownership.state().gen;
             Some(OutboundTermCommand::Json(
@@ -917,6 +932,27 @@ mod tests {
         assert_eq!(snap.urls[0].url, "https://reflex.dev/docs/v1");
         assert_eq!(snap.urls[0].row, 0);
         assert_eq!(snap.urls[0].start_col, 6);
+    }
+
+    #[test]
+    fn resize_preserves_prompt_history_and_partial_input() {
+        let mut eng = TerminalSessionEngine::new("pane", 60, 42, true);
+        eng.handle_text_frame(
+            r#"{"type":"state","owner":"phone","ptyCols":60,"ptyRows":42,"gen":1}"#,
+            1,
+        )
+        .unwrap();
+        for n in 1..=90 {
+            eng.process_bytes(format!("Line {n}\r\n").as_bytes(), 2);
+        }
+        eng.process_bytes(b"> \xe2", 3);
+        assert!(eng.request_resize(55, 38).is_some());
+        eng.process_bytes(b"\x9c\x93", 4);
+        assert!(eng.request_resize(55, 22).is_some());
+        assert!(eng.parser.screen().contents().ends_with("Line 90\n> ✓"));
+        assert_eq!(eng.parser.screen().cursor_position(), (21, 3));
+        eng.set_scroll_offset(5);
+        assert!(eng.parser.screen().contents().starts_with("Line 65\n"));
     }
 
     #[test]

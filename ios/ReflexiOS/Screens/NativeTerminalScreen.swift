@@ -1051,10 +1051,10 @@ public final class ReflexTerminalUIView: SwiftTerm.TerminalView {
 
     public func measuredCellSize() -> CGSize {
         // Exact match with SwiftTerm's AppleTerminalView.computeFontDimensions():
-        // ceil(CTFontGetAscent + CTFontGetDescent + CTFontGetLeading) and single-cell "W" width.
+        // ceil((ascent + descent + leading) * lineSpacing) and single-cell "W" width.
         let f = font
         let ct = f as CTFont
-        let h = ceil(CTFontGetAscent(ct) + CTFontGetDescent(ct) + CTFontGetLeading(ct))
+        let h = ceil((CTFontGetAscent(ct) + CTFontGetDescent(ct) + CTFontGetLeading(ct)) * lineSpacing)
         let attr = NSAttributedString(string: "W", attributes: [.font: f])
         let line = CTLineCreateWithAttributedString(attr)
         let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
@@ -1074,6 +1074,8 @@ private struct SwiftTermUIViewRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> ReflexTerminalUIView {
         let tv = ReflexTerminalUIView(frame: .zero)
         tv.changeScrollback(5000)
+        // Match the xterm.js default in frontend/runtime/term.ts.
+        tv.lineSpacing = 1.24
         tv.terminalDelegate = context.coordinator
         tv.inputAccessoryView = nil
         applyTheme(theme, fontSize: fontSize, to: tv)

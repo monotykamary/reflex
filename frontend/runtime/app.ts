@@ -2015,7 +2015,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         logo: logo(harness),
         mono: MONO_LOGOS.has(harness),
         machine: machineOf(a),
-        profile: profileOf(a),
         depth: depth[a.pane],
         armed: armedClosePane === a.pane,
         title: a.title || `${harness} · ${leaf(a.cwd)}`,

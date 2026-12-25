@@ -496,7 +496,7 @@ private fun ReelBottomChrome(
     val fgMuted = if (cinemaMode) Color.White.copy(alpha = 0.72f) else p.inkMuted
     val codeBg = if (cinemaMode) Color.White.copy(alpha = 0.14f) else p.surfaceElevated
     val codeFg = if (cinemaMode) Color(0xFFE6ECFF) else p.ink
-    val kindTone = feedKindTone(post.kind, p)
+    val kindTone = if (post.kind == "update") p.inkMuted else feedKindTone(post.kind, p)
 
     val scrimBrush = if (cinemaMode) {
         Brush.verticalGradient(
@@ -571,7 +571,7 @@ private fun ReelBottomChrome(
                         )
                     }
                     if (post.timestamp.isNotBlank()) {
-                        Text(post.timestamp, color = fgMuted, fontSize = 11.5.sp, maxLines = 1)
+                        Text(post.timestamp.removeSuffix(" ago"), color = fgMuted, fontSize = 11.5.sp, maxLines = 1)
                     }
                 }
 
@@ -1218,7 +1218,6 @@ private fun FeedRepliesSheet(
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).width(36.dp).height(4.dp).background(p.inkDim.copy(alpha = 0.45f), CircleShape))
             Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.Center) {
-                Text("Comments", color = p.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Box(Modifier.align(Alignment.CenterEnd).size(38.dp).clip(CircleShape).clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Close, "Close comments", tint = p.inkMuted,
@@ -1231,14 +1230,13 @@ private fun FeedRepliesSheet(
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp, if (post.replies.isEmpty()) Alignment.CenterVertically else Alignment.Top),
             ) {
                 if (post.replies.isEmpty()) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 42.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Rounded.ChatBubbleOutline, null, tint = p.inkDim, modifier = Modifier.size(32.dp))
                         Text("No comments yet", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Add a note, follow-up, or reference image below.", color = p.inkMuted,
+                        Text("Add a follow-up note or attach an image below.", color = p.inkMuted,
                             fontSize = 13.sp, textAlign = TextAlign.Center)
                     }
                 } else {

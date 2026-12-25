@@ -154,7 +154,8 @@ public struct AgentsScreen: View {
                     }
 
                     // 3. Horizontal Filter Chips (with real HarnessLogoBadge PNGs)
-                    if !allAgents.isEmpty {
+                    if allAgents.count > 2 || distinctHarnesses.count > 1 || !distinctMachines.isEmpty
+                        || filterHarness != "all" || filterMachine != "all" || filterStatus != "all" {
                         filterChipsStrip
                     }
 

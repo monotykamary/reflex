@@ -131,7 +131,7 @@ public struct FeedReelsScreen: View {
         GeometryReader { outer in
             let safeTop = outer.safeAreaInsets.top
             let safeBottom = outer.safeAreaInsets.bottom
-            let isWideDuo = horizontalSizeClass == .regular && outer.size.height >= 500 && outer.size.width >= 340
+            let isWideDuo = horizontalSizeClass == .regular && outer.size.height >= 500 && outer.size.width >= 760
             let showSideComments = isWideDuo && outer.size.width >= 500 && commentsPost != nil
 
             let fullW = max(1, outer.size.width)
@@ -364,46 +364,6 @@ public struct FeedReelsScreen: View {
                         .background(.regularMaterial, in: Circle())
                 }
                 .accessibilityLabel("Back from feed")
-                Button {
-                    guard currentIndex > 0 else { return }
-                    MeniscusHaptics.shared.keyTap()
-                    withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
-                        currentID = posts.first?.id
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("For You")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                        if store.feed.open > 0 {
-                            Text("\(store.feed.open)")
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(Tone.working, in: Capsule())
-                        }
-                    }
-                    .foregroundStyle(onDark ? Color.white : Color.primary)
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background {
-                        if onDark {
-                            Capsule().fill(Color.black.opacity(0.42))
-                        } else {
-                            Capsule().fill(ReelHeaderStyle.background)
-                        }
-                    }
-                    .overlay(
-                        Capsule().strokeBorder(
-                            onDark ? Color.white.opacity(0.20) : Color.primary.opacity(0.12),
-                            lineWidth: 0.65
-                        )
-                    )
-                    .shadow(color: .black.opacity(onDark ? 0.28 : 0.10), radius: 8, y: 2)
-                }
-                .buttonStyle(Pressable())
-                .transition(.opacity)
             }
 
             Spacer(minLength: 6)
@@ -855,12 +815,6 @@ private struct MobileFeedReelCard: View {
         }.count
     }
 
-    private var authorBeadStatus: String {
-        if post.status == "resolved" { return "done" }
-        if post.needsAnswer == true || post.userUrgency == "urgent" { return "blocked" }
-        return "working"
-    }
-
     private var kindLabel: String {
         switch post.kind {
         case "decision": return "Decision"
@@ -888,7 +842,7 @@ private struct MobileFeedReelCard: View {
         case "review": return Tone.route
         case "blocker": return Color.red
         case "discovery", "ready": return Tone.done
-        default: return Tone.working
+        default: return Color.secondary
         }
     }
 
@@ -1033,6 +987,14 @@ private struct MobileFeedReelCard: View {
             ReelPostContent {
                 VStack(alignment: .leading, spacing: 9) {
                     authorAndCaptionBlock(displayTitle: copy.title, bodyText: copy.body)
+                        .contextMenu {
+                            if post.status != "resolved" {
+                                Button("Resolve", systemImage: "checkmark.circle") {
+                                    onReply("Resolved", nil, true, false, [])
+                                    showSentBanner("Marked resolved")
+                                }
+                            }
+                        }
                     inlineDecisionOptions
                 }
             }
@@ -1106,16 +1068,9 @@ private struct MobileFeedReelCard: View {
     @ViewBuilder
     private func authorAndCaptionBlock(displayTitle: String, bodyText: String) -> some View {
         let block = VStack(alignment: .leading, spacing: 5) {
-            // Author row: HarnessLogoBadge + AgentBead + monospace author + kind pill + ago
             HStack(spacing: 6) {
-                HarnessLogoBadge(
-                    kind: resolvedAuthorHarness,
-                    size: 22,
-                    monochromeTint: isCinema ? Color.white : nil
-                )
-                AgentBead(status: authorBeadStatus, size: 7.5)
-                Text("\(post.authorName) · \(post.project)")
-                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                Text("@\(post.authorName)")
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(isCinema ? Color.white : Color.primary)
                     .shadow(color: isCinema ? .black.opacity(0.85) : .clear, radius: 3, y: 1)
                     .lineLimit(1)
@@ -1142,7 +1097,7 @@ private struct MobileFeedReelCard: View {
             }
 
             // Repo / Machine / Reason sub-metadata
-            let metaBits = [post.machine, post.userReason].filter { !$0.isEmpty }
+            let metaBits = [post.project, post.machine, post.userReason].filter { !$0.isEmpty }
             if !metaBits.isEmpty {
                 Text(metaBits.joined(separator: " · "))
                     .font(.system(size: 11, weight: .medium))
@@ -1460,18 +1415,6 @@ private struct MobileFeedReelCard: View {
                     mediaCtrl.setMuted(muted)
                 }
             }
-
-            // 4. Resolve / Done
-            let resolved = post.status == "resolved"
-            railActionButton(
-                symbol: resolved ? "checkmark.circle.fill" : "checkmark.circle",
-                label: resolved ? "Done" : "Resolve",
-                tint: resolved ? Tone.done : nil
-            ) {
-                guard !resolved else { return }
-                onReply("Resolved", nil, true, false, [])
-                showSentBanner("Marked resolved")
-            }
         }
     }
 
@@ -1745,19 +1688,7 @@ private struct MobileInstagramCommentsSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Centered Comments Header (matches Mac InboxView.instagramCommentsSheet)
             ZStack {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("Comments")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.primary)
-                    if !post.replies.isEmpty {
-                        Text("\(post.replies.count)")
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                }
                 HStack {
                     Spacer()
                     Button(action: onClose) {
@@ -1782,20 +1713,17 @@ private struct MobileInstagramCommentsSheet: View {
                 ScrollView {
                     if post.replies.isEmpty {
                         VStack(spacing: 8) {
-                            Image(systemName: "bubble.left.and.bubble.right")
-                                .font(.system(size: 28, weight: .light))
-                                .foregroundStyle(.secondary.opacity(0.75))
                             Text("No comments yet")
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundStyle(.primary)
-                            Text("Add a note, follow-up, or reference image below.")
+                            Text("Add a follow-up note or attach an image below.")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 28)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 52)
+                        .containerRelativeFrame(.vertical)
                     } else {
                         LazyVStack(alignment: .leading, spacing: 16) {
                             ForEach(post.replies) { reply in

@@ -134,7 +134,7 @@ import kotlinx.coroutines.launch
 enum class ReflexTab(val label: String, val icon: ImageVector) {
     AGENTS("Agents", Icons.AutoMirrored.Rounded.ListAlt),
     FEED("Feed", Icons.Rounded.SmartDisplay),
-    MACS("Macs", Icons.Rounded.DesktopMac),
+    MACS("Desktops", Icons.Rounded.DesktopMac),
     PROFILES("Profiles", Icons.Rounded.PersonOutline),
     SETTINGS("Settings", Icons.Rounded.Settings),
 }

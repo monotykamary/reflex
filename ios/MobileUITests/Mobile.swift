@@ -1,6 +1,51 @@
 import XCTest
 
 final class Mobile: XCTestCase {
+  func testVisualParity() throws {
+    guard ProcessInfo.processInfo.environment["REFLEX_PARITY"] == "1" else {
+      throw XCTSkip("Requires the loopback fixture and Reference app")
+    }
+    XCUIDevice.shared.orientation = .portrait
+    func capture(_ name: String) {
+      sleep(2)
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    let app = XCUIApplication()
+    let web = XCUIApplication(bundleIdentifier: "dev.reflex.reference")
+    for screen in ["agents", "feed", "terminal"] {
+      web.launchArguments = [screen]
+      web.launch()
+      XCTAssertTrue(web.webViews.firstMatch.waitForExistence(timeout: 10))
+      capture("web-" + screen)
+      if screen == "feed" {
+        web.launchArguments = ["comments"]
+        web.launch()
+        capture("web-comments")
+      }
+      web.terminate()
+      app.launchArguments = ["--server-url=http://127.0.0.1:17992", "--server-token=parity", "--screen=" + screen, "--posture=portrait"]
+      app.launch()
+      if screen == "feed" {
+        let comments = app.buttons["Comments"].firstMatch
+        XCTAssertTrue(comments.waitForExistence(timeout: 10))
+        capture("ios-feed")
+        comments.tap()
+        XCTAssertTrue(app.buttons["Close comments"].waitForExistence(timeout: 5))
+        capture("ios-comments")
+      } else {
+        if screen == "terminal" {
+          XCTAssertTrue(app.buttons["Show KeyDeck"].waitForExistence(timeout: 10))
+          XCTAssertFalse(app.keyboards.firstMatch.exists)
+        }
+        capture("ios-" + screen)
+      }
+      app.terminate()
+    }
+  }
+
   func testTabletControls() throws {
     guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Tablet only") }
     let app = XCUIApplication()

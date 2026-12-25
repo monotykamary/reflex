@@ -5,7 +5,6 @@ export interface AgentRow {
   label: string
   title: string
   machine: string
-  profile: string
   depth: number
   armed: boolean
   fresh: string
@@ -74,7 +73,6 @@ export function AgentList({rows, hasAgents}: {rows: AgentRow[]; hasAgents: boole
               <span className="agent-line">
                 <span className="t1">
                   <span data-agent-title="">{row.title}</span>
-                  {row.profile && <span className="pchip">{row.profile}</span>}
                   {row.machine && <span className="mchip">{row.machine}</span>}
                 </span>
               </span>

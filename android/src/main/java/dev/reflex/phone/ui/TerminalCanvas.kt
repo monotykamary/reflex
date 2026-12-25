@@ -389,11 +389,13 @@ fun ReflexTerminalCanvas(
         val availH = with(density) { (maxHeight - padV * 2).toPx().coerceAtLeast(100f) }
 
         val baseFontPx = with(density) { localFontSp.sp.toPx() }
-        val baseCharW = remember(baseFontPx, textPaint) {
+        val (baseCharW, baseLineH) = remember(baseFontPx, textPaint) {
             textPaint.textSize = baseFontPx
-            textPaint.measureText("M").coerceAtLeast(5f)
+            // xterm applies lineHeight to the measured font box, not the em size.
+            val metrics = textPaint.fontMetrics
+            val lineHeight = (metrics.descent - metrics.ascent + metrics.leading) * 1.24f
+            textPaint.measureText("M").coerceAtLeast(5f) to lineHeight.coerceAtLeast(12f)
         }
-        val baseLineH = (baseFontPx * 1.24f * 1.15f).coerceAtLeast(12f)
         val fittedCols = floor(availW / baseCharW).toInt().coerceIn(24, 240)
         val fittedRows = floor(availH / baseLineH).toInt().coerceIn(8, 120)
 
@@ -405,6 +407,13 @@ fun ReflexTerminalCanvas(
         }
         val effectiveCharW = baseCharW * scaleFactor
         val effectiveLineH = baseLineH * scaleFactor
+        // A fixed remote grid can be taller than the phone, especially during
+        // keyboard transitions. Keep the live cursor and scrollback tail visible.
+        val visibleRows = floor(availH / effectiveLineH).toInt().coerceAtLeast(1)
+        val anchorRow = if (snapshot.scrollOffset == 0 && snapshot.cursorVisible) {
+            snapshot.cursorRow.coerceAtMost(snapshot.lines.lastIndex)
+        } else snapshot.lines.lastIndex
+        val firstRow = (anchorRow + 1 - visibleRows).coerceAtLeast(0)
         val maxPanX = if (isObservingWiderMac && !scaleObserver) {
             ((snapshot.cols * baseCharW) - availW).coerceAtLeast(0f)
         } else {
@@ -452,11 +461,11 @@ fun ReflexTerminalCanvas(
                         }
                     }
                 }
-                .pointerInput(snapshot.paneId, effectiveCharW, effectiveLineH, panXOffsetPx) {
+                .pointerInput(snapshot.paneId, effectiveCharW, effectiveLineH, panXOffsetPx, firstRow) {
                     detectTapGestures(
                         onTap = { offset ->
                             selectedLineIdx = null
-                            val tappedRow = floor((offset.y - padVPx) / effectiveLineH).toInt()
+                            val tappedRow = firstRow + floor((offset.y - padVPx) / effectiveLineH).toInt()
                             val tappedCol = floor((offset.x - padHPx + panXOffsetPx) / effectiveCharW).toInt()
                             val matchedUrl = liveGrid.urls.firstOrNull { u ->
                                 u.row == tappedRow && tappedCol in u.startCol until u.endCol
@@ -474,7 +483,7 @@ fun ReflexTerminalCanvas(
                         },
                         onLongPress = { offset ->
                             view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                            val idx = floor((offset.y - padVPx) / effectiveLineH).toInt()
+                            val idx = firstRow + floor((offset.y - padVPx) / effectiveLineH).toInt()
                             if (idx in liveGrid.lines.indices) {
                                 selectedLineIdx = idx
                             }
@@ -514,7 +523,7 @@ fun ReflexTerminalCanvas(
                     val urlsByRow = snapshot.urls.groupBy { it.row }
 
                     snapshot.lines.forEachIndexed { idx, line ->
-                        val topY = idx * lineHeight
+                        val topY = (idx - firstRow) * lineHeight
                         if (topY + lineHeight < 0f || topY > size.height + lineHeight) return@forEachIndexed
                         val baseline = topY + (lineHeight - fm.ascent - fm.descent) / 2f
 
