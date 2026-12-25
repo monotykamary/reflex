@@ -830,3 +830,47 @@ echo '{"id":1,"ok":true,"result":{"answers":{"destructive_or_unsafe":{"noul":0.0
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn agy_parallel_reviews_only_show_the_settled_command() -> Result<()> {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let core = MockCore::start(&dir.path().join("core.sock"))?;
+    let menu = |file: &str| {
+        AGY_SCREENSHOT
+            .replace(
+                "ovnfs land option-a-rust-core && git log -n 2 --oneline",
+                &format!(
+                    r#"grep -nE "^diff --git|gdp-wired" operations/diffs/{file}.diff | head -n 120"#
+                ),
+            )
+            .replace("'ovnfs'", "'grep'")
+    };
+    core.set_terminal(
+        agy_terminal("t45", "working", "", 302),
+        vec![menu("4751"), menu("4754")],
+    );
+    // With Guard off both frames are immediately eligible for manual review.
+    // Only the second one persists. Neither frame may send a key.
+    let server = Server::start_in(dir, "off", "off").await?;
+    timeout(Duration::from_secs(6), async {
+        loop {
+            let state = server.get("/api/state").await?;
+            if let Some(item) = state["inbox"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["pane"] == "t45" && i["kind"] == "ask")
+            {
+                assert!(
+                    item["body"].as_str().unwrap().contains("4754.diff"),
+                    "{item}"
+                );
+                break Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await??;
+    assert!(core.keys().is_empty());
+    Ok(())
+}

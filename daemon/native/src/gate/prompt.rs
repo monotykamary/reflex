@@ -1,10 +1,12 @@
 use super::delivery::{Claim, RemoteAnswer, RemoteAnswerInput, RemoteAnswerParams};
+use super::presentation::{Card, Evidence};
 use super::*;
 use crate::terminal::rpc;
 use reflex_policies::{
     Escalation, EscalationInput, Review, ReviewInput, Visibility, VisibilityInput,
 };
 use sha2::{Digest, Sha256};
+use std::time::Instant;
 
 #[derive(Clone, Debug)]
 pub(super) struct Prompt {
@@ -560,7 +562,8 @@ impl Gate {
         .await;
     }
 
-    pub async fn poll(&self, agents: &mut Vec<Value>) {
+    pub async fn poll(&self, agents: &mut Vec<Value>) -> bool {
+        let mut settling = false;
         self.probe_working(agents).await;
         let mut state = self.state.lock().await;
         let at = now();
@@ -609,6 +612,7 @@ impl Gate {
                 .take(2)
                 .any(|l| l.contains("Queued") && l.contains("ctrl+enter to send now"));
             if queued_input && agent["status"] == "blocked" {
+                state.pane(&pane).card = None;
                 state.pane(&pane).evaluating = None;
                 agent["status"] = json!("working");
                 agent["screen"] = json!("");
@@ -620,8 +624,9 @@ impl Gate {
                 None
             }) else {
                 let p = state.pane(&pane);
-                let hook_busy = p.running > 0
-                    || (p.last_hook != 0 && at.saturating_sub(p.last_hook) < 2500);
+                let hook_busy =
+                    p.running > 0 || (p.last_hook != 0 && at.saturating_sub(p.last_hook) < 2500);
+                p.card = None;
                 p.review = None;
                 p.sent = None;
                 p.audited = None;
@@ -629,7 +634,8 @@ impl Gate {
                 p.first_seen = None;
                 if s(agent, "status") == "blocked" {
                     let block_kind = s(agent, "blockKind");
-                    let is_perm = block_kind == "permission" || (block_kind.is_empty() && hook_busy);
+                    let is_perm =
+                        block_kind == "permission" || (block_kind.is_empty() && hook_busy);
                     let is_question = block_kind == "question" || !is_perm;
                     if !Visibility::run(&VisibilityInput {
                         permission: is_perm,
@@ -668,27 +674,33 @@ impl Gate {
                 || (s(agent, "kind") == "agy" && agy::looks_like_prompt(screen));
             let owned = self.owns(&pane);
             if !owned || !recognized || queued {
-                let handed = !owned
-                    && recognized
-                    && !queued
-                    && pane
-                        .split_once('/')
-                        .is_some_and(|(m, _)| self.mirrored(&mut state, m, &prompt.id));
+                let evidence = if !owned && recognized && !queued {
+                    settling = true;
+                    pane.split_once('/')
+                        .and_then(|(m, _)| self.mirrored(&mut state, m, &prompt.id))
+                } else {
+                    None
+                };
                 let p = state.pane(&pane);
                 p.evaluating = None;
                 p.review = None;
-                if !Visibility::run(&VisibilityInput {
+                let eligible = Visibility::run(&VisibilityInput {
                     permission: true,
                     parsed: true,
                     recognized,
                     evaluating: false,
                     recently_approved: false,
                     question: false,
-                    escalated: handed,
+                    escalated: evidence.is_some(),
                     queued,
                 })
-                .visible
-                {
+                .visible;
+                if !Card::observe(
+                    &mut p.card,
+                    &prompt.id,
+                    evidence.filter(|_| eligible),
+                    Instant::now(),
+                ) {
                     agent["status"] = json!("working");
                     agent["screen"] = json!("");
                 }
@@ -757,7 +769,7 @@ impl Gate {
                     || hook_grace
                     || (sent && !sent_stuck)
                     || p.evaluating.as_ref() == Some(&prompt.id));
-            let visible = Visibility::run(&VisibilityInput {
+            let eligible = Visibility::run(&VisibilityInput {
                 permission: true,
                 parsed: true,
                 recognized: true,
@@ -768,6 +780,13 @@ impl Gate {
                 queued: false,
             })
             .visible;
+            settling = true;
+            let visible = Card::observe(
+                &mut p.card,
+                &prompt.id,
+                eligible.then_some(Evidence::Local),
+                Instant::now(),
+            );
             if visible && redraw && matched_ask {
                 p.audited = Some(prompt.id.clone());
             } else if visible {
@@ -782,6 +801,7 @@ impl Gate {
                 agent["screen"] = json!("");
             }
         }
+        settling
     }
     async fn dispatch(&self, frame: Value, mut prompt: Prompt, epoch: u64) {
         let intent = self.state.lock().await.config["mode"] == "intent";
@@ -1164,7 +1184,7 @@ mod tests {
         assert_eq!(agents[0]["status"], "working", "clipped Claude frame must wait for hook_grace");
         assert!(g.state.lock().await.events.is_empty());
 
-        // 4. Genuine escalation (hook returned ask) surfaces immediately
+        // 4. Genuine escalation starts a candidate. A second stable observation surfaces it.
         {
             let mut st = g.state.lock().await;
             let p = st.pane("t1");
@@ -1177,7 +1197,17 @@ mod tests {
         }
         let mut agents = vec![menu()];
         g.poll(&mut agents).await;
-        assert_eq!(agents[0]["status"], "blocked", "genuine ask escalation must surface");
+        assert_eq!(
+            agents[0]["status"], "working",
+            "first escalation must not flash"
+        );
+        tokio::time::sleep(Duration::from_millis(1220)).await;
+        let mut agents = vec![menu()];
+        g.poll(&mut agents).await;
+        assert_eq!(
+            agents[0]["status"], "blocked",
+            "genuine ask escalation must surface"
+        );
 
         // 5. Parallel background activity above the Claude modal & typing in "Other"
         //    must keep the exact same prompt.id and never flash/reset p.review.
@@ -1249,10 +1279,44 @@ mod tests {
             .lock()
             .await
             .remote_reviews
-            .insert("other".to_owned(), (now(), HashSet::from([owner])));
-        let mut agents = vec![remote];
+            .entry("other".to_owned())
+            .or_default()
+            .update(Instant::now(), Some(HashSet::from([owner.clone()])));
+        let mut agents = vec![remote.clone()];
+        assert!(gate.poll(&mut agents).await);
+        assert_eq!(agents[0]["status"], "working");
+        tokio::time::sleep(Duration::from_millis(1220)).await;
+        gate.state
+            .lock()
+            .await
+            .remote_reviews
+            .get_mut("other")
+            .unwrap()
+            .update(Instant::now(), Some(HashSet::from([owner])));
+        let mut agents = vec![remote.clone()];
         gate.poll(&mut agents).await;
         assert_eq!(agents[0]["status"], "blocked");
+        // A failed fetch is not a withdrawal. A successful empty reply is.
+        gate.state
+            .lock()
+            .await
+            .remote_reviews
+            .get_mut("other")
+            .unwrap()
+            .update(Instant::now(), None);
+        let mut agents = vec![remote.clone()];
+        gate.poll(&mut agents).await;
+        assert_eq!(agents[0]["status"], "blocked");
+        gate.state
+            .lock()
+            .await
+            .remote_reviews
+            .get_mut("other")
+            .unwrap()
+            .update(Instant::now(), Some(HashSet::new()));
+        let mut agents = vec![remote];
+        gate.poll(&mut agents).await;
+        assert_eq!(agents[0]["status"], "working");
     }
     #[tokio::test]
     async fn clipped_creation_requires_an_absent_local_file() {

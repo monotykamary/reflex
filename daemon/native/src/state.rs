@@ -426,10 +426,11 @@ pub fn start(app: Shared) {
             let fast;
             match terminal::agents_with_children(&a.cfg.core).await {
                 Ok((mut agents, terminals)) => {
-                    a.gate.poll(&mut agents).await;
-                    fast = agents
-                        .iter()
-                        .any(|a| a["status"] == "blocked" || !terminal::is_core(text(a, "pane")));
+                    let reviewing = a.gate.poll(&mut agents).await;
+                    fast = reviewing
+                        || agents.iter().any(|a| {
+                            a["status"] == "blocked" || !terminal::is_core(text(a, "pane"))
+                        });
                     a.gate.children(&a.feed, &terminals, &agents).await;
                     a.state.lock().await.polled(agents.clone());
                     a.feed.observe(&agents).await;

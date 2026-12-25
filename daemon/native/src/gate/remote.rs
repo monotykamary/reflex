@@ -1,10 +1,12 @@
 // Owned hosts use the same authenticated Core connection as the terminal.
 // Remote requests cannot select a machine, local transcript or administrative API.
+use super::presentation::Evidence;
 use super::*;
 use crate::terminal::rpc;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reflex_policies::{Bridge, BridgeInput, Hook, HookInput};
 use std::sync::Weak;
+use std::time::Instant;
 use tokio::{task::JoinSet, time::sleep};
 
 const POLL: &str = r#"exec "$HOME/.local/lib/reflex/scripts/reflex-helper" gate-poll "$@""#;
@@ -20,26 +22,69 @@ fn valid(s: &str, kind: &str) -> bool {
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || punct.contains(c))
 }
+pub(super) struct Reviews {
+    attempt: Instant,
+    success: Option<Instant>,
+    ids: HashSet<String>,
+}
+
+impl Default for Reviews {
+    fn default() -> Self {
+        Self {
+            attempt: Instant::now(),
+            success: None,
+            ids: HashSet::new(),
+        }
+    }
+}
+
+impl Reviews {
+    pub(super) fn update(&mut self, at: Instant, result: Option<HashSet<String>>) {
+        self.attempt = at;
+        if let Some(ids) = result {
+            self.ids = ids;
+            self.success = Some(at);
+        }
+    }
+
+    fn evidence(&self, id: &str, now: Instant) -> Option<Evidence> {
+        let sample = self.success?;
+        if !self.ids.contains(id) {
+            return None;
+        }
+        let age = now.saturating_duration_since(sample).as_millis();
+        if age >= 8000 {
+            return None;
+        }
+        if age >= 3000 || self.attempt != sample {
+            return Some(Evidence::Grace);
+        }
+        Some(Evidence::Remote(sample))
+    }
+}
+
 impl Gate {
     // Mirror only exact permissions already escalated by the host daemon.
     // No transcript, tool argument, or answer is exchanged between Macs.
-    pub(super) fn mirrored(&self, state: &mut State, m: &str, id: &str) -> bool {
+    pub(super) fn mirrored(&self, state: &mut State, m: &str, id: &str) -> Option<Evidence> {
         if !valid(m, "machine") {
-            return false;
+            return None;
         }
         let cache = state.remote_reviews.get(m);
-        let verified =
-            cache.is_some_and(|(at, ids)| now().saturating_sub(*at) < 3000 && ids.contains(id));
-        if cache.is_none_or(|(at, _)| now().saturating_sub(*at) >= 750)
+        let verified = cache.and_then(|c| c.evidence(id, Instant::now()));
+        if cache.is_none_or(|c| c.attempt.elapsed().as_millis() >= 750)
             && state.checking.insert(m.to_owned())
         {
             let g = self.clone();
             let machine = m.to_owned();
             tokio::spawn(async move {
-                let reviews = g.query_reviews(&machine).await.unwrap_or_default();
+                let sampled = Instant::now();
+                let reviews = g.query_reviews(&machine).await;
                 let mut st = g.state.lock().await;
                 st.checking.remove(&machine);
-                st.remote_reviews.insert(machine, (now(), reviews));
+                // An unavailable owner is distinct from a successful empty snapshot.
+                let cache = st.remote_reviews.entry(machine).or_default();
+                cache.update(sampled, reviews.ok());
             });
         }
         verified
@@ -229,6 +274,38 @@ pub(super) fn start(weak: Weak<Gate>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_refresh_preserves_only_a_bounded_exact_handoff() {
+        let mut cache = Reviews::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let sample = || Some(HashSet::from(["menu".to_owned()]));
+        cache.update(start, sample());
+        assert!(matches!(
+            cache.evidence("menu", at(2999)),
+            Some(Evidence::Remote(_))
+        ));
+        assert!(matches!(
+            cache.evidence("menu", at(3000)),
+            Some(Evidence::Grace)
+        ));
+        cache.update(at(3100), None);
+        assert!(cache.evidence("replacement", at(3200)).is_none());
+        assert!(matches!(
+            cache.evidence("menu", at(7999)),
+            Some(Evidence::Grace)
+        ));
+        assert!(cache.evidence("menu", at(8000)).is_none());
+        cache.update(at(8100), sample());
+        cache.update(at(8200), None);
+        assert!(matches!(
+            cache.evidence("menu", at(8300)),
+            Some(Evidence::Grace)
+        ));
+        cache.update(at(8400), Some(HashSet::new()));
+        assert!(cache.evidence("menu", at(8400)).is_none());
+    }
+
     #[test]
     fn remote_namespace() {
         for s in ["", "..", ".", "a/b", "../local"] {

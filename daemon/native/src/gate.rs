@@ -26,6 +26,7 @@ mod delegation;
 mod delivery;
 mod hard;
 mod history;
+mod presentation;
 mod prompt;
 mod remote;
 mod script;
@@ -117,6 +118,7 @@ struct Pane {
     last_hook: u64,
     decisions: VecDeque<(String, String, u64, String)>,
     review: Option<String>,
+    card: Option<presentation::Card>,
     audited: Option<String>,
     steer: Option<(String, u64)>,
     sent: Option<(String, u64)>,
@@ -159,7 +161,7 @@ struct State {
     next: u64,
     compacted: u64,
     bridges: Vec<String>,
-    remote_reviews: HashMap<String, (u64, HashSet<String>)>,
+    remote_reviews: HashMap<String, remote::Reviews>,
     checking: HashSet<String>,
 }
 impl State {
@@ -382,7 +384,7 @@ impl Gate {
                         .panes
                         .iter()
                         .filter(|(name, _)| !name.contains('/'))
-                        .filter_map(|(_, p)| p.review.as_ref())
+                        .filter_map(|(_, p)| p.card.as_ref().map(presentation::Card::id))
                         .collect::<Vec<_>>()));
                 }
                 Ok(state.status(b, path.ends_with("/log"), &self.dir))
