@@ -242,7 +242,10 @@ pub(crate) fn kind(t: &Value) -> &str {
 }
 // Labels travel with the terminal. A local pane ID needs the viewer's
 // machine prefix when this snapshot came from a connected core.
-pub(crate) fn apply_parent(t: &mut Value) {
+pub(crate) fn apply_labels(t: &mut Value) {
+    if !text(&t["labels"], "reflex.name").is_empty() {
+        t["name"] = t["labels"]["reflex.name"].clone();
+    }
     let parent = text(&t["labels"], "reflex.parent");
     if parent.is_empty() {
         return;
@@ -400,7 +403,7 @@ pub async fn agents_with_children(core: &str) -> Result<(Vec<Value>, Vec<Value>)
                     raw = xs;
                 }
                 for t in &mut raw {
-                    apply_parent(t);
+                    apply_labels(t);
                     mark_shell(core, t).await;
                     if text(t, "state") != "finished" && !shell(t) && !kind(t).is_empty() {
                         let mut a = agent(t);

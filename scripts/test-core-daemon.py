@@ -209,6 +209,58 @@ def main():
         until("both nested", lambda: sum(a.get("parent") == echo["pane"] for a in workers()) == 2)
         child = workers()[0]["pane"]
         assert feed("post", "Ready", "--pane", child, "--for", "parent")["post"]["parentPane"] == echo["pane"]
+        def rename(target, name):
+            return subprocess.run([helper, "cli", "rename", target, name, "--json"],
+                                  env=cli_env, capture_output=True, text=True, timeout=10)
+        def inspect_worker():
+            return json.loads(subprocess.check_output([HC, "get", "--json", child], env=core_env))
+        old = inspect_worker()
+        other = next(a for a in workers() if a["pane"] != child)
+        assert rename(child, other["name"]).returncode != 0
+        feed("subscribe", "--silent", "--pane", child)
+        pending = feed("post", "Check alias", "--for", old["name"])["post"]
+        result = json.loads(rename(old["name"], "elmo-v2.1").stdout)
+        assert result == {"ok": True, "oldName": old["name"], "name": "elmo-v2.1", "pane": child}, result
+        current = inspect_worker()
+        assert current["labels"]["reflex.name"] == "elmo-v2.1"
+        assert {**old["labels"], "reflex.name": "elmo-v2.1"} == current["labels"]
+        for key in ("address", "pid", "created_at_ms", "parent"):
+            assert old.get(key) == current.get(key)
+        assert feed("subscriptions", "--pane", child)["subscriptions"][0]["mode"] == "silent"
+        assert pending["id"] in [p["id"] for p in feed("--peek", "--pane", child)["items"]]
+        assert feed("show", pending["id"])["post"]["authorName"] == pending["authorName"]
+        assert json.loads(rename("elmo-v2.1", old["name"]).stdout)["pane"] == child
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda pane: rename(pane, "winner"), [child, other["pane"]]))
+        assert sorted(r.returncode for r in results) == [0, 1], results
+        winner = json.loads(next(r.stdout for r in results if r.returncode == 0))
+        assert rename("winner", winner["oldName"]).returncode == 0
+        print("ok   renamed live agent and rejected concurrent collision")
+        if os.environ.get("REFLEX_TEST_REMOTE") == "1":
+            # Separate hc server using the same stdin/stdout transport as SSH.
+            away = dict(core_env, HC_SESSION="rxaway", XDG_STATE_HOME=f"{work}/away-state",
+                        XDG_CONFIG_HOME=f"{work}/away-config")
+            def hc(env, *args):
+                return subprocess.check_output([HC, *args], env=env, timeout=25, text=True)
+            try:
+                hc(away, "run", "--bg", "--no-parent", "--name", "review", "--", "sh", "-c", ECHO)
+                via = (f"env -u HC_SOCKET -u HC_TERMINAL_ID HC_SESSION=rxaway XDG_RUNTIME_DIR={run_dir} "
+                       f"XDG_STATE_HOME={work}/away-state XDG_CONFIG_HOME={work}/away-config sh -c")
+                hc(core_env, "machine", "add", "--name", "away", "--via", via)
+                until("remote worker", lambda: any(a["name"] == "review" and a["pane"].startswith("away/")
+                      for a in api(port, "/api/state")["agents"]))
+                remote = json.loads(subprocess.check_output(
+                    [helper, "cli", "rename", "review", "elmo-remote", "--on", "away", "--json"],
+                    env=cli_env, text=True, timeout=12))
+                assert remote["pane"].startswith("away/"), remote
+                addr = remote["pane"].split("/")[1]
+                assert json.loads(hc(away, "get", "--json", addr))["labels"]["reflex.name"] == "elmo-remote"
+                assert rename(remote["pane"], "review").returncode == 0
+                print("ok   renamed remote agent by qualified name and pane")
+            finally:
+                subprocess.run([HC, "machine", "rm", "away"], env=core_env, timeout=15, capture_output=True)
+                subprocess.run([HC, "server", "stop"], env=away, timeout=15, capture_output=True)
         reparent(child, "--root")
         until("detached", lambda: any(a["pane"] == child and not a.get("parent") for a in workers()))
         for a in workers():

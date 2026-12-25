@@ -24,6 +24,7 @@ Use `reflex feed subscribe --lazy` to wait for turn hooks and
 Subscribed posts stay unread until `reflex feed ack POST_ID` after handling.
 See [feed delivery](references/feed.md#agent-subscriptions) for digest and silent modes.
 
+Rename a live agent with `reflex rename review elmo-v2.1` or `reflex rename mini/t7 elmo-v2.1 --json`. Use `--on mini` to qualify a name. Reflex routes by the new alias while the pane ID and underlying hc launch name stay fixed.
 Group existing agents with `reflex reparent worker-1 worker-2 --under main`. Use pane IDs or unique names on the same machine. Use `reflex reparent worker-1 --root` to move a child back to the top level. Sessions keep running. Future `--for parent` posts follow the new hierarchy.
 
 Post findings and questions explicitly. Exits and usage stops stay quiet.

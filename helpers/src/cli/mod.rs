@@ -180,7 +180,11 @@ pub(super) fn main(a: &[String]) -> Result<()> {
         if let Some(Exit(code)) = e.downcast_ref::<Exit>() {
             std::process::exit(*code)
         }
-        eprintln!("reflex: {e:#}");
+        if arg(a, 0) == "rename" && a.iter().any(|v| v == "--json") {
+            println!("{}", json!({"ok":false,"error":format!("{e:#}")}));
+        } else {
+            eprintln!("reflex: {e:#}");
+        }
         std::process::exit(1)
     }
     Ok(())
@@ -189,13 +193,54 @@ fn dispatch(a: &[String]) -> Result<()> {
     let cmd = arg(a, 0);
     let sub = arg(a, 1);
     let rest = a.get(1..).unwrap_or_default();
-    if (sub == "--help"
+    if cmd == "help"
+        && matches!(
+            sub,
+            "run"
+                | "files"
+                | "exec"
+                | "move"
+                | "setup"
+                | "machine"
+                | "lane"
+                | "profile"
+                | "rename"
+                | "reparent"
+                | "feed"
+                | "post"
+        )
+    {
+        return dispatch(&[sub.to_owned(), "--help".into()]);
+    }
+    if matches!(sub, "--help" | "-h") && matches!(cmd, "rename" | "reparent") {
+        let usage = include_str!("help.txt")
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some(cmd))
+            .unwrap();
+        println!("Usage: reflex {}", usage.trim());
+        println!("Use a unique live agent name or a pane ID such as t7 or mini/t7.");
+        if cmd == "rename" {
+            println!("Example: reflex rename review elmo-v2.1 --on mini --json");
+        }
+        return Ok(());
+    }
+    if (matches!(sub, "--help" | "-h")
         && matches!(
             cmd,
             "run" | "files" | "exec" | "move" | "setup" | "machine" | "lane" | "profile"
         ))
         || matches!(cmd, "" | "-h" | "--help" | "help" | "--help-all")
     {
+        if !matches!(cmd, "" | "-h" | "--help" | "help" | "--help-all") {
+            for line in include_str!("help.txt")
+                .lines()
+                .filter(|l| l.split_whitespace().next() == Some(cmd))
+            {
+                println!("  reflex {}", line.trim());
+            }
+            println!("See reflex --help-all for detailed syntax.");
+            return Ok(());
+        }
         print!("{}", include_str!("help.txt"));
         if cmd == "--help-all" {
             print!("{}", include_str!("advanced.txt"))
@@ -225,7 +270,7 @@ fn dispatch(a: &[String]) -> Result<()> {
         "mesh" if sub == "sync" => machine::run(&["mesh".into()]),
         "lane" | "where" | "sync" | "fixgit" | "copy" | "list" | "bring" | "run-at" | "creds"
         | "session" => transfer::run(a),
-        "reparent" => {
+        "rename" | "reparent" => {
             let mut args = vec!["feed".into()];
             args.extend_from_slice(a);
             profile::run(&args)

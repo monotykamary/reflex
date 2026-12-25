@@ -251,6 +251,10 @@ impl Feed {
         let result = match serde_json::from_str::<Value>(&line) {
             Ok(v) if v["op"] == "turn_end" => return self.turn_end(&mut stream, &v).await,
             Ok(v) if v["op"] == "mid_turn" => return self.mid_turn(&mut stream, &v).await,
+            Ok(v) if v["op"] == "rename" => self
+                .rename_agent(&v)
+                .await
+                .unwrap_or_else(|e| fail(&e.to_string())),
             Ok(v) if v["op"] == "reparent" => self
                 .reparent(&v)
                 .await

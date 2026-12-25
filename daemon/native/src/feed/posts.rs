@@ -90,6 +90,32 @@ fn user_alias(name: &str) -> bool {
 pub(super) fn reserved(name: &str) -> bool {
     name.is_empty() || name == "parent" || broadcast_alias(name) || user_alias(name)
 }
+// Keep the displayed mentions intact. Only unresolved names use late binding.
+pub(super) fn bind_mentions(p: &mut Value, agents: &[Value]) {
+    let mut bindings = serde_json::Map::new();
+    for name in list(p, "mentions").iter().filter_map(Value::as_str) {
+        if reserved(name) || p["mentionPanes"].get(name).is_some() {
+            continue;
+        }
+        let panes: Vec<_> = agents
+            .iter()
+            .filter(|a| {
+                s(a, "name").eq_ignore_ascii_case(name) || s(a, "pane").eq_ignore_ascii_case(name)
+            })
+            .map(|a| a["pane"].clone())
+            .collect();
+        if !panes.is_empty() {
+            bindings.insert(name.into(), json!(panes));
+        }
+    }
+    if !bindings.is_empty() {
+        if !p["mentionPanes"].is_object() {
+            p["mentionPanes"] = json!({});
+        }
+        p["mentionPanes"].as_object_mut().unwrap().extend(bindings);
+    }
+}
+
 pub(super) fn route(p: &Value, pane: &str, a: &Value, score: Option<u32>) -> Option<&'static str> {
     let mentions = list(p, "mentions");
     let user = pane == "user";
@@ -103,8 +129,12 @@ pub(super) fn route(p: &Value, pane: &str, a: &Value, score: Option<u32>) -> Opt
     } else {
         p["parentPane"] == pane
             || mentions.iter().any(|x| {
-                !reserved(x.as_str().unwrap_or(""))
-                    && (x == &pane.to_lowercase() || x == &s(a, "name").to_lowercase())
+                let name = x.as_str().unwrap_or("");
+                !reserved(name)
+                    && p["mentionPanes"][name].as_array().map_or_else(
+                        || x == &pane.to_lowercase() || x == &s(a, "name").to_lowercase(),
+                        |panes| panes.iter().any(|id| id == pane),
+                    )
             })
     };
     let relevant = mentions.is_empty()
@@ -275,6 +305,7 @@ impl State {
                 p["childPane"] = child["pane"].clone()
             }
         }
+        bind_mentions(&mut p, &self.agents);
         let urgency = route(&p, "user", &Value::Null, None).unwrap_or("ignore");
         p["userUrgency"] = json!(urgency);
         p["userScore"] = json!(match urgency {

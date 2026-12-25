@@ -62,6 +62,15 @@ impl Aliases {
                 p[k] = json!(self.pane(s(raw, k), origin, peer))
             }
         }
+        if let Some(bindings) = p["mentionPanes"].as_object_mut() {
+            for panes in bindings.values_mut().filter_map(Value::as_array_mut) {
+                for pane in panes {
+                    if let Some(id) = pane.as_str() {
+                        *pane = json!(self.pane(id, origin, peer));
+                    }
+                }
+            }
+        }
         p["media"] = json!(list(raw, "media")
             .iter()
             .filter(|m| m.is_object())

@@ -191,6 +191,14 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
                     v.to_string()
                 })
             }
+            ("rename", "--on") => {
+                let machine = val()?;
+                ensure!(
+                    q["machine"].is_null() && !machine.is_empty() && !machine.contains('/'),
+                    "provide one machine"
+                );
+                q["machine"] = json!(machine);
+            }
             ("reparent", "--under" | "--root") => {
                 ensure!(
                     q["under"].is_null(),
@@ -340,6 +348,23 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
         q["pane"] = json!(pane)
     }
     match op {
+        "rename" => {
+            ensure!(
+                pos.len() == 2,
+                "usage: reflex rename PANE|NAME NEW-NAME [--on MACHINE] [--json]"
+            );
+            q["target"] = if let Some(machine) = q["machine"].as_str() {
+                ensure!(!pos[0].contains('/'), "use --on or a qualified target");
+                json!(format!("{machine}/{}", pos[0]))
+            } else if let Some((origin, _)) = pane.split_once('/').filter(|_| !pos[0].contains('/'))
+            {
+                // Remote mailbox requests carry the calling pane qualified by the home Mac.
+                json!(format!("{origin}/{}", pos[0]))
+            } else {
+                json!(pos[0])
+            };
+            q["name"] = json!(pos[1]);
+        }
         "reparent" => {
             ensure!(
                 !pos.is_empty() && q["under"].is_string(),
@@ -369,6 +394,10 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
             q["id"] = json!(pos[0]);
         }
         "show" | "open" | "reply" | "dismiss" | "resolve" | "snooze" => {
+            ensure!(
+                op == "reply" || pos.len() <= if op == "snooze" { 2 } else { 1 },
+                "unexpected argument for feed {op}"
+            );
             q["id"] = json!(pos.first().context("post ID required")?);
             if op == "reply" {
                 if q["body"].is_null() {
@@ -428,6 +457,12 @@ pub fn run(args: &[String]) -> Result<()> {
                 first(p, &["title"])
             )
         }
+        "rename" => println!(
+            "{}: {} -> {}",
+            pane,
+            first(&r, &["oldName"]),
+            first(&r, &["name"])
+        ),
         "reparent" => {
             for child in array(&r, "children") {
                 println!(
@@ -539,6 +574,26 @@ mod tests {
             .unwrap()
             .unwrap()
             .0
+    }
+    #[test]
+    fn rename_options() {
+        let parse_args =
+            |s: &str| parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
+        let (q, raw) = parse_args("feed rename review elmo-v2.1 --on mini --json")
+            .unwrap()
+            .unwrap();
+        assert!(raw);
+        assert_eq!(q["target"], "mini/review");
+        assert_eq!(q["name"], "elmo-v2.1");
+        for bad in [
+            "feed rename x",
+            "feed rename a b c",
+            "feed rename mini/t1 y --on mini",
+            "feed open a b",
+            "feed snooze a 2 3",
+        ] {
+            assert!(parse_args(bad).is_err());
+        }
     }
     #[test]
     fn reparent_options() {

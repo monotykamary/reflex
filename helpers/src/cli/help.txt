@@ -4,6 +4,7 @@ Reflex — run agents, share work and move sessions
       Start a profile such as claude or 'codex[work]'. Put launch flags before
       the profile. Children can post to --for parent. Exits stay quiet.
   amp install | run [ARGS...] | orb PROJECT PROMPT | follow THREAD PROMPT | import SPEC ID [--upload-to EMAIL]
+  rename PANE|NAME NEW-NAME [--on MACHINE] [--json]  Change a live routing alias.
   reparent CHILD... (--under PARENT | --root)  Move live agents by pane or unique name.
   post TITLE [--for parent|user|PANE] [--kind KIND] [--body TEXT]
   feed [--peek|--children|--all]       Read updates. --peek preserves unread items.
