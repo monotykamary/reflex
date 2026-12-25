@@ -555,6 +555,21 @@ try {
   const audioDraft = page.locator('[data-reel-id="second"] .reel-overlay [data-feed-draft]').first()
   await audioDraft.focus()
   await page.waitForFunction(() => !window.playing.size)
+  const promptNotice = page.locator('[data-feed-prompts]')
+  const permission = {id: 107, pane: 'demo', kind: 'ask', agent: 'codex', title: 'Allow command?',
+    body: 'Review the command', options: [{key: '1', label: 'Yes'}]}
+  state.inbox = [permission]
+  stateSocket.send(JSON.stringify(state))
+  await promptNotice.waitFor()
+  await page.waitForTimeout(250)
+  assert.equal(await promptNotice.textContent(), '↑ Needs you · 1')
+  assert.ok(await audioDraft.evaluate(el => document.activeElement === el))
+  assert.equal(await latest.isVisible(), false)
+  assert.equal(await page.locator('#feedPos').textContent(), '3/3')
+  state.inbox = []
+  stateSocket.send(JSON.stringify(state))
+  await promptNotice.waitFor({state: 'hidden'})
+  assert.ok(await audioDraft.evaluate(el => document.activeElement === el))
   await play.click()
   await active('second')
   await page.evaluate(() => {
@@ -591,6 +606,16 @@ try {
   assert.equal(await latest.isVisible(), false)
   history = []
   publish([third, first])
+  await active('third')
+  state.inbox = [permission]
+  stateSocket.send(JSON.stringify(state))
+  await promptNotice.waitFor()
+  await active('third')
+  await promptNotice.click()
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '1/3')
+  assert.equal(await promptNotice.isVisible(), false)
+  state.inbox = []
+  stateSocket.send(JSON.stringify(state))
   await active('third')
   publish([post('at-top'), third, first])
   await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/3')

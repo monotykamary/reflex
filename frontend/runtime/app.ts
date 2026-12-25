@@ -1074,13 +1074,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           const loaded = new Map(feedData.posts.map(p => [p.id, p]))
           for (const id of res.overflow) if (loaded.has(id)) res.posts.push(loaded.get(id))
         }
-        // Replace a cached first page with the latest ordering, but respect
-        // navigation and replies made while the opening request was pending.
-        if (openingFeed && activeTab === 'feed' && renderedReels.keys().next().value === feedActiveReelId &&
-            !feedRepliesOpen.size && !document.activeElement?.closest('[data-feed-reply-form]')) {
-          readingOrder.reset()
-          feedActiveReelId = ''
-        }
+        // A cached card may already have focus while the opening request is in flight.
         feedData = res
         if (typeof res.rev === 'number') lastFeedRev = res.rev
       }
@@ -3223,6 +3217,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function syncNewPosts(stage: Element) {
+    const prompt = stage?.querySelector?.<HTMLButtonElement>('[data-feed-prompts]')
+    if (prompt) {
+      prompt.hidden = !readingOrder.prompts.size
+      prompt.textContent = `↑ Needs you · ${readingOrder.prompts.size}`
+    }
     const button = stage?.querySelector?.<HTMLButtonElement>('[data-feed-new]')
     if (!button) return
     const count = readingOrder.arrivals.size
@@ -3234,6 +3233,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   function renderFeedHeaderHtml(totalReels) {
     return `<div class="reel-top-left">
       <button type="button" class="reel-top-btn reel-back-btn" data-feed-back aria-label="Back" title="Back">${REEL_ICONS.chevL}</button>
+      <button type="button" class="reel-new" data-feed-prompts hidden></button>
       <button type="button" class="reel-new" data-feed-new hidden></button>
     </div>
     <div class="reel-top-actions">
@@ -6219,8 +6219,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (media && Number.isFinite(seconds)) media.currentTime = seconds
       return
     }
-    if (target.closest('[data-feed-new], [data-feed-top]')) {
-      const id = renderedReels.keys().next().value
+    if (target.closest('[data-feed-new], [data-feed-prompts], [data-feed-top]')) {
+      const notices = target.closest('[data-feed-prompts]') ? readingOrder.prompts :
+        target.closest('[data-feed-new]') ? readingOrder.arrivals : null
+      const id = [...renderedReels.keys()].find(key => !notices || notices.has(key))
       const track = $('shell')?.querySelector<HTMLElement>('#feedTrack')
       if (!track || !id || isActiveFeedVideoFullscreen()) return
       cancelFeedScrollRestore()

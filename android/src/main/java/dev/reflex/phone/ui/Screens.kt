@@ -312,7 +312,8 @@ fun ReflexWorkspaceApp(
                                 )
 
                                 ReflexTab.FEED -> FeedScreen(
-                                    items = feed,
+                                    snapshot = feed,
+                                    prompts = ws.livePrompts,
                                     onBack = { activeTab = returnTab },
                                     bridge = bridge,
                                     host = host,
@@ -1413,7 +1414,7 @@ private fun FilterChipPill(
 }
 
 @Composable
-private fun NeedsInputCard(
+internal fun NeedsInputCard(
     question: PeekQuestion,
     harness: String,
     onPickOption: (PeekOption) -> Unit,

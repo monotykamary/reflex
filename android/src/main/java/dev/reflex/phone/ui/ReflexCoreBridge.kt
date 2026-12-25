@@ -1493,7 +1493,11 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
                         add(parseFeedPost(p, nowMs))
                     }
                 }
-                _feed.value = parsed
+                val overflow = json.optJSONArray("overflow")
+                val retained = _feed.value.associateBy { it.id }
+                _feed.value = parsed + (0 until (overflow?.length() ?: 0)).mapNotNull {
+                    retained[overflow?.optString(it)]
+                }
                 syncRustFeedInbox(parsed, rev.coerceAtLeast(1L), nowMs)
             }
         }

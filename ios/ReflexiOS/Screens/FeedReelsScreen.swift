@@ -96,7 +96,54 @@ public struct FeedReelsScreen: View {
         self.onOpenAgentPane = onOpenAgentPane
     }
 
-    private var posts: [FeedPostInfo] { store.feed.posts }
+    @State private var posts: [FeedPostInfo] = []
+    @State private var arrivals = ReelArrivals()
+    @State private var overflow = Set<String>()
+    @State private var showPrompts = false
+
+    private func refreshPosts() {
+        let previous = posts.map(\.id)
+        let snapshot = store.feed
+        let fresh = snapshot.posts.filter { $0.priority == true && !overflow.contains($0.id) }
+        let history = snapshot.posts.filter { $0.priority != true || overflow.contains($0.id) }
+        let next = stableReels(fresh, history: history, order: previous)
+        arrivals.refresh(previous: previous, current: next.map(\.id), active: currentID,
+                         unseen: Set(fresh.map(\.id)), overflow: overflow)
+        overflow = Set(snapshot.overflow ?? [])
+        posts = next
+        if !next.contains(where: { $0.id == currentID }) {
+            let index = currentID.flatMap { previous.firstIndex(of: $0) } ?? 0
+            currentID = next.isEmpty ? nil : next[min(index, next.count - 1)].id
+        }
+    }
+
+    private var promptSheet: some View {
+        ScrollView {
+            LazyVStack(spacing: 12) {
+                ForEach(store.livePrompts) { item in
+                    let agent = store.state.agents.first { $0.pane == item.pane }
+                    PeekQuestionCard(item: item, harnessKind: agent?.kind ?? item.agent,
+                        undoMs: store.state.undo,
+                        onOpen: agent.map { target in
+                            { showPrompts = false; onOpenAgentPane(target.pane) }
+                        },
+                        onAnswer: { store.answer(item: item, key: $0) },
+                        onDismiss: { store.dismiss(item: item.id) })
+                }
+            }.padding()
+        }
+        .safeAreaInset(edge: .top) {
+            HStack {
+                Text("Needs you").font(.headline)
+                Spacer()
+                Button("Done") { showPrompts = false }
+                    .accessibilityLabel("Back to feed")
+            }
+            .padding()
+            .background(.regularMaterial)
+        }
+        .presentationDragIndicator(.visible)
+    }
 
     private var currentIndex: Int {
         guard let currentID, let idx = posts.firstIndex(where: { $0.id == currentID }) else { return 0 }
@@ -198,17 +245,13 @@ public struct FeedReelsScreen: View {
                 }
             }
             .onPreferenceChange(MobileHeaderPlayerKey.self) { headerPlayer = $0 }
-            .onAppear {
-                if currentID == nil { currentID = posts.first?.id }
+            .onChange(of: store.feed, initial: true) { _, _ in refreshPosts() }
+            .sheet(isPresented: $showPrompts) { promptSheet }
+            .onChange(of: store.livePrompts.isEmpty) { _, empty in
+                if empty { showPrompts = false }
             }
-            .onChange(of: posts.map(\.id)) { _, ids in
-                if let currentID, !ids.contains(currentID) {
-                    self.currentID = ids.first
-                } else if currentID == nil {
-                    self.currentID = ids.first
-                }
-            }
-            .onChange(of: currentID) { _, _ in
+            .onChange(of: currentID) { _, id in
+                arrivals.visit(id, first: posts.first?.id)
                 if commentsOpenPostId != nil {
                     withAnimation(Motion.micro) { commentsOpenPostId = nil }
                 }
@@ -384,7 +427,24 @@ public struct FeedReelsScreen: View {
                 .accessibilityLabel("Back from feed")
             }
 
-            Spacer(minLength: 6)
+            if !hudHidden && (!store.livePrompts.isEmpty || !arrivals.posts.isEmpty) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        if !store.livePrompts.isEmpty {
+                            ReelNotice("Needs you · \(store.livePrompts.count)") { showPrompts = true }
+                        }
+                        if !arrivals.posts.isEmpty {
+                            let count = arrivals.posts.count
+                            ReelNotice(count == 1 ? "↑ New post" : "↑ \(count) new posts") {
+                                currentID = posts.first?.id
+                            }
+                        }
+                    }
+                }
+                .frame(height: 36)
+            } else {
+                Spacer(minLength: 6)
+            }
 
             if !hudHidden {
                 if let player = headerPlayer, player.postID == (currentID ?? posts.first?.id) {

@@ -139,7 +139,7 @@ struct InboxView: View {
     @State private var activeReelId: String?
     @State private var reels: [InboxReelItem] = []
     @State private var backlog = Set<String>()
-    @State private var arrivals = Set<String>()
+    @State private var arrivals = ReelArrivals()
     @State private var refreshed = false
     private var ready: Bool { model.shown && (refreshed || !reels.isEmpty) }
     @State private var headerPlayer: HeaderPlayer?
@@ -172,14 +172,10 @@ struct InboxView: View {
             return
         }
         if items.isEmpty { model.hudHidden = false }
-        let unseenIDs = Set(fresh.map(\.id))
-        arrivals.formIntersection(unseenIDs)
-        if let id = activeReelId, items.contains(where: { $0.id == id }) {
-            if let index = old.firstIndex(of: id), index > 0 {
-                arrivals.formUnion(unseenIDs.subtracting(old).subtracting(older.map(\.id)))
-            }
-            if items.first?.id == id { arrivals.removeAll() }
-        } else {
+        arrivals.refresh(previous: old, current: items.map(\.id), active: activeReelId,
+                         unseen: Set(store.feed.posts.filter { $0.priority == true }.map(\.id)),
+                         live: Set(liveAsks.map { "live_\($0.id)" }), overflow: Set(older.map(\.id)))
+        if !items.contains(where: { $0.id == activeReelId }) {
             let index = activeReelId.flatMap { old.firstIndex(of: $0) } ?? 0
             activeReelId = items.isEmpty ? nil : items[min(index, items.count - 1)].id
         }
@@ -191,7 +187,7 @@ struct InboxView: View {
     }
 
     private var canStartAtTop: Bool {
-        !refreshed && currentIndex == 0 && replyFocusedPostId == nil && model.commentsOpenPostId == nil
+        !refreshed && reels.isEmpty
     }
 
     private var currentReel: InboxReelItem? {
@@ -261,7 +257,7 @@ struct InboxView: View {
                 } else {
                     refreshed = false
                     activeReelId = nil
-                    arrivals.removeAll()
+                    arrivals = ReelArrivals()
                     replyFocusedPostId = nil
                     model.hudHidden = false
                     model.commentsOpenPostId = nil
@@ -278,14 +274,13 @@ struct InboxView: View {
             }
             .onChange(of: activeReelId) { _, new in
                 if model.commentsOpenPostId != nil { model.commentsOpenPostId = nil }
-                if let new { arrivals.remove(new) }
-                if new == reels.first?.id { arrivals.removeAll() }
+                arrivals.visit(new, first: reels.first?.id)
             }
             .onChange(of: readingPost, initial: true) { _, post in
                 if let post { store.markFeedRead(post) }
             }
             .onChange(of: store.feed) { _, _ in
-                // Start at the newest post unless the reader already moved or is replying.
+                // A visible cached card already belongs to the reader.
                 updateReels(opening: canStartAtTop)
             }
             .onChange(of: liveAsks) { _, _ in
@@ -366,7 +361,7 @@ struct InboxView: View {
     // MARK: Floating Adaptive Header & Empty Stage
 
     private func scrollToTop() {
-        arrivals.removeAll()
+        arrivals = ReelArrivals()
         activeReelId = reels.first?.id
     }
 
@@ -374,16 +369,14 @@ struct InboxView: View {
         let commentsOpen = model.commentsOpenPostId != nil
         let hideChrome = model.hudHidden || commentsOpen
         return HStack(spacing: 6) {
-            if !hideChrome, !arrivals.isEmpty, currentIndex > 0 {
-                Button(action: scrollToTop) {
-                    Label(arrivals.count == 1 ? "New post" : "\(arrivals.count) new posts", systemImage: "arrow.up")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .frame(height: 26)
-                        .background(Color.blue, in: Capsule())
+            if !hideChrome, currentIndex > 0 {
+                if let prompt = reels.first(where: { arrivals.prompts.contains($0.id) }) {
+                    ReelNotice("↑ Needs you · \(arrivals.prompts.count)") { activeReelId = prompt.id }
                 }
-                .buttonStyle(.plain)
+                if let post = reels.first(where: { arrivals.posts.contains($0.id) }) {
+                    let count = arrivals.posts.count
+                    ReelNotice(count == 1 ? "↑ New post" : "↑ \(count) new posts") { activeReelId = post.id }
+                }
             }
             Spacer(minLength: 4)
 

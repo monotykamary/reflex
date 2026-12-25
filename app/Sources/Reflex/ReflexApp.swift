@@ -793,6 +793,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Store.shared.$peek.map { $0?.id }.removeDuplicates().sink { [weak self] id in
             guard let id, Settings.shared.surfaceQuestions else { return }
             DispatchQueue.main.async {
+                // The open feed has its own prompt notice. Do not surface a
+                // second panel or change the rail selection behind the reader.
+                guard !InboxModel.shared.shown else { return }
                 let rail = RailModel.shared
                 let cards = Rail.questions(Store.shared.state.inbox)
                 guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
@@ -1466,7 +1469,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The rail out where it's anchored, like a notification (a machine
     /// event that needs you).
-    func surfaceRail() { edge.surface() }
+    func surfaceRail() {
+        guard !InboxModel.shared.shown else { return }
+        edge.surface()
+    }
 
     func showPane(_ pane: String, forceLocal: Bool = false) {
         // A background session's note: attach it in herdr (then it is a pane).

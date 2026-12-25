@@ -143,8 +143,33 @@ private fun Modifier.reelAdaptiveBackdrop(kind: String, p: MeniscusPalette): Mod
 }
 
 @Composable
+private fun FeedNotice(label: String, action: () -> Unit) {
+    Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+        maxLines = 1, modifier = Modifier.clip(CircleShape).background(Color(0xFF1765CE))
+            .clickable(onClick = action).padding(horizontal = 10.dp, vertical = 8.dp))
+}
+
+internal data class FeedReading(
+    val posts: List<FeedItemModel>,
+    val arrivals: Set<String> = emptySet(),
+) {
+    fun refresh(snapshot: List<FeedItemModel>, page: Int): FeedReading {
+        val pending = snapshot.associateBy { it.id }.toMutableMap()
+        val retained = posts.mapNotNull { pending.remove(it.id) }
+        val (fresh, history) = pending.values.partition { it.priority }
+        val reading = posts.getOrNull(page)
+        val notify = page > 0 && retained.any { it.id == reading?.id }
+        val unseen = snapshot.filter { it.priority }.map { it.id }.toSet()
+        val added = if (notify) fresh.map { it.id } else emptyList()
+        return FeedReading(fresh + retained + history, (arrivals + added).intersect(unseen))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun FeedScreen(
-    items: List<FeedItemModel>,
+    snapshot: List<FeedItemModel>,
+    prompts: List<PeekQuestion>,
     onBack: () -> Unit,
     bridge: ReflexCoreBridge,
     host: NativeHostActions,
@@ -159,11 +184,25 @@ fun FeedScreen(
 
     val slideIndexByPost = remember { mutableStateMapOf<String, Int>() }
 
-    val pagerState = rememberPagerState(pageCount = { items.size })
+    var reading by remember { mutableStateOf(FeedReading(snapshot)) }
+    var showPrompts by remember { mutableStateOf(false) }
+    val items = reading.posts
+    val pagerState = rememberPagerState(pageCount = { reading.posts.size })
+    LaunchedEffect(snapshot, pagerState.isScrollInProgress) {
+        if (pagerState.isScrollInProgress) return@LaunchedEffect
+        val page = pagerState.currentPage
+        val anchor = reading.posts.getOrNull(page)?.id
+        val next = reading.refresh(snapshot, page)
+        val target = next.posts.indexOfFirst { it.id == anchor }
+        reading = next
+        if (target >= 0 && target != page) pagerState.requestScrollToPage(target)
+    }
     val currentPost = items.getOrNull(pagerState.currentPage)
 
     LaunchedEffect(currentPost?.id) {
         currentPost?.let { post ->
+            val remaining = if (pagerState.currentPage == 0) emptySet() else reading.arrivals - post.id
+            if (remaining != reading.arrivals) reading = reading.copy(arrivals = remaining)
             if (post.unread) bridge.markFeedRead(post.id)
         }
     }
@@ -276,7 +315,18 @@ fun FeedScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = topInk, modifier = Modifier.size(18.dp))
                     }
                 }
-                Spacer(Modifier.weight(1f))
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!hudHidden && prompts.isNotEmpty()) {
+                        FeedNotice("Needs you · ${prompts.size}") { showPrompts = true }
+                    }
+                    if (!hudHidden && reading.arrivals.isNotEmpty()) {
+                        val count = reading.arrivals.size
+                        FeedNotice(if (count == 1) "↑ New post" else "↑ $count new posts") {
+                            scope.launch { pagerState.animateScrollToPage(0) }
+                        }
+                    }
+                }
                 if (!hudHidden && items.size > 1) {
                     Row(Modifier.height(36.dp).then(control)
                         .clickable(enabled = pagerState.currentPage > 0, onClickLabel = "Scroll to top") {
@@ -295,6 +345,29 @@ fun FeedScreen(
                         contentAlignment = Alignment.Center) {
                         Icon(if (hudHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                             if (hudHidden) "Show HUD" else "Hide HUD", tint = topInk, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(prompts.isEmpty()) { if (prompts.isEmpty()) showPrompts = false }
+    if (showPrompts && prompts.isNotEmpty()) {
+        ModalBottomSheet(onDismissRequest = { showPrompts = false }, containerColor = p.surfaceCard) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                prompts.forEach { q ->
+                    androidx.compose.runtime.key(q.id) {
+                        NeedsInputCard(
+                            question = q,
+                            harness = q.agent.substringBefore(" · ").trim(),
+                            onPickOption = { bridge.answerPrompt(q.id, q.pane, it.key) },
+                            onOpenTerminal = {
+                                showPrompts = false
+                                if (q.pane.isNotBlank()) onOpenAgentTerminal(q.pane)
+                            },
+                            onDismiss = { bridge.dismissPrompt(q.id) },
+                        )
                     }
                 }
             }

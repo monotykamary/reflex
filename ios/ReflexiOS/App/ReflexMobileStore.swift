@@ -458,7 +458,8 @@ public final class ReflexMobileStore: ObservableObject {
         } catch {
             connected = false
         }
-        if let snap = await transport.fetchFeed(project: nil) {
+        if var snap = await transport.fetchFeed(project: nil) {
+            if selectedTab == .feed { snap.retainLoaded(from: feed) }
             feed = snap
         }
         await refreshDesktops(quiet: true)

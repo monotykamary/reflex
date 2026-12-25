@@ -14,6 +14,59 @@ public func stableReels<Item: Identifiable>(_ unseen: [Item], history: [Item] = 
         + history.compactMap { pending.removeValue(forKey: $0.id) }
 }
 
+/// A prompt can arrive while reading the very first card. Ordinary posts
+/// only need a notice when the reader has already moved down the feed.
+public struct ReelArrivals {
+    public private(set) var posts = Set<String>()
+    public private(set) var prompts = Set<String>()
+
+    public init() {}
+
+    public mutating func refresh(previous: [String], current: [String], active: String?,
+                                 unseen: Set<String>, live: Set<String> = [], overflow: Set<String> = []) {
+        posts.formIntersection(unseen)
+        prompts.formIntersection(live)
+        guard let active, let index = previous.firstIndex(of: active), current.contains(active) else { return }
+        prompts.formUnion(live.subtracting(previous))
+        if index > 0 {
+            posts.formUnion(unseen.subtracting(previous).subtracting(overflow))
+        }
+        visit(active, first: current.first)
+    }
+
+    public mutating func visit(_ id: String?, first: String?) {
+        guard let id else { return }
+        if id == first { self = Self() }
+        else {
+            posts.remove(id)
+            prompts.remove(id)
+        }
+    }
+}
+
+public struct ReelNotice: View {
+    private let title: String
+    private let action: () -> Void
+
+    public init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(Color.blue, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// Only the end of an uninterrupted user gesture can publish a selection.
 /// Reopening, jumping or changing the target slot cancels the old gesture.
 public struct ReelGesture {

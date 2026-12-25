@@ -306,3 +306,24 @@ try checkAnswerContinuity()
 // Unrelated agent wire types in Models.swift reference app-only services.
 enum Profiles { static func spec(_ kind: String, _ profile: String?) -> String { kind } }
 enum Machines { static func machine(of pane: String) -> String { "" } }
+
+func checkFeedNotices() {
+    var arrivals = ReelArrivals()
+    arrivals.refresh(previous: ["a"], current: ["request", "a"], active: "a",
+                     unseen: [], live: ["request"])
+    precondition(arrivals.prompts == ["request"] && arrivals.posts.isEmpty)
+    arrivals.refresh(previous: ["request", "a"], current: ["new", "request", "a", "old"],
+                     active: "a", unseen: ["new", "old"], live: ["request"], overflow: ["old"])
+    precondition(arrivals.prompts == ["request"] && arrivals.posts == ["new"])
+    arrivals.visit("request", first: "new")
+    precondition(arrivals.prompts.isEmpty && arrivals.posts == ["new"])
+    arrivals.visit("new", first: "new")
+    precondition(arrivals.posts.isEmpty)
+    arrivals.refresh(previous: ["a"], current: ["b", "a"], active: "a", unseen: ["b"])
+    precondition(arrivals.posts.isEmpty)
+    arrivals.refresh(previous: ["b", "a"], current: ["request", "b", "a"], active: "a",
+                     unseen: ["b"], live: ["request"])
+    arrivals.refresh(previous: ["request", "b", "a"], current: ["b", "a"], active: "a", unseen: [])
+    precondition(arrivals.prompts.isEmpty)
+}
+checkFeedNotices()

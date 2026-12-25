@@ -111,6 +111,14 @@ final class Mobile: XCTestCase {
     app.launchArguments = ["--demo", "--demo-screen=feed", "--demo-posture=portrait"]
     app.launch()
     XCTAssertTrue(app.staticTexts["1/4"].waitForExistence(timeout: 8))
+    let prompt = app.staticTexts["Allow remote Xcode Simulator test run?"]
+    XCTAssertFalse(prompt.exists)
+    app.buttons["Needs you · 1"].tap()
+    XCTAssertTrue(prompt.waitForExistence(timeout: 4))
+    app.buttons["Back to feed"].tap()
+    XCTAssertTrue(prompt.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Needs you · 1"].exists)
+    XCTAssertTrue(app.staticTexts["1/4"].waitForExistence(timeout: 4))
     app.buttons["Comments"].firstMatch.tap()
     let close = app.buttons["Close comments"]
     XCTAssertTrue(close.waitForExistence(timeout: 4))
