@@ -1,0 +1,13 @@
+{
+  "publicKey" : "BKHBfx\/j9yoU0iDCsTsihs+fIzeH6lEY1YRFT6fpZ8U6BjCjWVb5mHtHyllja3lG8g4Fjaj+AZ3HWRCFIHdAd70=",
+  "receipts" : [
+    {
+      "payload" : "eyJ0YXJnZXRJZCI6ImZfZml4dHVyZV8xIiwiZXZlbnRJZCI6ImRlODE5MWFkLTA3MjctNGFkNC05NmYwLTExMDNjMmRiYjUwOCIsImF0IjoxNzk4MjE1NTc5NDMwLCJkb21haW4iOiJkZXYucmVmbGV4LmZlZWQuYWN0aW9uLnYxIiwicmV2aXNpb24iOjEyMzQsImFjdGlvbiI6InN0b3AifQ==",
+      "signature" : "MEYCIQCBAhiEOu1xgtPoGGNlIQ1uI+V\/t+RXMEeN0U0DFKBiGwIhANQh5Pa177zpjEkrz8twn249tFPgKoGtsYgU2wNzjrQC"
+    },
+    {
+      "payload" : "eyJ0YXJnZXRJZCI6ImZfZml4dHVyZV8xIiwiZG9tYWluIjoiZGV2LnJlZmxleC5mZWVkLmFjdGlvbi52MSIsInJldmlzaW9uIjoxMjM0LCJhY3Rpb24iOiJyZXN1bWUiLCJhdCI6MTc5ODIxNTU3OTQzNiwiZXZlbnRJZCI6ImY4NjAxOWY2LWM2OGUtNDNkOS04OWU1LWVlNDk4ZWI1NGRmZSJ9",
+      "signature" : "MEYCIQCuXscW\/ybZWStdowZSQ+JOp6TIvaCOOVpz9cTty6a3cAIhAK2DxPWWyTHKiNi8hoy78\/wergfwtAd3D333sunZl6eT"
+    }
+  ]
+}

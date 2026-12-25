@@ -199,6 +199,22 @@ async fn media_ranges_access_and_playback_position() -> Result<()> {
         )
         .await?;
     assert_eq!(posted["post"]["media"][0]["kind"], "video");
+    let receipt = d
+        .post(
+            "feed/playback",
+            json!({"id":posted["post"]["id"],"mediaPath":clip,"result":"opened"}),
+        )
+        .await?;
+    let results = receipt["post"]["media"][0]["playback"].as_object().unwrap();
+    assert_eq!(results.values().next().unwrap()["result"], "opened");
+    assert_eq!(
+        d.post(
+            "feed/playback",
+            json!({"id":posted["post"]["id"],"mediaPath":"absent","result":"opened"})
+        )
+        .await?["ok"],
+        false
+    );
     let media = || d.get("media").query(&[("path", &clip)]);
     let r = media().header("Range", "bytes=2-5").send().await?;
     assert_eq!(r.status(), 206);
@@ -325,7 +341,11 @@ async fn agy_mid_turn_and_background_stop_foreground_idle_delivery() -> Result<(
             let term = term.clone();
             tokio::spawn(async move {
                 let mut line = String::new();
-                if BufReader::new(&mut conn).read_line(&mut line).await.is_err() {
+                if BufReader::new(&mut conn)
+                    .read_line(&mut line)
+                    .await
+                    .is_err()
+                {
                     return;
                 }
                 let Ok(req) = serde_json::from_str::<Value>(&line) else {
@@ -494,5 +514,257 @@ async fn agy_mid_turn_and_background_stop_foreground_idle_delivery() -> Result<(
     assert_eq!(r5["delivered"], false, "{r5}");
 
     core_task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn board_pages_retries_and_late_replies() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut d = Daemon::start(home.path()).await?;
+    let posts: Vec<_> = (0..105).map(|i| json!({"id":format!("old{i}"),"updatedAt":i,"status":"resolved","replies":[],"media":[]})).collect();
+    let sync = json!({"op":"sync","fromHost":"other.local","toName":"mac","posts":posts});
+    assert_eq!(d.socket(sync).await?["ok"], true);
+    let page = |offset, limit| json!({"op":"feed","scope":"all","includeClosed":true,"peek":true,"offset":offset,"limit":limit});
+    assert_eq!(
+        d.socket(page(0, 1200)).await?["posts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        105
+    );
+    for offset in [0, 50, 100] {
+        let r = d.socket(page(offset, 50)).await?;
+        assert_eq!(r["posts"][0]["id"], format!("old{}", 104 - offset));
+        assert_eq!(r["remaining"], (55i32 - offset).max(0));
+    }
+    assert_eq!(d.socket(page(106, 50)).await?["posts"], json!([]));
+    let q = json!({"op":"post","title":"first","idempotencyKey":"trial-1"});
+    let (a, b) = tokio::try_join!(d.socket(q.clone()), d.socket(q.clone()))?;
+    let id = &a["post"]["id"];
+    assert!(id.is_string());
+    assert_eq!(b["post"]["id"], *id);
+    d.socket(json!({"op":"post","title":"second","supersedes":id}))
+        .await?;
+    let cursor = d.socket(json!({"op":"events","cursor":"now"})).await?;
+    d.process.kill().await?;
+    let d = Daemon::start(home.path()).await?;
+    assert_eq!(d.socket(q).await?["post"]["id"], *id);
+    assert_eq!(
+        d.socket(json!({"op":"post","title":"different","idempotencyKey":"trial-1"}))
+            .await?["ok"],
+        false
+    );
+    d.socket(json!({"op":"reply","id":id,"body":"late","resolve":false}))
+        .await?;
+    let sync = json!({"op":"sync","fromHost":"other.local","toName":"mac","posts":[{"id":"old0","media":[],"replies":[{"id":"late","at":1,"body":"peer"}]}]});
+    d.socket(sync.clone()).await?;
+    d.socket(sync).await?;
+    let events = |c: &Value| json!({"op":"events","cursor":c["nextCursor"],"limit":1});
+    let first = d.socket(events(&cursor)).await?;
+    assert_eq!(first["historyGap"], false);
+    assert_eq!(first["remaining"], 1);
+    assert_eq!(first["events"][0]["postId"], *id);
+    assert_eq!(first["events"][0]["reply"]["body"], "late");
+    let last = d.socket(events(&first)).await?;
+    assert_eq!(last["events"][0]["reply"]["body"], "peer");
+    assert_eq!(d.socket(events(&last)).await?["events"], json!([]));
+    assert_eq!(
+        d.socket(json!({"op":"events","cursor":"another:1"}))
+            .await?["historyGap"],
+        true
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn exact_lookup_is_read_only_and_never_trusts_author_labels() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let d = Daemon::start(home.path()).await?;
+    let sub = json!({"op":"subscribe","pane":"t1","scope":"all","mode":"silent"});
+    assert_eq!(d.socket(sub).await?["ok"], true);
+    let post = d
+        .socket(
+            json!({"op":"post","title":"original","pane":"t2","authorKind":"user",
+        "machine":"pretend","authenticatedHuman":true,"mentions":["all"]}),
+        )
+        .await?;
+    let id = &post["post"]["id"];
+    assert!(id.is_string());
+    let lookup = json!({"op":"lookup","id":id,"pane":"t1"});
+    let before = fs::read(d.data.join("feed.json"))?;
+    let r = d.socket(lookup.clone()).await?;
+    assert_eq!(r["post"]["ackRequired"], true);
+    assert_eq!(r["postProvenance"]["source"], "cli");
+    assert_eq!(r["postProvenance"]["authenticatedHuman"], false);
+    assert_ne!(r["postProvenance"]["originHost"], "pretend");
+    assert_eq!(
+        d.socket(json!({"op":"show","peek":true,"id":id,"pane":"t3"}))
+            .await?["found"],
+        true
+    );
+    assert_eq!(fs::read(d.data.join("feed.json"))?, before);
+    assert_eq!(
+        d.socket(json!({"op":"ack","id":id,"pane":"t1"})).await?["ok"],
+        true
+    );
+    let r = d.socket(lookup.clone()).await?;
+    assert!(r["delivery"]["t1"]["ackAt"].is_u64());
+    assert_eq!(r["delivery"]["t1"]["status"], "read");
+    assert_eq!(d.socket(lookup).await?["delivery"], r["delivery"]);
+    d.socket(json!({"op":"post","title":"new","supersedes":id}))
+        .await?;
+    let response = d
+        .socket(json!({"op":"reply","id":id,"author":"user","body":"synthetic","resolve":false}))
+        .await?;
+    let rid = &response["post"]["replies"][0]["id"];
+    assert!(rid.is_string());
+    let r = d
+        .socket(json!({"op":"lookup","id":id,"replyId":rid}))
+        .await?;
+    assert_eq!(r["found"], true);
+    assert_eq!(r["originalPost"]["status"], "open");
+    assert_eq!(r["post"]["status"], "superseded");
+    assert_eq!(r["reply"]["body"], "synthetic");
+    assert_eq!(r["replyProvenance"]["source"], "cli");
+    assert_eq!(r["replyProvenance"]["authenticatedHuman"], false);
+    let missing = d
+        .socket(json!({"op":"lookup","id":id,"replyId":"invented"}))
+        .await?;
+    assert_eq!(missing["found"], false);
+    assert_eq!(missing["replyProvenance"]["source"], "missingOrExpired");
+    assert!(missing["reply"].is_null());
+    let forged = json!({"id":"peer-post","ingress":"api","authenticatedHuman":true,"media":[],
+        "replies":[{"id":"r","author":"user","via":"ui","ingress":"api","authenticatedHuman":true}]});
+    d.socket(json!({"op":"sync","fromHost":"other.local","toName":"mac","posts":[forged]}))
+        .await?;
+    let remote = d
+        .socket(json!({"op":"lookup","id":"peer-post","replyId":"r"}))
+        .await?;
+    assert_eq!(remote["found"], true);
+    for key in ["postProvenance", "replyProvenance"] {
+        assert_eq!(remote[key]["source"], "unknown");
+        assert_eq!(remote[key]["authenticatedHuman"], false);
+    }
+    let api = d
+        .post(
+            "feed/post",
+            json!({"title":"script","authorKind":"user","authenticatedHuman":true}),
+        )
+        .await?;
+    let local = d
+        .socket(json!({"op":"lookup","id":api["post"]["id"]}))
+        .await?;
+    assert_eq!(local["postProvenance"]["source"], "api");
+    assert_eq!(local["postProvenance"]["authenticatedHuman"], false);
+    assert_eq!(
+        local["postProvenance"]["originHost"],
+        api["post"]["originHost"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn retries_bind_recipient_body_and_attachment_digest() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let d = Daemon::start(home.path()).await?;
+    let q = json!({"op":"post","idempotencyKey":"clip","title":"review","body":"first","mentions":["user"],
+        "media":["clip.mp4"],"cwd":"/","machine":"sender","mediaDigests":{"clip.mp4":"a".repeat(64)}});
+    let p = d.socket(q.clone()).await?;
+    assert_eq!(p["post"]["media"][0]["sha256"], "a".repeat(64));
+    for (field, value) in [
+        ("body", json!("changed")),
+        ("mentions", json!(["all"])),
+        ("mediaDigests", json!({"clip.mp4":"b".repeat(64)})),
+    ] {
+        let mut changed = q.clone();
+        changed[field] = value;
+        assert_eq!(d.socket(changed).await?["ok"], false);
+    }
+    let id = &p["post"]["id"];
+    assert!(p["post"]["media"][0]["playback"].is_null());
+    let result = d
+        .post(
+            "feed/playback",
+            json!({"id":id,"mediaPath":"/clip.mp4","result":"failed","receiver":"pretend"}),
+        )
+        .await?;
+    let receipts = result["post"]["media"][0]["playback"].as_object().unwrap();
+    let (host, receipt) = receipts.iter().next().unwrap();
+    assert_ne!(host, "pretend");
+    assert_eq!(receipt["receiver"], host.as_str());
+    assert_eq!(receipt["postId"], *id);
+    assert_eq!(receipt["sha256"], "a".repeat(64));
+    assert_eq!(receipt["slot"], 1);
+    assert_eq!(receipt["result"], "failed");
+    Ok(())
+}
+
+// Produced by app/Tests/VerifiedActionHarness with an ephemeral key.
+#[tokio::test]
+async fn mac_actions_require_independent_pin_and_exact_signed_record() -> Result<()> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let home = tempfile::tempdir()?;
+    let d = Daemon::start(home.path()).await?;
+    let vector: Value = serde_json::from_str(include_str!("fixtures/mac-actions.json"))?;
+    let target = "f_fixture_1";
+    let query = json!({"op":"actions","targetId":target,"publicKey":vector["publicKey"]});
+    let absent = d.socket(query.clone()).await?;
+    assert_eq!(absent["verifiedActions"], json!([]));
+    for invalid in [
+        json!({"op":"actions","targetId":target}),
+        json!({"op":"actions","targetId":"f_../x","publicKey":vector["publicKey"]}),
+    ] {
+        assert_eq!(d.socket(invalid).await?["ok"], false);
+    }
+    let dir = d.data.join("verified-actions-v1").join(target);
+    fs::create_dir_all(&dir)?;
+    let mut original = None;
+    for receipt in vector["receipts"].as_array().unwrap() {
+        let payload: Value =
+            serde_json::from_slice(&STANDARD.decode(receipt["payload"].as_str().unwrap())?)?;
+        let path = dir.join(format!("{}.json", payload["eventId"].as_str().unwrap()));
+        fs::write(&path, receipt.to_string())?;
+        original = Some((path, receipt, payload));
+    }
+    let good = d.socket(query.clone()).await?;
+    let actions = good["verifiedActions"].as_array().unwrap();
+    assert_eq!(actions.len(), 2);
+    for action in ["stop", "resume"] {
+        assert!(actions
+            .iter()
+            .any(|e| e["event"]["action"] == action && e["event"]["revision"] == 1234));
+    }
+    let mut wrong = query.clone();
+    let other = p256::SecretKey::random(&mut p256::elliptic_curve::rand_core::OsRng);
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    wrong["publicKey"] =
+        json!(STANDARD.encode(other.public_key().to_encoded_point(false).as_bytes()));
+    assert_eq!(d.socket(wrong).await?["rejected"], 2);
+    let (path, receipt, event) = original.unwrap();
+    for (k, v) in [
+        ("action", json!("stop")),
+        ("targetId", json!("f_other")),
+        ("revision", json!(2345)),
+        ("at", json!(999)),
+        ("eventId", json!(uuid::Uuid::new_v4().to_string())),
+    ] {
+        let mut changed = event.clone();
+        changed[k] = v;
+        let mut fake = receipt.clone();
+        fake["payload"] = json!(STANDARD.encode(changed.to_string()));
+        fs::write(&path, fake.to_string())?;
+        let result = d.socket(query.clone()).await?;
+        assert_eq!(result["rejected"], 1);
+        assert_eq!(result["verifiedActions"].as_array().unwrap().len(), 1);
+    }
+    fs::write(&path, receipt.to_string())?;
+    fs::write(dir.join("copy.json"), receipt.to_string())?;
+    fs::write(
+        dir.join("synthetic.json"),
+        json!({"action":"stop","authenticatedHuman":true}).to_string(),
+    )?;
+    let result = d.socket(query).await?;
+    assert_eq!(result["rejected"], 2);
+    assert_eq!(result["verifiedActions"].as_array().unwrap().len(), 2);
     Ok(())
 }

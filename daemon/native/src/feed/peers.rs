@@ -193,7 +193,11 @@ impl State {
     pub(super) fn export(&self) -> Vec<&Value> {
         let mut posts: Vec<_> = self.posts().iter().collect();
         posts.sort_by_key(|p| {
-            std::cmp::Reverse(number(p, "updatedAt").max(number(p, "userSeenAt")))
+            std::cmp::Reverse(
+                number(p, "updatedAt")
+                    .max(number(p, "userSeenAt"))
+                    .max(number(p, "playbackAt")),
+            )
         });
         posts.truncate(100);
         posts

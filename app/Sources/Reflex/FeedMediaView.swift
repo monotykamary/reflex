@@ -366,6 +366,8 @@ final class ReelMediaController: ObservableObject {
     private var desiredMuted = true
     private var loopOnEnd = true
     private var timeObserver: Any?
+    private var itemStatus: NSKeyValueObservation?
+    var onPlayback: ((FeedMediaInfo, String) -> Void)?
     private var endObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
 
@@ -440,6 +442,7 @@ final class ReelMediaController: ObservableObject {
                 guard let url else {
                     self.isLoading = false
                     self.failed = true
+                    self.onPlayback?(media, "failed")
                     return
                 }
                 self.loadedURL = url
@@ -449,6 +452,14 @@ final class ReelMediaController: ObservableObject {
             p.isMuted = self.isPresentedFullscreen ? false : self.desiredMuted
             p.actionAtItemEnd = .none
             self.player = p
+            self.itemStatus = item.observe(\.status, options: [.initial, .new]) { [weak self, weak p] item, _ in
+                let status = item.status
+                guard status == .readyToPlay || status == .failed else { return }
+                Task { @MainActor in
+                    guard let self, let p, self.player === p else { return }
+                    self.onPlayback?(media, status == .readyToPlay ? "opened" : "failed")
+                }
+            }
             self.applyCommentSeek()
 
             if let dur = try? await item.asset.load(.duration) {
@@ -460,6 +471,7 @@ final class ReelMediaController: ObservableObject {
             self.isLoading = false
             if self.stream != nil && (item.status == .failed || self.duration <= 0) {
                 self.failed = true
+                self.onPlayback?(media, "failed")
                 self.player = nil
                 self.stream?.cancel()
                 self.stream = nil
@@ -675,6 +687,7 @@ final class ReelMediaController: ObservableObject {
         }
         loadTask?.cancel()
         loadTask = nil
+        itemStatus = nil
         if let obs = timeObserver, let p = player {
             p.removeTimeObserver(obs)
         }
@@ -729,6 +742,7 @@ struct FeedReelMediaStage: View {
     let paused: Bool
     var onDismissFocus: (() -> Void)? = nil
     var repliedSlides: Set<Int> = []
+    var onPlayback: ((FeedMediaInfo, String) -> Void)? = nil
     @ObservedObject var controller: ReelMediaController
     @ObservedObject var inbox = InboxModel.shared
 
@@ -861,6 +875,7 @@ struct FeedReelMediaStage: View {
     }
 
     private func syncPlayback() {
+        controller.onPlayback = onPlayback
         controller.isCardActive = isActive
         guard let item = current else {
             controller.teardown()

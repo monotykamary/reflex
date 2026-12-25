@@ -19,6 +19,7 @@ use tokio::{
     net::{UnixListener, UnixStream},
     sync::Mutex,
 };
+mod actions;
 mod children;
 mod hierarchy;
 mod turn;
@@ -31,6 +32,7 @@ mod posts;
 mod push;
 mod ranking;
 mod recipients;
+mod replay;
 mod subscriptions;
 mod transcripts;
 pub(crate) use transcripts::locate;
@@ -129,6 +131,7 @@ struct Subscriber {
     brief: String,
 }
 struct State {
+    replay: replay::Replay,
     aliases: peers::Aliases,
     repair_due: HashMap<String, u64>,
     to_score: std::collections::VecDeque<String>,
@@ -169,7 +172,10 @@ impl Feed {
             }
             Err(e) => return Err(e.into()),
         };
-        for post in store["posts"].as_array_mut().ok_or_else(|| anyhow!("invalid feed store"))? {
+        for post in store["posts"]
+            .as_array_mut()
+            .ok_or_else(|| anyhow!("invalid feed store"))?
+        {
             posts::restore_direct(post);
         }
         if !store["prefs"].is_object() {
@@ -224,6 +230,7 @@ impl Feed {
                 to_score: Default::default(),
                 to_seed: Default::default(),
                 seeded: Default::default(),
+                replay: replay::Replay::restore(&store),
                 data: store,
                 rev: now(),
                 host,
@@ -239,6 +246,12 @@ impl Feed {
             hierarchy: Mutex::new(()),
             resume: Mutex::new(HashMap::new()),
         });
+        {
+            let mut st = feed.state.lock().await;
+            if !st.data["stream"].is_string() {
+                feed.save(&mut st).await?;
+            }
+        }
         let _ = tx.send(Arc::downgrade(&feed));
         feed.start_sync();
         Ok(feed)
@@ -271,7 +284,11 @@ impl Feed {
         Ok(())
     }
     async fn save(&self, st: &mut State) -> Result<()> {
+        st.record_events();
         let all_ids: HashSet<String> = st.posts().iter().map(|p| s(p, "id").to_owned()).collect();
+        if let Some(map) = st.data["postKeys"].as_object_mut() {
+            map.retain(|_, entry| all_ids.contains(s(entry, "id")));
+        }
         if let Some(map) = st.data["outbox"].as_object_mut() {
             map.retain(|_, entry| all_ids.contains(s(entry, "id")));
         }
@@ -337,9 +354,21 @@ impl Feed {
             "/api/feed" => "feed",
             _ => path.strip_prefix("/api/feed/").unwrap_or(""),
         };
+        if path.is_empty() && op == "actions" {
+            return Ok(actions::read(self.path.parent().unwrap(), q)
+                .await
+                .unwrap_or_else(|e| fail(&e.to_string())));
+        }
         let pane = s(q, "pane");
         let mut st = self.state.lock().await;
         let out = match op {
+            "lookup" | "show"
+                if path.is_empty()
+                    && (op == "lookup" || yes(q, "peek") || q.get("replyId").is_some()) =>
+            {
+                return Ok(st.lookup(q));
+            }
+            "events" if path.is_empty() => return Ok(st.events(q)),
             "feed" => {
                 let result = st.snapshot(q, path.is_empty());
                 if !yes(q, "peek") && !pane.is_empty() {
@@ -387,11 +416,25 @@ impl Feed {
                 return Ok(json!({"ok":true,"prefs":st.data["prefs"]}));
             }
             "post" => {
+                let key = s(q, "idempotencyKey");
+                if q.get("idempotencyKey").is_some() && (key.trim().is_empty() || key.len() > 256) {
+                    return Ok(fail("idempotency key must be 1–256 bytes"));
+                }
+                let retry = (!key.is_empty()).then(|| {
+                    let scope = json!([pane, s(q, "machine"), key]);
+                    (
+                        format!("{:x}", Sha256::digest(scope.to_string())),
+                        format!("{:x}", Sha256::digest(q.to_string())),
+                    )
+                });
+                if let Some(result) = st.retry(&retry) {
+                    return Ok(result);
+                }
                 let child = match st.child(pane, q) {
                     Ok(v) => v,
                     Err(e) => return Ok(fail(&e.to_string())),
                 };
-                if let Some(c) = child {
+                let result = if let Some(c) = child {
                     let addr = if let Some(addr) = st.deferred_child(&c, q) {
                         addr
                     } else {
@@ -401,6 +444,9 @@ impl Feed {
                             Err(e) => return Ok(fail(&e.to_string())),
                         };
                         st = self.state.lock().await;
+                        if let Some(result) = st.retry(&retry) {
+                            return Ok(result);
+                        }
                         addr
                     };
                     let mut q = q.clone();
@@ -414,7 +460,15 @@ impl Feed {
                         o.remove("_parent");
                     }
                     st.post(&q)?
+                };
+                if result["ok"] == true {
+                    st.replay.local(&result["post"], path.is_empty());
                 }
+                if let Some((key, fingerprint)) = retry.filter(|_| result["ok"] == true) {
+                    st.data["postKeys"][key] =
+                        json!({"id":result["post"]["id"],"fingerprint":fingerprint});
+                }
+                result
             }
             "sync" => {
                 let result = st.sync(q)?;
@@ -451,6 +505,7 @@ impl Feed {
                             return Ok(fail("post is not in this inbox"));
                         }
                         st.mark_delivery(id, pane, "read");
+                        st.inbox_entry(id, pane)["ackAt"] = json!(now());
                         self.save(&mut st).await?;
                     }
                     return Ok(json!({"ok":true,"id":id,"pane":pane}));
@@ -471,8 +526,28 @@ impl Feed {
                     }
                     return Ok(json!({"ok":true,"post":st.posts()[idx]}));
                 }
+                let host = st.host.clone();
                 let p = &mut st.data["posts"][idx];
                 match op {
+                    "playback" if !path.is_empty() => {
+                        let result = s(q, "result");
+                        let Some((index, m)) = p["media"].as_array_mut().and_then(|items| {
+                            items.iter_mut().enumerate().find(|(_, m)| {
+                                matches!(s(m, "kind"), "audio" | "video")
+                                    && m["path"] == q["mediaPath"]
+                            })
+                        }) else {
+                            return Ok(fail("unknown playable attachment"));
+                        };
+                        if !matches!(result, "opened" | "failed") {
+                            return Ok(fail("invalid playback result"));
+                        }
+                        if !m["playback"].is_object() {
+                            m["playback"] = json!({});
+                        }
+                        m["playback"][&host] = json!({"at":now(),"result":result,"receiver":host,"postId":q["id"],"slot":index+1,"sha256":m["sha256"]});
+                        p["playbackAt"] = json!(now());
+                    }
                     "read" => {
                         let ids: Vec<_> = list(p, "replies")
                             .iter()
@@ -533,6 +608,16 @@ impl Feed {
     }
 }
 impl State {
+    fn retry(&self, retry: &Option<(String, String)>) -> Option<Value> {
+        let (key, fingerprint) = retry.as_ref()?;
+        let entry = self.data["postKeys"].get(key)?;
+        let post = &self.posts()[self.find(s(entry, "id"))?];
+        Some(if s(entry, "fingerprint") == fingerprint {
+            json!({"ok":true,"post":post,"replayed":true})
+        } else {
+            fail("idempotency key already used for a different post")
+        })
+    }
     fn posts(&self) -> &[Value] {
         list(&self.data, "posts")
     }
@@ -560,7 +645,11 @@ impl State {
         let limit = match number(q, "limit") {
             0 if cli => 12,
             0 => 80,
-            n => n.min(if cli { 50 } else { 500 }) as usize,
+            n => n.min(if cli && !matches!(scope, "all" | "children") {
+                50
+            } else {
+                500
+            }) as usize,
         };
         if scope == "agent" || cli && !pane.is_empty() && scope.is_empty() {
             let mut items = self.items(pane);
@@ -593,8 +682,10 @@ impl State {
                 (scope != "children" || p["parentPane"] == pane)
                     && (yes(q, "includeClosed") || p["status"] == "open")
             });
-            posts.truncate(limit);
-            result["posts"] = json!(posts);
+            let offset = (number(q, "offset") as usize).min(posts.len());
+            let end = (offset + limit).min(posts.len());
+            result["remaining"] = json!(posts.len() - end);
+            result["posts"] = json!(&posts[offset..end]);
             return result;
         }
         result["prefs"] = self.data["prefs"].clone();

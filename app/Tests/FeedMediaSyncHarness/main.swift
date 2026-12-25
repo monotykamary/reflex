@@ -84,7 +84,7 @@ func checkScreenshotRange() async throws {
                    bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf,
                    colorSpace: CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!)
         let expected: ClosedRange<Float> = name == "sdr.jpg" ? 0.75...0.82 : 4.5...5.2
-        check(preview.width == 2560 && expected.contains(rgba[0]),
+        check(preview.width == 1024 && expected.contains(rgba[0]),
               "screenshot \(name) preserves range at thumbnail size (linear red \(rgba[0]))")
     }
 }
@@ -201,6 +201,10 @@ Task { @MainActor in
     InboxModel.shared.shown = true
     InboxModel.shared.muted = true
 
+    var openedPath: String?
+    ctrl.onPlayback = { item, result in
+        if result == "opened" { openedPath = item.path }
+    }
     let p1 = await ctrl.ensureLoaded(media: media, autoPlay: true, muted: true, loopOnEnd: false)
     guard let player = p1 else {
         check(false, "ensureLoaded should return a live AVPlayer for \(videoPath)")
@@ -210,6 +214,10 @@ Task { @MainActor in
     check(ctrl.isCurrentlyPlaying, "controller starts playing when autoPlay=true")
     check(player.isMuted == true, "inline player starts muted per InboxModel.shared.muted")
 
+    for _ in 0..<100 where openedPath == nil {
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    check(openedPath == media.path, "ready player reports the opened attachment")
     var broadcasts = 0
     let observer = ctrl.objectWillChange.sink { broadcasts += 1 }
     ctrl.currentTime = 1

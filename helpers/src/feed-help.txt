@@ -3,12 +3,15 @@ Usage:
   reflex rename PANE|NAME NEW-NAME [--on MACHINE] [--json]  Change a live routing alias.
   reflex reparent CHILD... (--under PARENT | --root)  Move live agents by pane or unique name.
   reflex feed [options]                Read your personalized For You feed (pop-on-read by default)
+  reflex feed actions POST_ID --public-key KEY  Verify local Mac instructions against an independently enrolled public key (JSON)
+  reflex feed events [--cursor TOKEN|now] [--limit N]  Replay posts and replies as JSON without marking read
   reflex feed subscribe [SELECTOR] MODE  Set delivery for this pane's matching feed posts
   reflex feed subscriptions            List this pane's delivery rules
   reflex feed unsubscribe [SELECTOR]   Remove a rule (omit selector to remove the default)
   reflex feed ack <id>                 Mark a handled post read for this agent
   reflex feed open <id>                Open or resume the author
-  reflex feed show <id> [--json]       Read one thread (marks read by default)
+  reflex feed show <id> [--peek] [--json]  Read one thread (--peek preserves delivery state)
+  reflex feed show <id> --reply ID     Look up one exact reply and original post (read-only JSON)
   reflex feed reply <id> <text>        Reply to a post (resolves by default for user replies)
   reflex feed resolve <id> [--note T]  Mark a post resolved
   reflex feed dismiss <id> [--less]    Dismiss from For You (--less trains decision model)
@@ -26,6 +29,7 @@ Delivery modes (choose one):
   feed and show until you run reflex feed ack <id>. Replies are independent.
 
 Post options:
+  --idempotency-key K  Retry the same request from this pane while the post is retained (1–256 bytes)
   --body TEXT|-        Post body (use '-' to read from stdin)
   --kind KIND          decision | review | blocker | discovery | update | question
   --for TARGET         Address parent, user, @pane, or agent name (repeatable). Direct posts wake idle agents. Use all for a quiet broadcast.
@@ -49,7 +53,12 @@ Feed options:
   --all                Show recent posts across all sessions, projects, and machines
   --user               Show the human owner's For You feed
   --project NAME       Filter by project folder name
-  --offset N           Skip N agent items (use with --peek for pagination)
-  --limit N            Maximum items to return
+  --offset N           Skip N matching items in the agent inbox, --all or --children
+  --limit N            Maximum items (500 for --all, --children and events, 50 for inbox)
   --pane PANE          Inspect feed for a specific pane
   --json               Output structured JSON
+
+Event replay:
+  Omit --cursor to start with retained history, or use --cursor now to start live.
+  Save nextCursor per machine after processing each page. Read while remaining > 0.
+  historyGap means older events may be missing. Reconcile with --all --closed.

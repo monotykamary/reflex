@@ -112,7 +112,17 @@ fn post(p: &Value, full: bool) {
             "  media: {}:{}",
             first(m, &["kind"]),
             first(m, &["displayPath", "path"])
-        )
+        );
+        if full {
+            if let Some(hash) = m["sha256"].as_str() {
+                println!("    sha256 {hash}");
+            }
+            if let Some(results) = m["playback"].as_object() {
+                for (host, receipt) in results {
+                    println!("    {host} · {}", first(receipt, &["result"]));
+                }
+            }
+        }
     }
     for o in array(p, "options") {
         println!("  {}. {}", first(o, &["key"]), first(o, &["label"]))
@@ -150,6 +160,18 @@ fn post(p: &Value, full: bool) {
         println!()
     }
 }
+fn attachment_digest(path: &std::path::Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let meta = path.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hash = Sha256::new();
+    io::copy(&mut file, &mut hash).ok()?;
+    Some(format!("{:x}", hash.finalize()))
+}
+
 fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
     let mut it = args.iter().map(String::as_str).peekable();
     let cmd = it.next().unwrap_or("feed");
@@ -214,6 +236,14 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
                     );
                     json!(parent)
                 };
+            }
+            ("post", "--idempotency-key") => {
+                let key = val()?.trim();
+                ensure!(
+                    !key.is_empty() && key.len() <= 256,
+                    "key must be 1–256 bytes"
+                );
+                q["idempotencyKey"] = json!(key);
             }
             ("post", "--kind" | "-k") => q["kind"] = json!(val()?),
             ("post", "--tag" | "-t" | "--for" | "--mention") => {
@@ -305,12 +335,21 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
                 }
             }
             ("feed", "--offset") => q["offset"] = json!(val()?.parse::<u64>()?),
-            ("feed", "--peek") => q["peek"] = json!(true),
+            ("show", "--reply") => {
+                let id = val()?.trim();
+                ensure!(!id.is_empty(), "reply ID required");
+                q["replyId"] = json!(id);
+                q["peek"] = json!(true);
+                as_json = true;
+            }
+            ("feed" | "show", "--peek") => q["peek"] = json!(true),
             ("feed", "--closed") => q["includeClosed"] = json!(true),
             ("feed", "--urgent") => q["urgentOnly"] = json!(true),
             ("feed", "--children" | "--all" | "--user") => q["scope"] = json!(&a[2..]),
             ("feed", "--project") => q["project"] = json!(val()?.trim()),
-            ("feed", "--limit") => q["limit"] = json!(val()?.parse::<i64>()?.max(1)),
+            ("actions", "--public-key") => q["publicKey"] = json!(val()?.trim()),
+            ("events", "--cursor") => q["cursor"] = json!(val()?),
+            ("feed" | "events", "--limit") => q["limit"] = json!(val()?.parse::<i64>()?.max(1)),
             (_, v) if !v.starts_with('-') => pos.push(v),
             _ => bail!("reflex {op}: unknown option {a:?}"),
         }
@@ -404,6 +443,10 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
                 "unexpected argument for feed {op}"
             );
             q["id"] = json!(pos.first().context("post ID required")?);
+            // A pre-upgrade daemon ignores peek on show and marks the post read.
+            if op == "show" && q["peek"] == true {
+                q["op"] = json!("lookup");
+            }
             if op == "reply" {
                 if q["body"].is_null() {
                     q["body"] = json!(pos[1..].join(" ").trim())
@@ -424,6 +467,18 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
             }
         }
         "profile" => q["brief"] = json!(pos.join(" ")),
+        "actions" => {
+            ensure!(
+                pos.len() == 1 && q["publicKey"].as_str().is_some_and(|s| !s.is_empty()),
+                "usage: reflex feed actions POST_ID --public-key ENROLLED_KEY"
+            );
+            q["targetId"] = json!(pos[0]);
+            as_json = true;
+        }
+        "events" => {
+            ensure!(pos.is_empty(), "unexpected events argument");
+            as_json = true;
+        }
         "hint" => {}
         "feed" => {
             if q["scope"] == "" {
@@ -435,10 +490,29 @@ fn parse(args: &[String]) -> Result<Option<(Value, bool)>> {
     Ok(Some((q, as_json)))
 }
 pub fn run(args: &[String]) -> Result<()> {
-    let Some((q, raw)) = parse(args)? else {
+    let Some((mut q, raw)) = parse(args)? else {
         print!("{}", include_str!("feed-help.txt"));
         return Ok(());
     };
+    if q["op"] == "post"
+        && q["machine"].as_str().unwrap_or("").is_empty()
+        && !q["pane"].as_str().unwrap_or("").contains('/')
+    {
+        let cwd = PathBuf::from(first(&q, &["cwd"]));
+        let mut digests = json!({});
+        for raw in array(&q, "media").iter().take(32).filter_map(Value::as_str) {
+            let path = raw
+                .strip_prefix("~/")
+                .map(|p| PathBuf::from(get("HOME")).join(p))
+                .unwrap_or_else(|| cwd.join(raw));
+            if let Some(hash) = attachment_digest(&path) {
+                digests[raw] = json!(hash);
+            }
+        }
+        if digests != json!({}) {
+            q["mediaDigests"] = digests;
+        }
+    }
     let r = query(&q)?;
     if raw {
         println!("{}", serde_json::to_string_pretty(&r)?);
@@ -505,7 +579,8 @@ pub fn run(args: &[String]) -> Result<()> {
                 );
             }
         }
-        "show" => post(&r["post"], true),
+        "lookup" if r["post"].is_null() => bail!("post unavailable or expired"),
+        "show" | "lookup" => post(&r["post"], true),
         "open" => println!(
             "{}: {pane}",
             if r["resumed"] == true {
@@ -570,6 +645,11 @@ pub fn run(args: &[String]) -> Result<()> {
                 post(p, false)
             }
             if let Some(n) = r["remaining"].as_u64().filter(|n| *n > 0) {
+                if r["posts"].is_array() {
+                    let next = q["offset"].as_u64().unwrap_or(0) + items.len() as u64;
+                    println!("\n({n} more posts — use --offset {next})");
+                    return Ok(());
+                }
                 println!("\n({n} more unread in feed — acknowledge handled items or use --peek --offset N)")
             }
         }
@@ -656,7 +736,35 @@ mod tests {
         }
     }
     #[test]
+    fn attachment_hash() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"abc").unwrap();
+        assert_eq!(
+            attachment_digest(file.path()).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+    #[test]
     fn arguments() {
+        assert_eq!(
+            request(&["feed", "actions", "f_test", "--public-key", "key"]),
+            json!({"op":"actions","targetId":"f_test","publicKey":"key"})
+        );
+        assert!(parse(&["feed", "actions", "f_test"].map(String::from)).is_err());
+        let peek = request(&["feed", "show", "p", "--json", "--peek"]);
+        assert_eq!(peek["op"], "lookup");
+        let exact = request(&["feed", "show", "p", "--reply", "r"]);
+        assert_eq!(exact["op"], "lookup");
+        assert_eq!(exact["replyId"], "r");
+        assert_eq!(request(&["feed", "show", "p"])["op"], "show");
+        assert_eq!(
+            request(&["post", "trial", "--idempotency-key", "job-2"])["idempotencyKey"],
+            "job-2"
+        );
+        assert_eq!(
+            request(&["feed", "events", "--cursor", "abc:2", "--limit", "80"]),
+            json!({"op":"events","cursor":"abc:2","limit":80})
+        );
         let routed = request(&["post", "review", "--reply-to", "mini/t7", "--pane", "t2"]);
         assert_eq!(routed["replyPane"], "mini/t7");
         assert_eq!(routed["pane"], "t2");

@@ -64,7 +64,15 @@ pub(super) fn extract(q: &Value, cwd: &str, target: &str) -> Vec<Value> {
         if !safe(name) || !paths.insert(name.to_owned()) || target.is_empty() && !path.is_file() {
             continue;
         }
-        media.push(json!({"path":name,"displayPath":raw,"machine":target,"kind":kind,"mime":mime}));
+        let mut item =
+            json!({"path":name,"displayPath":raw,"machine":target,"kind":kind,"mime":mime});
+        if let Some(hash) = q["mediaDigests"][raw]
+            .as_str()
+            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            item["sha256"] = json!(hash);
+        }
+        media.push(item);
         if media.len() >= 32 {
             break;
         }

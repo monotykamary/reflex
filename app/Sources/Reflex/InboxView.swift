@@ -698,6 +698,7 @@ private struct FeedReelCard: View, Equatable {
     @State private var sentBanner: String?
     @State private var sentBannerTask: Task<Void, Never>?
     @State private var hoveredTip: String?
+    @State private var signingPost: FeedPostInfo?
 
     private var showComments: Bool { inbox.commentsOpenPostId == post.id }
 
@@ -864,9 +865,16 @@ private struct FeedReelCard: View, Equatable {
                                     media: post.visualMedia,
                                     slideIndex: $slideIndex,
                                     isActive: isActive,
-                                    paused: isReplyFocused || copyingImages || isOpeningAuthor || expanded || showComments,
+                                    paused: signingPost != nil || isReplyFocused || copyingImages || isOpeningAuthor || expanded || showComments,
                                     onDismissFocus: isReplyFocused ? { replyFocus.wrappedValue = nil } : nil,
                                     repliedSlides: repliedSlides,
+                                    onPlayback: { [postID = post.id] media, result in
+                                        Task {
+                                            _ = await Client.local.post("/api/feed/playback", [
+                                                "id": postID, "mediaPath": media.path, "result": result
+                                            ])
+                                        }
+                                    },
                                     controller: mediaCtrl
                                 )
                             } else {
@@ -1022,6 +1030,14 @@ private struct FeedReelCard: View, Equatable {
             }
             if isAuthorLive || canResumeAuthor || !post.authorPane.isEmpty {
                 railAvatarButton
+            }
+            railButton(symbol: "touchid", label: "Sign", tip: "Sign a stop or resume instruction") {
+                signingPost = post
+            }
+            .sheet(isPresented: Binding(get: { signingPost != nil }, set: { if !$0 { signingPost = nil } })) {
+                if let snapshot = signingPost {
+                    VerifiedActionSheet(target: snapshot.id, revision: snapshot.updatedAt, title: snapshot.title)
+                }
             }
             railButton(
                 symbol: "bubble.right.fill",

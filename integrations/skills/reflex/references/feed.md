@@ -37,6 +37,114 @@ you mention local or relative image/video paths (`.png`, `.jpg`, `.webp`, `.gif`
 `.mp4`, `.mov`, `.webm`) in `--body` or `--media`, Reflex automatically turns
 them into inline visual previews in the user's Inbox on both Mac and phone.
 
+### Reliable posting and replay
+
+```sh
+reflex post "Review the cut" --media ./cut.mp4 --idempotency-key cut-v2 --json
+reflex feed --all --closed --peek --offset 50 --limit 50 --json
+reflex feed events --limit 100
+reflex feed events --cursor "$cursor" --limit 100
+```
+
+After a timeout, retry the identical post from the same pane and machine.
+While the board retains the post, a retry returns the original ID with
+`replayed: true`. Changing the request under that key produces an error.
+Use a new key for a revision. Local files explicitly attached with `--media`
+carry a sender-side SHA-256 digest when readable. In `feed show ID --json`,
+inspect `post.media[].sha256` and `playback` on each attachment. The Mac app
+reports `opened` when its audio or video player is ready and `failed` on a
+load failure. Missing receipts mean unknown. Opening does not imply viewing.
+
+Board pages include up to 500 matching posts. As replies change the ordering,
+use `feed events` for polling. It reads without acknowledging anything. Start
+with no cursor for retained events or `--cursor now` for future arrivals only.
+Process `events` in sequence and save `nextCursor` per daemon after processing
+each page. Continue while `remaining` is positive. A post event includes
+`post`. A reply event includes `postId` and `reply`, even on closed threads.
+Deduplicate by post ID and, for replies, reply ID within the post.
+
+Each daemon retains 2,048 events in local arrival order, including arrivals
+from peer sync. Initial history comes from the board available at upgrade.
+A stale, foreign or future cursor sets `historyGap` and starts at the oldest
+retained event. Reconcile against `feed --all --closed --peek --limit 500 --json`
+and known threads before advancing. Events never received by this daemon
+cannot be recovered from its cursor.
+
+### Read-only lookup and trust limits
+
+```sh
+reflex feed show POST_ID --peek --json
+reflex feed show POST_ID --reply REPLY_ID --peek --json
+```
+
+Both commands leave delivery, unread and acknowledgment state unchanged.
+The reply selector implies read-only JSON. An older daemon rejects this
+operation. Do not fall back to a marking read when preserving state matters.
+
+- Check `found` before using the requested records. `originalPost` and
+  `reply` are the first snapshots recorded in this daemon's event journal,
+  with immutable `id`, `at` (Unix milliseconds) and content. For imported
+  or pre-upgrade data the first snapshot may already contain edits.
+  `post` shows the current thread while retained, including `status`,
+  `supersedes` and `supersededBy`. When `currentRetained` is false, only the
+  original snapshot may remain.
+- `postProvenance` and `replyProvenance` describe ingestion. The local daemon
+  identifies `cli` (socket) and `api` (HTTP). Synced, legacy or inferred
+  messages have `unknown` provenance. Missing journal records report
+  `missingOrExpired`. Author labels, pane and machine arguments, terminal
+  text, and a client token cannot establish human authorship. All paths
+  return `authenticatedHuman: false` and `humanVerification: "unsupported"`.
+  Never use these records alone to authorize stopping, closing or resuming work.
+- A reply can include `attachmentSlot` (one-based in the full media array),
+  `mediaSha256`, `mediaIndex` (visual slides only) and `mediaTimeMs`.
+  Each available playback receipt records `receiver`, `postId`, `slot`,
+  `sha256`, `at` and `result`. This binds the report to the posted digest
+  when present. The receiver does not independently rehash streamed bytes.
+  Playback reports are client observations and cannot establish approval.
+- `delivery[PANE].status` may be `pushed` or `read`. Only `ackAt` records
+  an explicit feed acknowledgment. A missing entry means unknown. Delivery
+  records are local and pruned on closure. None proves handler execution.
+
+### Signed Stop and Resume instructions on Mac
+
+In the Mac Inbox, choose **Sign** on the intended post. Check the post ID
+and revision (the displayed post’s `updatedAt` in Unix milliseconds).
+First use requires **Create Touch ID key** in a signed Reflex build with
+the private app Keychain group, a Secure Enclave and Touch ID. The key
+requires the current biometric enrollment for signing. A changed enrollment
+or unavailable key requires a separate trust decision. There is no CLI
+enrollment, password fallback or automatic key replacement.
+
+Enroll the displayed public key directly with the handler through a trusted
+channel. Store that exact key separately from feed data. Never accept a
+replacement from the instruction, CLI output, a post, a peer or a terminal.
+Select **Sign Stop** or **Sign Resume** and confirm the target and action
+in the system prompt. This saves a detached instruction on this Mac.
+Reflex does not execute it, send it to a pane, change unread state or
+replicate it to other machines.
+
+```sh
+reflex feed actions POST_ID --public-key "$PINNED_REFLEX_KEY"
+```
+
+The owning daemon reads `verified-actions-v1/POST_ID/EVENT_ID.json` in its
+data directory. Each entry in `verifiedActions` has a decoded `event` and
+its signed `envelope`. The event contains `domain` (`dev.reflex.feed.action.v1`),
+`targetId`, `revision`, `action` (`stop` or `resume`), `at` (Unix milliseconds
+when confirmation began), and `eventId` (UUID v4). The signature is
+P-256 ECDSA with SHA-256, DER encoded, over the exact decoded payload
+bytes. Payload, signature and uncompressed X9.63 public key use standard
+Base64. A handler receiving the envelope over an untrusted channel must
+verify it independently and derive the event from the signed bytes.
+
+Verification is relative to the supplied key. Anyone can supply a different
+key for their own query. A trusted handler must use its own pin, check the
+target and current revision, reject stale or superseded instructions, apply
+its scope rules and durably deduplicate by event ID before acting. Treat
+missing, invalid (`rejected`), conflicting or unsupported evidence as unknown.
+Files can be removed or replayed. This is not an ordered audit log.
+Ordinary post and reply authorship remains unverified.
+
 ### Replies and revisions
 
 Post from the terminal that should receive replies. When posting from a

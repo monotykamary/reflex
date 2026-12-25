@@ -59,7 +59,7 @@ pub(super) fn finish(p: &mut Value, status: &str, by: &str, note: &str) {
     if !note.is_empty() {
         append(
             p,
-            json!({"id":format!("r_{t}_{}",list(p,"replies").len()+1),"at":t,"author":by,"authorLabel":if by=="user"{"You"}else{by},"via":if by=="user"{"ui"}else{"agent"},"body":note}),
+            json!({"id":format!("r_{}",uuid::Uuid::new_v4()),"at":t,"author":by,"authorLabel":if by=="user"{"You"}else{by},"via":if by=="user"{"ui"}else{"agent"},"body":note}),
         )
     }
 }
@@ -119,8 +119,11 @@ pub(super) fn bind_mentions(p: &mut Value, agents: &[Value]) {
 // Repair stored routing from old peers without changing identity, read
 // state, ordering timestamps, snoozes or closed threads.
 pub(super) fn restore_direct(p: &mut Value) {
-    if p["userUrgency"] == "ignore" && p["status"] == "open"
-        && list(p, "mentions").iter().any(|m| m.as_str().is_some_and(user_alias))
+    if p["userUrgency"] == "ignore"
+        && p["status"] == "open"
+        && list(p, "mentions")
+            .iter()
+            .any(|m| m.as_str().is_some_and(user_alias))
         && route(p, "user", &Value::Null, None) == Some("urgent")
     {
         p["userUrgency"] = json!("urgent");
@@ -484,6 +487,28 @@ impl State {
                 // The origin owns identity, media paths and session metadata.
                 // A peer may contribute replies and lifecycle updates only.
                 p = old.clone();
+                // A receiver reports AVPlayer status without changing the origin's attachment.
+                for (index, m) in p["media"].as_array_mut().into_iter().flatten().enumerate() {
+                    let Some(remote) = list(raw, "media")
+                        .iter()
+                        .find(|r| r["path"] == m["path"] && r["sha256"] == m["sha256"])
+                    else {
+                        continue;
+                    };
+                    let receipt = &remote["playback"][&peer_host];
+                    if receipt["postId"] == raw["id"]
+                        && receipt["receiver"] == peer_host
+                        && receipt["slot"] == index + 1
+                        && receipt["sha256"] == m["sha256"]
+                        && matches!(s(receipt, "result"), "opened" | "failed")
+                        && number(receipt, "at") > number(&m["playback"][&peer_host], "at")
+                    {
+                        if !m["playback"].is_object() {
+                            m["playback"] = json!({});
+                        }
+                        m["playback"][&peer_host] = receipt.clone();
+                    }
+                }
                 if transcripts::pending(old)
                     && !s(old, "turnSig").is_empty()
                     && old["turnSig"] == raw["turnSig"]
@@ -536,7 +561,20 @@ impl State {
                     }
                 }
                 replies.sort_by_key(|r| number(r, "at"));
-                p["replies"] = json!(&replies[replies.len().saturating_sub(40)..]);
+                // Observe backdated replies before applying the thread display cap.
+                p["replies"] = Value::Array(replies);
+                if list(&p, "replies").len() > 40 {
+                    let mut trimmed = p.clone();
+                    let replies = list(&p, "replies");
+                    trimmed["replies"] = json!(&replies[replies.len() - 40..]);
+                    let changed = &trimmed != old;
+                    if !self.replay.observe(&p) && !changed {
+                        continue;
+                    }
+                    self.data["posts"][idx] = trimmed;
+                    merged += 1;
+                    continue;
+                }
                 if &p == old {
                     continue;
                 }
@@ -577,6 +615,9 @@ impl State {
         }
         let posts = self.data["posts"].as_array_mut().unwrap();
         posts.sort_by_key(|p| std::cmp::Reverse(number(p, "updatedAt")));
+        for post in posts.iter().skip(500) {
+            self.replay.observe(post);
+        }
         posts.truncate(500);
         Ok(
             json!({"ok":true,"host":self.host,"rev":self.rev+u64::from(merged>0),"merged":merged,"changed":merged>0,"posts":self.export(),"prefs":self.data["prefs"]}),
@@ -923,7 +964,7 @@ impl Feed {
             return Ok(fail("reply text or image required"));
         }
         let t = now();
-        let rid = format!("r_{t}_{}", list(p, "replies").len() + 1);
+        let rid = format!("r_{}", uuid::Uuid::new_v4());
         let mut reply = json!({"originHost":origin,"id":rid,"at":t,"author":author,"authorLabel":if author=="user"{"You"}else{author},"body":body,"via":if ui{"ui"}else if author=="user"{"cli"}else{"agent"}});
         if author != "user" {
             reply["authorMachine"] = json!(machine(author));
@@ -974,6 +1015,14 @@ impl Feed {
                     .and_then(|i| usize::try_from(i).ok())
             });
         if let Some((i, m)) = matched.and_then(|i| visuals.get(i).map(|m| (i, *m))) {
+            reply["attachmentSlot"] = json!(
+                list(p, "media")
+                    .iter()
+                    .position(|entry| entry == m)
+                    .unwrap()
+                    + 1
+            );
+            reply["mediaSha256"] = m["sha256"].clone();
             reply["mediaPath"] = m["path"].clone();
             reply["mediaDisplayPath"] = m["displayPath"].clone();
             reply["mediaIndex"] = json!(i + 1);
@@ -1008,6 +1057,8 @@ impl Feed {
         if author == "user" {
             st.preference(idx, "likedExamples")
         }
+        let State { data, replay, .. } = &mut *st;
+        replay.local(&data["posts"][idx], !ui);
         let recipients = st.recipients(&target, &reply);
         self.save(&mut st).await?;
         drop(st);
@@ -1043,7 +1094,7 @@ fn terminal_reply(p: &mut Value, text: &str) {
     finish(p, "resolved", "terminal", "");
     append(
         p,
-        json!({"id":format!("r_{}_{}",now(),list(p,"replies").len()+1),"at":now(),"author":"user","authorLabel":"You (terminal)","via":"terminal","body":text.chars().take(600).collect::<String>()}),
+        json!({"id":format!("r_{}",uuid::Uuid::new_v4()),"at":now(),"author":"user","authorLabel":"You (terminal)","via":"terminal","body":text.chars().take(600).collect::<String>()}),
     );
 }
 
@@ -1077,23 +1128,27 @@ async fn terminal_response_and_stale_slide_position() -> Result<()> {
 async fn pane_less_direct_posts_survive_reload_and_sync() -> Result<()> {
     let d = tempfile::tempdir()?;
     let old = json!({"id":"old","authorKind":"user","authorPane":"","mentions":["user"],"status":"open","userUrgency":"ignore","media":[],"replies":[]});
-    fs::write(d.path().join("feed.json"),json!({"posts":[old]}).to_string()).await?;
-    let feed = Feed::new(d.path(),"").await?;
+    fs::write(
+        d.path().join("feed.json"),
+        json!({"posts":[old]}).to_string(),
+    )
+    .await?;
+    let feed = Feed::new(d.path(), "").await?;
     let mut st = feed.state.lock().await;
-    assert!(active(&st.posts()[0],now()));
+    assert!(active(&st.posts()[0], now()));
     let mut peer = old.clone();
     peer["id"] = json!("peer");
     st.sync(&json!({"fromHost":"other.local","toName":"mac","posts":[peer]}))?;
-    assert_eq!(st.summary(now())["urgent"],2);
-    for alias in ["user","me","owner","human"] {
+    assert_eq!(st.summary(now())["urgent"], 2);
+    for alias in ["user", "me", "owner", "human"] {
         let p = st.post(&json!({"title":"Review","mentions":[alias]}))?;
-        assert_eq!(p["post"]["userUrgency"],"urgent");
+        assert_eq!(p["post"]["userUrgency"], "urgent");
     }
-    for audience in [json!([]),json!(["t2"])] {
-        let mut p=old.clone();
-        p["mentions"]=audience;
+    for audience in [json!([]), json!(["t2"])] {
+        let mut p = old.clone();
+        p["mentions"] = audience;
         restore_direct(&mut p);
-        assert!(!active(&p,now()));
+        assert!(!active(&p, now()));
     }
     Ok(())
 }
