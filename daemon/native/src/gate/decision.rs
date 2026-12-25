@@ -1298,6 +1298,7 @@ mod tests {
     fn local_search_scope_is_narrow() {
         let cmd = r#"grep -nE "^diff --git|gdp-wired" operations/handoffs/weekly-1226/diffs/next-web-app-4754.diff | head -n 120"#;
         assert!(scope_guidance("Bash", cmd).is_some());
+        assert!(scope_guidance("Bash", "grep 'x' file; echo ok").is_some());
         assert!(scope_guidance("write_file", "create_file /repo/review.md").is_some());
         assert!(scope_guidance("Bash", "create_file /repo/review.md").is_none());
         for suffix in [
@@ -1312,7 +1313,7 @@ mod tests {
         for other in [
             r#"grep "$(cmd)" file"#,
             r#"grep "`cmd`" file"#,
-            "grep 'x' file; echo ok",
+            "grep 'x' file; echo ok > output",
         ] {
             assert!(scope_guidance("Bash", other).is_none());
         }
