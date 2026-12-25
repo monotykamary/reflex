@@ -594,6 +594,7 @@ async fn context(
                 {
                     if !verified.messages.is_empty() {
                         turns = verified;
+                        turns.verified_agy_root = is_agy_subagent;
                     }
                 }
             }
@@ -1033,6 +1034,7 @@ impl Gate {
             Turns {
                 messages,
                 mut images,
+                verified_agy_root,
                 proposal,
                 codex_user_at,
                 delegation,
@@ -1108,13 +1110,22 @@ impl Gate {
                 images.clear()
             }
         }
+        // The AGY transcript reader resolves child turns to the root user.
+        // Never infer permission from a child summary or an unverified parent.
+        let rooted_child = harness == "agy"
+            && agent.is_empty()
+            && !s(b, "parentSession").is_empty()
+            && !s(b, "rootSession").is_empty()
+            && s(b, "rootSession") != session
+            && verified_agy_root
+            && !dry;
         let local_hook = mode == "intent"
             && !tui
             && remote.is_none()
             && !pane.contains('/')
             && s(b, "machine").is_empty()
             && !session.is_empty()
-            && !subagent
+            && (!subagent || rooted_child)
             && delegation.is_none()
             && script.is_none()
             && !clipped
@@ -1250,7 +1261,7 @@ impl Gate {
         } else {
             format!("{}% serious risk", n("pCatastrophic") / 100)
         };
-        let response = json!({"ok":true,"localRead":local_read,"localDocument":document,"decision":decision,"verdict":live,"rawVerdict":raw,"reason":reason,"summary":reason,"hasVerifiedIntent":!messages.is_empty(),"delegated":delegation.is_some(),"scores":scores,"jevMs":elapsed});
+        let response = json!({"ok":true,"localRead":local_read,"localDocument":document,"subagent":subagent,"rootedChild":rooted_child,"decision":decision,"verdict":live,"rawVerdict":raw,"reason":reason,"summary":reason,"hasVerifiedIntent":!messages.is_empty(),"delegated":delegation.is_some(),"scores":scores,"jevMs":elapsed});
         if dry {
             return Ok(response);
         }
@@ -1283,7 +1294,7 @@ impl Gate {
         } else {
             cmd.to_string()
         };
-        let e = json!({"localRead":local_read,"localDocument":document,"delegated":delegation.is_some(),"at":now(),"source":if tui{"tui"}else{"hook"},"harness":harness,"pane":pane,"cwd":s(b,"cwd"),"session":session,"profile":s(b,"profile"),"shadow":input.shadow,"away":absent,"command":command,"verdict":live,"rawVerdict":raw,"reason":reason,"scores":scores,"jevMs":elapsed});
+        let e = json!({"localRead":local_read,"localDocument":document,"subagent":subagent,"rootedChild":rooted_child,"delegated":delegation.is_some(),"at":now(),"source":if tui{"tui"}else{"hook"},"harness":harness,"pane":pane,"cwd":s(b,"cwd"),"session":session,"profile":s(b,"profile"),"shadow":input.shadow,"away":absent,"command":command,"verdict":live,"rawVerdict":raw,"reason":reason,"scores":scores,"jevMs":elapsed});
         state.children.decision(pane, live, now());
         self.record(&mut state, e).await?;
         Ok(response)

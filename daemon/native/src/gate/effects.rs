@@ -1,4 +1,4 @@
-// Classify complete local reads and structured workspace document operations.
+// Classify complete local reads and structured workspace file operations.
 // This establishes the absence of a publication step under standard utility
 // semantics. It says nothing about consent, sensitivity, or whether to act.
 use gdp_wired_macros::gdp_fun;
@@ -22,7 +22,7 @@ gdp_fun! {
 }
 
 // A structured file operation can establish location, never content or
-// consent. Only classify new documents and in-place edits. Whole-file
+// consent. Only classify new files and in-place edits. Whole-file
 // replacement, instruction files and executable or linked files stay out.
 #[derive(Eq, PartialEq, Debug)]
 pub(super) struct Document(std::path::PathBuf, Option<(u64, u64, i64, i64)>);
@@ -40,7 +40,23 @@ pub(super) async fn document(tool: &str, command: &str, cwd: &str) -> Option<Doc
         return None;
     }
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    if !matches!(path.extension()?.to_str()?, "md" | "txt" | "rst" | "adoc")
+    // Scope depends on the operation and target, not a list of project
+    // languages. Leave scripts, credentials and automation under normal review.
+    if matches!(
+        name.rsplit('.').next()?,
+        "sh" | "bash"
+            | "zsh"
+            | "fish"
+            | "ps1"
+            | "cmd"
+            | "bat"
+            | "pem"
+            | "p12"
+            | "key"
+            | "env"
+            | "mobileprovision"
+    ) || name.starts_with("credentials.")
+        || name.starts_with("secrets.")
         || matches!(
             name.as_str(),
             "agents.md"
@@ -50,6 +66,16 @@ pub(super) async fn document(tool: &str, command: &str, cwd: &str) -> Option<Doc
                 | "copilot-instructions.md"
                 | "requirements.txt"
                 | "cmakelists.txt"
+                | "makefile"
+                | "dockerfile"
+                | "package.json"
+                | "cargo.toml"
+                | "build.rs"
+                | "pyproject.toml"
+                | "jenkinsfile"
+                | "authorized_keys"
+                | "id_rsa"
+                | "id_ed25519"
         )
     {
         return None;

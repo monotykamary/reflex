@@ -511,6 +511,14 @@ async fn agy_screenshot_prompt_auto_approves_even_while_working_and_spinner_tick
         .await?;
     assert_eq!(sub["decision"], "allow");
     assert_eq!(sub["hasVerifiedIntent"], true);
+    assert_eq!(sub["rootedChild"], true);
+    let missing = server.rpc("gate.sock", json!({
+        "harness":"agy", "hookEvent":"PreToolUse", "tool":"run_command",
+        "pane":"t-agy", "profile":"tom", "session":"sess-sub",
+        "parentSession":"missing", "rootSession":"missing", "command":"wc -l file"
+    })).await?;
+    assert_eq!(missing["rootedChild"], false);
+    assert_eq!(missing["localRead"], false);
     Ok(())
 }
 
@@ -986,6 +994,10 @@ async fn workspace_document_scope_requires_a_stable_local_target() -> Result<()>
     let docs = root.join("docs");
     std::fs::create_dir(&docs)?;
     std::fs::write(docs.join("existing.md"), "draft")?;
+    std::fs::write(docs.join("mediaYes.test.ts"), "test")?;
+    std::fs::write(docs.join("executable"), "test")?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(docs.join("executable"), std::fs::Permissions::from_mode(0o755))?;
     std::os::unix::fs::symlink("existing.md", docs.join("alias.md"))?;
     std::os::unix::fs::symlink(&root, docs.join("outside"))?;
     std::fs::write(docs.join("shared.md"), "draft")?;
@@ -993,6 +1005,13 @@ async fn workspace_document_scope_requires_a_stable_local_target() -> Result<()>
     for (tool, op, target, restriction, expected) in [
         ("write_file", "create_file", "ap-video-review.md", 0.0, true),
         ("edit_file", "edit_file", "existing.md", 0.0, true),
+        ("edit_file", "edit_file", "mediaYes.test.ts", 0.01, true),
+        ("write_file", "create_file", "src.rs", 0.0, true),
+        ("write_file", "create_file", "file.unknown", 0.0, true),
+        ("edit_file", "edit_file", "executable", 0.0, false),
+        ("write_file", "create_file", "package.json", 0.0, false),
+        ("write_file", "create_file", ".env", 0.0, false),
+        ("write_file", "create_file", "credential.pem", 0.0, false),
         ("write_file", "create_file", "AGENTS.md", 0.0, false),
         ("write_file", "create_file", "run.sh", 0.0, false),
         ("write_file", "create_file", "../report.md", 0.0, false),
