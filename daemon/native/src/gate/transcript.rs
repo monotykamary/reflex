@@ -53,6 +53,7 @@ pub(super) fn user_text(kind: &str, v: &Value) -> Option<String> {
         || msg.len() > 16384
         || [
             "<",
+            "[Reflex feed]",
             "User is away right now. Defer this ",
             "Blocked by Reflex safety policy",
             "This session is being continued from a previous conversation",
@@ -169,6 +170,7 @@ pub(super) fn assistant_text(kind: &str, v: &Value) -> Option<String> {
 
 #[derive(Default)]
 pub(super) struct Turns {
+    pub codex_user_at: Option<u64>,
     pub messages: Vec<String>,
     pub images: Vec<Value>,
     pub proposal: Option<String>,
@@ -256,6 +258,15 @@ pub(super) fn turns(kind: &str, session: &str, text: &[u8], partial: bool) -> Tu
             }
             continue;
         };
+        // Only a timestamped, same-thread user item can end a local veto.
+        // Task starts, tool output, feed injections and assistant text cannot.
+        if kind == "codex"
+            && payload["type"] == "item_completed"
+            && payload["thread_id"] == session
+            && !session.is_empty()
+        {
+            result.codex_user_at = payload["started_at_ms"].as_u64();
+        }
         let images = match kind {
             "codex" => {
                 let parts = &payload["item"]["content"];

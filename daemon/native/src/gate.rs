@@ -108,6 +108,7 @@ struct Retry {
 struct Pane {
     epoch: u64,
     guard: PaneGate,
+    veto_at: Option<u64>,
     intent: Vec<String>,
     pending: Vec<(String, String, u64)>,
     running: usize,
@@ -121,6 +122,32 @@ struct Pane {
     first_seen: Option<(String, u64)>,
     retries: VecDeque<Retry>,
 }
+impl Pane {
+    fn new_turn(&mut self, intent: Vec<String>) {
+        self.guard.change(Operation::NewTurn);
+        *self = Pane {
+            guard: std::mem::take(&mut self.guard),
+            epoch: self.epoch + 1,
+            intent,
+            ..Default::default()
+        };
+    }
+
+    fn resume_after_veto(&mut self, epoch: u64, user_at: Option<u64>, start: u64) -> bool {
+        if self.epoch != epoch
+            || !self.guard.vetoed()
+            || !matches!((self.veto_at, user_at), (Some(v), Some(t)) if v < t && t <= start)
+        {
+            return false;
+        }
+        let intent = std::mem::take(&mut self.intent);
+        self.new_turn(intent);
+        // This hook belongs to the new turn. Older in-flight results stay stale.
+        self.running = 1;
+        true
+    }
+}
+
 struct State {
     children: children::Children,
     config: Value,
@@ -322,18 +349,13 @@ impl Gate {
                 intent.remove(0);
             }
         }
-        p.guard.change(Operation::NewTurn);
-        *p = Pane {
-            guard: std::mem::take(&mut p.guard),
-            epoch: p.epoch + 1,
-            intent,
-            ..Default::default()
-        };
+        p.new_turn(intent);
     }
     pub async fn veto(&self, pane: &str) {
         let mut state = self.state.lock().await;
         let p = state.pane(pane);
         p.guard.change(Operation::Veto);
+        p.veto_at = Some(now());
         p.steer = None;
         p.epoch += 1;
         p.pending.clear();
