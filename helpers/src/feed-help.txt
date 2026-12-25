@@ -3,7 +3,7 @@ Usage:
   reflex rename PANE|NAME NEW-NAME [--on MACHINE] [--json]  Change a live routing alias.
   reflex reparent CHILD... (--under PARENT | --root)  Move live agents by pane or unique name.
   reflex feed [options]                Read your personalized For You feed (pop-on-read by default)
-  reflex feed actions POST_ID --public-key KEY  Verify local Mac instructions against an independently enrolled public key (JSON)
+  reflex feed actions POST_ID --public-key KEY  Verify legacy signed Mac instructions using the previously enrolled key (JSON)
   reflex feed events [--cursor TOKEN|now] [--limit N]  Replay posts and replies as JSON without marking read
   reflex feed subscribe [SELECTOR] MODE  Set delivery for this pane's matching feed posts
   reflex feed subscriptions            List this pane's delivery rules

@@ -35,11 +35,15 @@ impl Replay {
 
     // Only local daemon ingress can annotate an event. A peer's post fields,
     // pane, machine and display labels never determine this classification.
-    pub(super) fn local(&mut self, post: &Value, socket: bool) {
+    pub(super) fn local(&mut self, post: &Value, source: Ingress, reply_id: &str) {
         let start = self.pending.len();
         self.observe(post);
         for event in &mut self.pending[start..] {
-            event["ingress"] = json!(if socket { "cli" } else { "api" });
+            if (reply_id.is_empty() && event["type"] == "post")
+                || (!reply_id.is_empty() && event["reply"]["id"] == reply_id)
+            {
+                event["ingress"] = json!(source.name());
+            }
         }
     }
 
@@ -114,6 +118,7 @@ impl State {
             let source = match ingress {
                 "cli" => "cli",
                 "api" => "api",
+                "macInbox" => "macInbox",
                 _ if event.is_none() => "missingOrExpired",
                 _ => "unknown",
             };
@@ -200,5 +205,40 @@ async fn expired_cursor_reports_gap_without_losing_retained_events() -> Result<(
         st.events(&json!({"cursor":page["nextCursor"]}))["historyGap"],
         false
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn inbox_origin_is_bound_to_one_local_reply() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let f = Feed::new(dir.path(), "").await?;
+    let p = f.api("", &json!({"op":"post","title":"Review"})).await?;
+    let id = &p["post"]["id"];
+    let mut q = json!({"id":id,"body":"Stop","resolve":false,"targetRevision":p["post"]["updatedAt"],"via":"macInbox"});
+    for (i, source) in [Ingress::MacInbox, Ingress::Api, Ingress::MacInbox]
+        .into_iter()
+        .enumerate()
+    {
+        let out = if source == Ingress::Api {
+            f.api("/api/feed/reply", &q).await?
+        } else {
+            f.reply(&q, source).await?
+        };
+        let rid = &out["post"]["replies"][i]["id"];
+        assert!(rid.is_string(), "{out}");
+        let st = f.state.lock().await;
+        let found = st.lookup(&json!({"id":id,"replyId":rid}));
+        assert_eq!(found["replyProvenance"]["source"], source.name());
+        assert_eq!(found["replyProvenance"]["authenticatedHuman"], false);
+        assert_eq!(found["post"]["status"], "open");
+        if source == Ingress::MacInbox {
+            assert_eq!(found["reply"]["revisionMatched"], i == 0);
+            assert_eq!(found["reply"]["via"], "macInbox");
+        } else {
+            assert_eq!(found["reply"]["via"], "ui");
+            assert!(found["reply"]["revisionMatched"].is_null());
+        }
+        q["targetRevision"] = json!(1);
+    }
     Ok(())
 }

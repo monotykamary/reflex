@@ -913,12 +913,17 @@ impl Feed {
             }
         });
     }
-    pub(super) async fn reply(&self, q: &Value, ui: bool) -> Result<Value> {
+    pub(super) async fn reply(&self, q: &Value, source: Ingress) -> Result<Value> {
+        let ui = source != Ingress::Cli;
         let id = s(q, "id");
-        let author = or(
-            s(q, "author"),
-            if ui { "user" } else { or(s(q, "pane"), "user") },
-        );
+        let author = if source == Ingress::MacInbox {
+            "user"
+        } else {
+            or(
+                s(q, "author"),
+                if ui { "user" } else { or(s(q, "pane"), "user") },
+            )
+        };
         let st = self.state.lock().await;
         let Some(idx) = st.find(id) else {
             return Ok(fail("post not found"));
@@ -965,7 +970,12 @@ impl Feed {
         }
         let t = now();
         let rid = format!("r_{}", uuid::Uuid::new_v4());
-        let mut reply = json!({"originHost":origin,"id":rid,"at":t,"author":author,"authorLabel":if author=="user"{"You"}else{author},"body":body,"via":if ui{"ui"}else if author=="user"{"cli"}else{"agent"}});
+        let mut reply = json!({"originHost":origin,"id":rid,"at":t,"author":author,"authorLabel":if author=="user"{"You"}else{author},"body":body,"via":if source == Ingress::MacInbox {"macInbox"} else if ui{"ui"}else if author=="user"{"cli"}else{"agent"}});
+        if source == Ingress::MacInbox {
+            reply["targetRevision"] = q["targetRevision"].clone();
+            reply["revisionMatched"] =
+                json!(q["targetRevision"].is_u64() && q["targetRevision"] == p["updatedAt"]);
+        }
         if author != "user" {
             reply["authorMachine"] = json!(machine(author));
             for (key, v) in [
@@ -1058,10 +1068,11 @@ impl Feed {
             st.preference(idx, "likedExamples")
         }
         let State { data, replay, .. } = &mut *st;
-        replay.local(&data["posts"][idx], !ui);
+        replay.local(&data["posts"][idx], source, &rid);
         let recipients = st.recipients(&target, &reply);
         self.save(&mut st).await?;
         drop(st);
+        self.changed.notify_one();
         let mut pane = String::new();
         let (mut delivered, mut resumed, mut queued) = (false, false, false);
         for recipient in recipients {

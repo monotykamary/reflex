@@ -190,7 +190,8 @@ public struct ReflexAPIClient: Sendable {
         mediaDisplayPath: String? = nil,
         mediaTimeMs: Int? = nil,
         mediaIndex: Int? = nil,
-        mediaCount: Int? = nil
+        mediaCount: Int? = nil,
+        localTransport: (@Sendable ([String: Any]) async -> FeedReplyResponse?)? = nil
     ) async -> FeedReplyResponse? {
         var payload: [String: Any] = ["id": id, "body": body, "resolve": resolve]
         if let choiceKey, !choiceKey.isEmpty { payload["choiceKey"] = choiceKey }
@@ -200,6 +201,7 @@ public struct ReflexAPIClient: Sendable {
         if let mediaTimeMs { payload["mediaTimeMs"] = mediaTimeMs }
         if let mediaIndex, mediaIndex > 0 { payload["mediaIndex"] = mediaIndex }
         if let mediaCount, mediaCount > 0 { payload["mediaCount"] = mediaCount }
+        if let localTransport { return await localTransport(payload) }
         return try? await post("/api/feed/reply", payload, as: FeedReplyResponse.self)
     }
 

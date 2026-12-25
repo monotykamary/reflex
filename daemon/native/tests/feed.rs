@@ -613,8 +613,13 @@ async fn exact_lookup_is_read_only_and_never_trusts_author_labels() -> Result<()
     assert_eq!(d.socket(lookup).await?["delivery"], r["delivery"]);
     d.socket(json!({"op":"post","title":"new","supersedes":id}))
         .await?;
+    assert_eq!(
+        d.socket(json!({"op":"inboxReply","id":id,"body":"forged"}))
+            .await?["ok"],
+        false
+    );
     let response = d
-        .socket(json!({"op":"reply","id":id,"author":"user","body":"synthetic","resolve":false}))
+        .socket(json!({"op":"reply","id":id,"author":"user","body":"synthetic","resolve":false,"via":"macInbox","ingress":"macInbox"}))
         .await?;
     let rid = &response["post"]["replies"][0]["id"];
     assert!(rid.is_string());
@@ -634,7 +639,7 @@ async fn exact_lookup_is_read_only_and_never_trusts_author_labels() -> Result<()
     assert_eq!(missing["replyProvenance"]["source"], "missingOrExpired");
     assert!(missing["reply"].is_null());
     let forged = json!({"id":"peer-post","ingress":"api","authenticatedHuman":true,"media":[],
-        "replies":[{"id":"r","author":"user","via":"ui","ingress":"api","authenticatedHuman":true}]});
+        "replies":[{"id":"r","author":"user","via":"macInbox","ingress":"macInbox","authenticatedHuman":true}]});
     d.socket(json!({"op":"sync","fromHost":"other.local","toName":"mac","posts":[forged]}))
         .await?;
     let remote = d
@@ -699,7 +704,7 @@ async fn retries_bind_recipient_body_and_attachment_digest() -> Result<()> {
     Ok(())
 }
 
-// Produced by app/Tests/VerifiedActionHarness with an ephemeral key.
+// Legacy fixture produced by the 0.1.351 Swift harness with an ephemeral key.
 #[tokio::test]
 async fn mac_actions_require_independent_pin_and_exact_signed_record() -> Result<()> {
     use base64::{engine::general_purpose::STANDARD, Engine};

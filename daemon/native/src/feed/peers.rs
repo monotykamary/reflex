@@ -91,6 +91,9 @@ impl Aliases {
             .filter(|r| !s(r, "id").is_empty())
             .map(|r| {
                 let mut out = r.clone();
+                if out["via"] == "macInbox" {
+                    out["via"] = json!("peer");
+                }
                 let sender = if valid(s(r, "originHost")) {
                     s(r, "originHost")
                 } else {

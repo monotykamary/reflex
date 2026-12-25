@@ -161,6 +161,63 @@ impl Drop for Feed {
         self.listener.abort();
     }
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Ingress {
+    Cli,
+    Api,
+    MacInbox,
+}
+
+impl Ingress {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cli => "cli",
+            Self::Api => "api",
+            Self::MacInbox => "macInbox",
+        }
+    }
+}
+
+// Check the connecting process, never caller-provided labels. This attributes
+// the app, not the person using it. Unsigned development builds retain ordinary replies.
+#[cfg(target_os = "macos")]
+async fn inbox_ingress(stream: &UnixStream) -> Option<Ingress> {
+    use std::os::fd::AsRawFd;
+    let mut pid: libc::pid_t = 0;
+    let mut len = std::mem::size_of_val(&pid) as libc::socklen_t;
+    // SAFETY: fd stays borrowed and len is the size of the writable pid.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            (&mut pid as *mut libc::pid_t).cast(),
+            &mut len,
+        )
+    };
+    if rc != 0
+        || pid <= 1
+        || pid != unsafe { libc::getppid() }
+        || std::env::var("REFLEX_EXIT_WITH_PARENT").as_deref() != Ok("1")
+    {
+        return None;
+    }
+    let mut check = tokio::process::Command::new("/usr/bin/codesign");
+    check.args(["--verify", r#"-R=anchor apple generic and identifier "dev.reflex.app" and certificate leaf[subject.OU] = "35R8MS8N5Q""#])
+        .arg(pid.to_string()).kill_on_drop(true);
+    let result = tokio::time::timeout(Duration::from_secs(3), check.output()).await;
+    Some(if matches!(result, Ok(Ok(out)) if out.status.success()) {
+        Ingress::MacInbox
+    } else {
+        Ingress::Api
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn inbox_ingress(_: &UnixStream) -> Option<Ingress> {
+    None
+}
+
 impl Feed {
     pub async fn new(data: &Path, core: &str) -> Result<Arc<Self>> {
         fs::create_dir_all(data).await?;
@@ -264,6 +321,18 @@ impl Feed {
         )
         .await??;
         let result = match serde_json::from_str::<Value>(&line) {
+            Ok(v) if v["op"] == "inboxReply" || v["op"] == "inboxOrigin" => {
+                match inbox_ingress(&stream).await {
+                    None => fail("Mac Inbox connection required"),
+                    Some(source) if v["op"] == "inboxOrigin" => {
+                        json!({"ok":true,"source":source.name()})
+                    }
+                    Some(source) => self
+                        .reply(&v, source)
+                        .await
+                        .unwrap_or_else(|e| fail(&e.to_string())),
+                }
+            }
             Ok(v) if v["op"] == "turn_end" => return self.turn_end(&mut stream, &v).await,
             Ok(v) if v["op"] == "mid_turn" => return self.mid_turn(&mut stream, &v).await,
             Ok(v) if v["op"] == "rename" => self
@@ -462,7 +531,15 @@ impl Feed {
                     st.post(&q)?
                 };
                 if result["ok"] == true {
-                    st.replay.local(&result["post"], path.is_empty());
+                    st.replay.local(
+                        &result["post"],
+                        if path.is_empty() {
+                            Ingress::Cli
+                        } else {
+                            Ingress::Api
+                        },
+                        "",
+                    );
                 }
                 if let Some((key, fingerprint)) = retry.filter(|_| result["ok"] == true) {
                     st.data["postKeys"][key] =
@@ -479,11 +556,16 @@ impl Feed {
             }
             "reply" => {
                 drop(st);
-                let out = self.reply(q, !path.is_empty()).await?;
-                if out["ok"] == true {
-                    self.changed.notify_one();
-                }
-                return Ok(out);
+                return self
+                    .reply(
+                        q,
+                        if path.is_empty() {
+                            Ingress::Cli
+                        } else {
+                            Ingress::Api
+                        },
+                    )
+                    .await;
             }
             _ => {
                 let Some(idx) = st.find(s(q, "id")) else {

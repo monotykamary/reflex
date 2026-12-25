@@ -280,6 +280,21 @@ final class Daemon: ObservableObject {
             }
             try? String(p.processIdentifier).write(to: Daemon.pidURL, atomically: true, encoding: .utf8)
             process = p
+            // Read-only startup diagnostic uses the same connection check as comments.
+            let socket = Settings.supportDir.appendingPathComponent("feed.sock").path
+            Task { @MainActor [weak self] in
+                for _ in 0..<12 {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    guard self?.process === p, p.isRunning else { return }
+                    if let data = try? await Blocking.run({
+                        try UnixLine.exchange(socket, Data("{\"op\":\"inboxOrigin\"}\n".utf8), timeout: 5)
+                    }), let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        Diag.log("Inbox origin \(response["source"] as? String ?? "unknown")")
+                        return
+                    }
+                }
+                Diag.log("Inbox origin unavailable")
+            }
             running = true
             portInUse = false
             lastError = nil

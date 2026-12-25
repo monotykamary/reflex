@@ -89,12 +89,13 @@ operation. Do not fall back to a marking read when preserving state matters.
   `supersedes` and `supersededBy`. When `currentRetained` is false, only the
   original snapshot may remain.
 - `postProvenance` and `replyProvenance` describe ingestion. The local daemon
-  identifies `cli` (socket) and `api` (HTTP). Synced, legacy or inferred
+  identifies `macInbox` (signed Mac app), `cli` (other socket requests)
+  and `api` (HTTP or an unverified app build). Synced, legacy or inferred
   messages have `unknown` provenance. Missing journal records report
   `missingOrExpired`. Author labels, pane and machine arguments, terminal
   text, and a client token cannot establish human authorship. All paths
   return `authenticatedHuman: false` and `humanVerification: "unsupported"`.
-  Never use these records alone to authorize stopping, closing or resuming work.
+  Only use app origin for routine instructions under an explicit local policy.
 - A reply can include `attachmentSlot` (one-based in the full media array),
   `mediaSha256`, `mediaIndex` (visual slides only) and `mediaTimeMs`.
   Each available playback receipt records `receiver`, `postId`, `slot`,
@@ -105,45 +106,32 @@ operation. Do not fall back to a marking read when preserving state matters.
   an explicit feed acknowledgment. A missing entry means unknown. Delivery
   records are local and pruned on closure. None proves handler execution.
 
-### Signed Stop and Resume instructions on Mac
+### Stop and Resume comments on Mac
 
-In the Mac Inbox, choose **Sign** on the intended post. Check the post ID
-and revision (the displayed post’s `updatedAt` in Unix milliseconds).
-First use requires **Create Touch ID key** in a signed Reflex build with
-the private app Keychain group, a Secure Enclave and Touch ID. The key
-requires the current biometric enrollment for signing. A changed enrollment
-or unavailable key requires a separate trust decision. There is no CLI
-enrollment, password fallback or automatic key replacement.
+Open the intended post in the Mac Inbox and write a normal comment such as
+“Stop this draft” or “Resume this draft”. No key setup or Touch ID is needed.
+Reflex delivers the comment normally. It does not interpret those words or
+change a job's state. The receiving handler decides whether to act.
 
-Enroll the displayed public key directly with the handler through a trusted
-channel. Store that exact key separately from feed data. Never accept a
-replacement from the instruction, CLI output, a post, a peer or a terminal.
-Select **Sign Stop** or **Sign Resume** and confirm the target and action
-in the system prompt. This saves a detached instruction on this Mac.
-Reflex does not execute it, send it to a pane, change unread state or
-replicate it to other machines.
+On the Mac that accepted the comment, use the read-only lookup with the
+post ID and reply ID. Check `replyProvenance.source == "macInbox"` and
+read the journal's `reply`. The daemon checks the local socket peer against
+its parent process and checks the running app's signature. This identifies
+the app. It cannot distinguish the owner from another person using the Mac
+or automation driving the UI. Synced copies carry no local authority.
 
-```sh
-reflex feed actions POST_ID --public-key "$PINNED_REFLEX_KEY"
-```
+For a handler configured to accept routine Inbox instructions, require an
+unambiguous comment on the exact target. Exclude option clicks (`choiceKey`),
+quoted instructions and unrelated threads. Check `targetRevision` against
+the displayed revision. Require `revisionMatched == true`, which compares
+the displayed post with the stored post immediately before appending the
+reply. Appending updates the post timestamp. Check for later changes,
+supersession, conflicting instructions and stale `at` times separately.
+Deduplicate by post ID and reply ID. If uncertain, keep work visible and
+request clarification. Never infer authority from `via`, author, or text.
 
-The owning daemon reads `verified-actions-v1/POST_ID/EVENT_ID.json` in its
-data directory. Each entry in `verifiedActions` has a decoded `event` and
-its signed `envelope`. The event contains `domain` (`dev.reflex.feed.action.v1`),
-`targetId`, `revision`, `action` (`stop` or `resume`), `at` (Unix milliseconds
-when confirmation began), and `eventId` (UUID v4). The signature is
-P-256 ECDSA with SHA-256, DER encoded, over the exact decoded payload
-bytes. Payload, signature and uncompressed X9.63 public key use standard
-Base64. A handler receiving the envelope over an untrusted channel must
-verify it independently and derive the event from the signed bytes.
-
-Verification is relative to the supplied key. Anyone can supply a different
-key for their own query. A trusted handler must use its own pin, check the
-target and current revision, reject stale or superseded instructions, apply
-its scope rules and durably deduplicate by event ID before acting. Treat
-missing, invalid (`rejected`), conflicting or unsupported evidence as unknown.
-Files can be removed or replayed. This is not an ordered audit log.
-Ordinary post and reply authorship remains unverified.
+Legacy signed instructions from 0.1.351 remain readable with
+`reflex feed actions POST_ID --public-key KEY` using the previously pinned key.
 
 ### Replies and revisions
 

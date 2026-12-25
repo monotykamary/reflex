@@ -441,6 +441,7 @@ final class Store: ObservableObject {
         sendingFeedPostIds.insert(post.id)
         Task {
             defer { sendingFeedPostIds.remove(post.id) }
+            let socket = Settings.supportDir.appendingPathComponent("feed.sock").path
             let res = await Client.local.feedReply(
                 id: post.id,
                 body: text,
@@ -452,7 +453,17 @@ final class Store: ObservableObject {
                 mediaTimeMs: mediaTimeMs,
                 mediaIndex: mediaIndex,
                 mediaCount: mediaCount
-            )
+            ) { payload in
+                var request = payload
+                request["op"] = "inboxReply"
+                request["targetRevision"] = post.updatedAt
+                guard let data = try? JSONSerialization.data(withJSONObject: request) else { return nil }
+                // Never retry a timed-out send via HTTP. It may already be committed.
+                return try? await Blocking.run {
+                    let response = try UnixLine.exchange(socket, data + [10], timeout: 60)
+                    return try JSONDecoder().decode(FeedReplyResponse.self, from: response)
+                }
+            }
             if res?.ok == true { feed.confirm(res, for: post.id) }
             onResult?(res)
             await refreshFeed()

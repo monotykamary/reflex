@@ -698,7 +698,6 @@ private struct FeedReelCard: View, Equatable {
     @State private var sentBanner: String?
     @State private var sentBannerTask: Task<Void, Never>?
     @State private var hoveredTip: String?
-    @State private var signingPost: FeedPostInfo?
 
     private var showComments: Bool { inbox.commentsOpenPostId == post.id }
 
@@ -865,7 +864,7 @@ private struct FeedReelCard: View, Equatable {
                                     media: post.visualMedia,
                                     slideIndex: $slideIndex,
                                     isActive: isActive,
-                                    paused: signingPost != nil || isReplyFocused || copyingImages || isOpeningAuthor || expanded || showComments,
+                                    paused: isReplyFocused || copyingImages || isOpeningAuthor || expanded || showComments,
                                     onDismissFocus: isReplyFocused ? { replyFocus.wrappedValue = nil } : nil,
                                     repliedSlides: repliedSlides,
                                     onPlayback: { [postID = post.id] media, result in
@@ -1030,14 +1029,6 @@ private struct FeedReelCard: View, Equatable {
             }
             if isAuthorLive || canResumeAuthor || !post.authorPane.isEmpty {
                 railAvatarButton
-            }
-            railButton(symbol: "touchid", label: "Sign", tip: "Sign a stop or resume instruction") {
-                signingPost = post
-            }
-            .sheet(isPresented: Binding(get: { signingPost != nil }, set: { if !$0 { signingPost = nil } })) {
-                if let snapshot = signingPost {
-                    VerifiedActionSheet(target: snapshot.id, revision: snapshot.updatedAt, title: snapshot.title)
-                }
             }
             railButton(
                 symbol: "bubble.right.fill",
@@ -1737,7 +1728,7 @@ private struct FeedReelCard: View, Equatable {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(r.authorLabel)
+                    Text(isUser && r.via == "macInbox" ? "You · Mac Inbox" : r.authorLabel)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
