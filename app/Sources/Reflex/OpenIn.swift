@@ -49,10 +49,35 @@ enum OpenIn {
         installed.first { $0.id == Settings.shared.openIn } ?? herdr
     }
 
+    // NSWorkspace can block on file metadata for seconds. Share one lookup
+    // across every row and menu, showing a symbol until the icon arrives.
+    @MainActor @Observable
+    fileprivate final class Icons {
+        var images: [URL: NSImage] = [:]
+        @ObservationIgnored var pending: Set<URL> = []
+
+        func image(for url: URL) -> NSImage? {
+            if let image = images[url] { return image }
+            if pending.insert(url).inserted {
+                DispatchQueue.global(qos: .utility).async {
+                    let image = NSWorkspace.shared.icon(forFile: url.path)
+                    DispatchQueue.main.async {
+                        image.size = NSSize(width: 16, height: 16)
+                        self.pending.remove(url)
+                        self.images[url] = image
+                    }
+                }
+            }
+            return nil
+        }
+    }
+
+    private static let icons = Icons()
+
     static func icon(_ t: OpenTarget) -> NSImage {
+        if let url = t.app, let image = icons.image(for: url) { return image }
         let fallback = t.kind == .herdrApp ? "macwindow" : "arrow.up.forward.app"
-        let image = t.app.map { NSWorkspace.shared.icon(forFile: $0.path) }
-            ?? NSImage(systemSymbolName: fallback, accessibilityDescription: nil)!
+        let image = NSImage(systemSymbolName: fallback, accessibilityDescription: nil)!
         image.size = NSSize(width: 16, height: 16)
         return image
     }
