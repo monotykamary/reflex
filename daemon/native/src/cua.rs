@@ -37,7 +37,7 @@ fn name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.@:/-".contains(&b))
 }
 fn supported(tool: &str) -> bool {
-    "apps computer list_apps list_windows get_window_state get_accessibility_tree get_desktop_state check_permissions get_guide get_screen_size get_cursor_position get_browser_state get_agent_cursor_state verify_state zoom click double_click right_click drag scroll move_cursor type_text set_value hotkey press_key invoke_menu launch_app bring_to_front set_window_frame browser_click browser_type browser_select browser_navigate browser_dialog browser_pointer run_steps run_script".split_whitespace().any(|x|x==tool)
+    "apps computer list_apps list_windows get_window_state get_accessibility_tree get_desktop_state check_permissions get_guide get_screen_size get_cursor_position get_browser_state get_agent_cursor_state verify_state zoom click double_click right_click drag scroll move_cursor type_text set_value hotkey press_key invoke_menu launch_app bring_to_front set_window_frame browser_prepare browser_click browser_type browser_select browser_navigate browser_dialog browser_pointer run_steps run_script".split_whitespace().any(|x|x==tool)
 }
 fn read_only_call(tool: &str, args: &Value) -> bool {
     let keys=match tool{
@@ -59,13 +59,59 @@ fn safe(v: &Value, depth: u32) -> bool {
                     | "constructor"
                     | "prototype"
                     | "session"
+                    | "browser_prepare"
                     | "screenshot_out_file"
                     | "debug_image_out"
-            ) && (k != "tool" || x.as_str().is_some_and(supported))
+            ) && (k != "tool"
+                || x.as_str()
+                    .is_some_and(|t| t != "browser_prepare" && supported(t)))
                 && safe(x, depth + 1)
         }),
         Value::Array(a) => a.iter().all(|x| safe(x, depth + 1)),
         _ => true,
+    }
+}
+// Accept only the driver forms for attaching by pid, launching an isolated
+// profile, or explicitly selecting a signed-in window.
+fn valid_prepare(args: &Value) -> bool {
+    let positive = |v: &Value| matches!(v.as_u64(), Some(1..=9_007_199_254_740_991));
+    let Some(obj) = args.as_object() else {
+        return false;
+    };
+    if !obj.iter().all(|(key, v)| match key.as_str() {
+        "pid" | "window_id" => positive(v),
+        "allow_launch" => v.is_boolean(),
+        "delivery_mode" => matches!(v.as_str(), Some("foreground" | "background")),
+        "strategy" => v == &json!({"kind":"existing_profile"}),
+        "profile" => {
+            v == &json!({"mode":"isolated_new"})
+                || (v["mode"] == "isolated_named"
+                    && v.as_object().is_some_and(|o| o.len() == 2)
+                    && v["name"].as_str().is_some_and(|n| {
+                        (1..=64).contains(&n.len())
+                            && n.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                    }))
+        }
+        _ => false,
+    }) {
+        return false;
+    }
+    let launch = args["allow_launch"] == true;
+    if obj.contains_key("strategy") {
+        return obj.contains_key("pid")
+            && obj.contains_key("window_id")
+            && !launch
+            && !obj.contains_key("profile");
+    }
+    !obj.contains_key("delivery_mode")
+        && launch == obj.contains_key("profile")
+        && (launch || obj.contains_key("pid"))
+}
+
+fn bind_session(tool: &str, args: &mut Value, id: &str) {
+    if tool == "get_browser_state" || tool.starts_with("browser_") {
+        args["session"] = json!(id);
     }
 }
 fn scripts() -> PathBuf {
@@ -629,7 +675,11 @@ impl Broker {
         };
         ensure!(
             op == "request"
-                || (op == "call" && supported(tool) && args.is_object() && safe(&args, 0)),
+                || (op == "call"
+                    && supported(tool)
+                    && args.is_object()
+                    && safe(&args, 0)
+                    && (tool != "browser_prepare" || valid_prepare(&args))),
             "Unsupported operation or arguments"
         );
         let access = Access {
@@ -657,7 +707,12 @@ impl Broker {
                 .await;
             bail!("Permission Guard or a read-only desktop blocks control")
         }
+        let needs_profile = tool == "browser_prepare" && args.get("strategy").is_some();
         if !st.current.contains_key(machine) {
+            ensure!(
+                !needs_profile,
+                "Signed-in Chromium access requires request --existing-profile"
+            );
             ensure!(
                 st.stopped.get(machine) != Some(&identity),
                 "Desktop session stopped"
@@ -712,10 +767,16 @@ impl Broker {
             observing: lease.access.observe,
             read: read_only_call(tool, &args),
             remaining: !lease.busy,
+            profile: lease.access.profile,
+            needs_profile,
         });
         ensure!(
             allowed.allow,
-            "Desktop control unavailable, busy, or observation-only"
+            if needs_profile && !lease.access.profile {
+                "Signed-in Chromium access requires request --existing-profile"
+            } else {
+                "Desktop control unavailable, busy, or observation-only"
+            }
         );
         if tool == "check_permissions" {
             args["prompt"] = json!(false);
@@ -738,6 +799,10 @@ impl Broker {
             None => Driver::open(target, lease.access)?,
         };
         let id = lease.id.clone();
+        // A peer validates the original args and binds its own local lease.
+        if !matches!(driver, Driver::Peer(_)) {
+            bind_session(tool, &mut args, &id);
+        }
         let mut revoked = lease.stop.subscribe();
         lease.busy = true;
         lease.last = Instant::now();
@@ -771,6 +836,53 @@ impl Broker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn browser_prepare_arguments() {
+        let existing = json!({"pid":12,"window_id":4,"strategy":{"kind":"existing_profile"}});
+        assert!(supported("browser_prepare"));
+        assert!(!read_only_call("browser_prepare", &existing));
+        assert!(valid_prepare(&existing));
+        assert!(valid_prepare(&json!({"pid":12})));
+        assert!(valid_prepare(
+            &json!({"allow_launch":true,"profile":{"mode":"isolated_new"}})
+        ));
+        assert!(valid_prepare(
+            &json!({"allow_launch":true,"profile":{"mode":"isolated_named","name":"work-1"}})
+        ));
+        for bad in [
+            json!({}),
+            json!({"pid":0}),
+            json!({"pid":1.5}),
+            json!({"pid":12,"session":"client"}),
+            json!({"pid":12,"delivery_mode":"foreground"}),
+            json!({"pid":12,"strategy":existing["strategy"]}),
+            json!({"pid":12,"window_id":4,"strategy":{"kind":"existing_profile","extra":true}}),
+            json!({"allow_launch":true}),
+            json!({"pid":12,"profile":{"mode":"isolated_new"}}),
+            json!({"allow_launch":true,"profile":{"mode":"isolated_named","name":"../escape"}}),
+            json!({"allow_launch":true,"profile":{"mode":"isolated_new","path":"/tmp"}}),
+        ] {
+            assert!(!valid_prepare(&bad), "{bad}");
+        }
+        assert!(!safe(
+            &json!({"steps":[{"tool":"browser_prepare","args":existing}]}),
+            0
+        ));
+        assert!(!safe(&json!({"steps":[{"browser_prepare":existing}]}), 0));
+        assert!(!safe(&json!({"steps":[{"args":{"session":"client"}}]}), 0));
+    }
+
+    #[test]
+    fn browser_session_is_lease_owned() {
+        let mut args = json!({});
+        bind_session("list_windows", &mut args, "lease");
+        assert_eq!(args, json!({}));
+        for tool in ["get_browser_state", "browser_prepare", "browser_click"] {
+            let mut args = json!({"pid":12});
+            bind_session(tool, &mut args, "lease");
+            assert_eq!(args, json!({"pid":12,"session":"lease"}));
+        }
+    }
     #[tokio::test]
     async fn packed_stream_matches_response_ids() -> Result<()> {
         let dir = tempfile::tempdir_in("/tmp")?;

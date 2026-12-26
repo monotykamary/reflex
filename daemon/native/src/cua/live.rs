@@ -41,7 +41,7 @@ impl Live {
             read(&mut channel, None).await?["ok"] == true,
             "Live stream unavailable"
         );
-        write(channel.get_mut(),&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"reflex","version":"0.81.1"}}})).await?;
+        write(channel.get_mut(),&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"reflex","version":"0.84.1"}}})).await?;
         ensure!(
             read(&mut channel, Some(1)).await?["error"].is_null(),
             "Live initialization failed"

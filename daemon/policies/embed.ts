@@ -20,10 +20,10 @@ if (import.meta.main) {
     execFileSync('cargo', ['run', '--locked', '--quiet', '--manifest-path',
       join(import.meta.dir, '../native/Cargo.toml'), '--example', 'admission'], {encoding:'utf8'}))
   const check = new WebAssembly.Instance(mod).exports.admit
-  if (typeof check !== 'function' || check.length !== 4 || proof.outputs.length !== 16 ||
+  if (typeof check !== 'function' || check.length !== 6 || proof.outputs.length !== 64 ||
       !proof.laws.length || !proof.laws.every((l: any) => l.checked && l.proven)) throw Error('Invalid admission proof')
-  for (let mask = 0; mask < 16; mask++) {
-    const args = [1, 2, 4, 8].map(bit => Number(!!(mask & bit)))
+  for (let mask = 0; mask < 64; mask++) {
+    const args = [1, 2, 4, 8, 16, 32].map(bit => Number(!!(mask & bit)))
     if (check(...args) !== Number(proof.outputs[mask])) throw Error('Admission bridge disagrees with native Rust')
   }
   const output = [

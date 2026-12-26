@@ -14,13 +14,15 @@ fn main() {
         laws.push(json!({"name":law.name, "kind":"decision", "proven":verdict.proven, "checked":verdict.checked}));
     }
     assert!(!laws.is_empty());
-    let outputs: Vec<_> = (0..16)
+    let outputs: Vec<_> = (0..64)
         .map(|mask| {
             Admission::run(&AdmissionInput {
                 approved: mask & 1 != 0,
                 observing: mask & 2 != 0,
                 read: mask & 4 != 0,
                 remaining: mask & 8 != 0,
+                profile: mask & 16 != 0,
+                needs_profile: mask & 32 != 0,
             })
             .allow
         })
