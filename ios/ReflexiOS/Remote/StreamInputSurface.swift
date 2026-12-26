@@ -1,3 +1,4 @@
+#if DEBUG
 import GameController
 import SwiftUI
 import UIKit
@@ -326,3 +327,4 @@ final class StreamInputView: UIView {
         input.onContact(nil)
     }
 }
+#endif

@@ -1,0 +1,23 @@
+{
+  "name": "reflex-mobile",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "start": "react-native start",
+    "check": "tsc --noEmit && node --experimental-strip-types --test tests/*.test.mjs",
+    "bundle": "react-native bundle --entry-file index.js --dev false --max-workers 2"
+  },
+  "dependencies": {
+    "react": "19.1.0",
+    "react-native": "0.81.5"
+  },
+  "devDependencies": {
+    "@react-native-community/cli": "20.0.2",
+    "@react-native-community/cli-platform-android": "20.0.2",
+    "@react-native-community/cli-platform-ios": "20.0.2",
+    "@react-native/babel-preset": "0.81.5",
+    "@react-native/metro-config": "0.81.5",
+    "@types/react": "^19.1.0",
+    "typescript": "^5.9.3"
+  }
+}

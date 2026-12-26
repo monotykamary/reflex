@@ -4,7 +4,11 @@ set -euo pipefail
 [[ ${ANDROID_SERIAL:-} == emulator-* ]]
 [[ $(adb shell wm size) == 'Physical size: 1080x2340' ]]
 [[ $(adb shell wm density) == 'Physical density: 420' ]]
-adb reverse tcp:17992 tcp:17992
+if [[ ${1:-} == web ]]; then
+  adb reverse tcp:17992 tcp:17992
+else
+  adb reverse tcp:17992 tcp:17994
+fi
 adb shell cmd uimode night no
 adb shell input keyevent 82
 mkdir -p android-shots
@@ -28,14 +32,18 @@ if [[ ${1:-} == web ]]; then
 else
   adb install -r ../parity.apk
   adb shell am force-stop dev.reflex.phone
+  adb shell run-as dev.reflex.phone mkdir -p shared_prefs
+  echo '<map><string name="origin">https://127.0.0.1:17992</string></map>' |
+    adb shell 'run-as dev.reflex.phone sh -c "cat > shared_prefs/phone.xml"'
   adb shell am start -n dev.reflex.phone/.MainActivity
   sleep 4
   shot android-agents
-  adb shell input tap 340 2100
+  adb shell input tap 340 2130
+  sleep 4
   shot android-feed
-  adb shell input tap 994 1920
+  adb shell input tap 994 2054
   shot android-comments
-  adb shell 'input tap 990 685; sleep 1; input tap 80 130; sleep 1; input tap 430 540'
+  adb shell 'input keyevent BACK; sleep 1; input tap 80 130; sleep 2; input tap 430 560'
   sleep 2
   adb shell input tap 480 500
   shot android-terminal

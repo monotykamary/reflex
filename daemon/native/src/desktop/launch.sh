@@ -51,6 +51,65 @@ fi
   "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize "$@" </dev/null 3<&- &
 else
 
+# A dedicated BetterDisplay screen is opt-in on the streaming Mac. Physical
+# panels and existing virtual desktops are left in place. Keep the Voxl
+# password and stdin watchdog private to this wrapper and its child.
+viewer_owned=
+viewer_cli() (
+  unset VOXL_PASSWORD
+  exec "$bd" "$@" </dev/null 3<&-
+)
+release_viewer() {
+  if [ -n "$viewer_owned" ]; then
+    viewer_cli set -objectType=virtualScreen "-tagID=$viewer_tag" -connected=off >/dev/null || :
+  fi
+}
+start_viewer() {
+  bd=/Applications/BetterDisplay.app/Contents/MacOS/BetterDisplay
+  [ -x "$bd" ] || return 1
+  # A cold launch needs time to register the CLI listener.
+  if ! /usr/bin/pgrep -x -u "$(id -u)" BetterDisplay >/dev/null; then
+    (unset VOXL_PASSWORD; /usr/bin/open -g /Applications/BetterDisplay.app </dev/null 3<&-) || return 1
+    sleep 6
+  fi
+  state=$(viewer_cli get -objectType=virtualScreen "-tagID=$viewer_tag" -connected) || return 1
+  case "$state" in
+    off)
+      viewer_owned=1
+      trap release_viewer EXIT
+      viewer_cli set -objectType=virtualScreen "-tagID=$viewer_tag" -connected=on >/dev/null || return 1
+      ;;
+    on) ;;
+    *) return 1 ;;
+  esac
+  # WindowServer publishes the ID and the available modes asynchronously.
+  # Start at 1080p so Voxl's pixel budget admits narrow portrait modes.
+  for delay in 0.25 0.5 1 1 1; do
+    sleep "$delay"
+    viewer_id=$(viewer_cli get -objectType=virtualScreen "-tagID=$viewer_tag" -identifier=displayID 2>/dev/null) || continue
+    case "$viewer_id" in ''|0|*[!0-9]*) continue ;; esac
+    [ -n "$viewer_owned" ] || return 0
+    # BetterDisplay reports an already satisfied set as a failed command.
+    mode=$(viewer_cli get -objectType=display "-displayID=$viewer_id" -resolution -hiDPI 2>/dev/null) || continue
+    case "$mode" in 1920x1080,on|on,1920x1080) return 0 ;; esac
+    viewer_cli set -objectType=display "-displayID=$viewer_id" -resolution=1920x1080 -hiDPI=on >/dev/null 2>&1 || :
+  done
+  return 1
+}
+for arg in "$@"; do
+  [ "$arg" = --enable-resize ] || continue
+  viewer_tag=$(/usr/bin/defaults read dev.reflex.app viewerScreenTag 2>/dev/null || :)
+  case "$viewer_tag" in ''|0|*[!0-9]*) break ;; esac
+  if ! start_viewer; then
+    echo "VOXL_ERR:viewer_display" >&2
+    exit 1
+  fi
+  set -- "$@" "--display=$viewer_id"
+  break
+done
+
+# Preserve the selected monitor's eligible mode list even with a quiet parent logger.
+export RUST_LOG="${RUST_LOG:-info},voxl::mac::screen=info"
 probe=/Library/Audio/Plug-Ins/HAL/ReflexMicrophone.driver/Contents/Helpers/ready
 if [ -x "$probe" ] && "$probe" </dev/null; then
   set -- "$@" "--microphone-device=Reflex Microphone"

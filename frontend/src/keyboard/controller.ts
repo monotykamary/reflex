@@ -77,6 +77,7 @@ export interface Options {
   outputMode?: KeyDeckOutputMode
   frontmostApp?: string
   showCornerFlicks?: boolean
+  hardwareUppercase?: boolean
   showAccessoryBar?: boolean
 }
 
@@ -1334,8 +1335,9 @@ export function create(container: HTMLElement, opts: Options = {}) {
     ) {
       return
     }
-    const prevUpper = layout.hardwareUppercase || isOn(displayed.shift) || displayedCaps
-    const nextUpper = layout.hardwareUppercase || isOn(eff.shift) || capsLockOn
+    const uppercase = layout.hardwareUppercase && opts.hardwareUppercase !== false
+    const prevUpper = uppercase || isOn(displayed.shift) || displayedCaps
+    const nextUpper = uppercase || isOn(eff.shift) || capsLockOn
     const shiftActive = isOn(eff.shift)
     const fnActive = isOn(eff.function)
     const cmdActive = isOn(eff.command)

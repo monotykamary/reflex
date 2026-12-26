@@ -523,6 +523,7 @@ pub struct RemoteControlSnapshot {
     pub pointer_mode: ControlSurfaceMode,
     pub posture: DevicePosture,
     pub zoom_pct: u32,
+    // Retained for UniFFI record layout compatibility. Always false.
     pub zoom_scrubber_visible: bool,
     pub pan_x: f32,
     pub pan_y: f32,

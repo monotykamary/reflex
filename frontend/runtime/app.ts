@@ -54,8 +54,37 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       /[&<>"']/g,
       (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c],
     )
+  const terminalPrefix = '#terminal/'
+  const params = new URLSearchParams(location.search)
+  const route = params.get('reflexHost')
+  const host = route === 'feed' || route === 'desktops' || route === 'new' ? route : null
+  const terminalOnly = !host && location.hash.startsWith(terminalPrefix)
+  const embedded = Boolean(host || terminalOnly)
+  if (host) document.documentElement.dataset.reflexHost = host
+  // Native preferences belong to this WebView, separate from the paired PWA.
+  const previewPrefs = new Map<string, string>()
+  if (embedded) {
+    try {
+      const prefs = JSON.parse(params.get('terminalPrefs') || '{}')
+      if (['system', 'light', 'dark'].includes(prefs.appearance))
+        previewPrefs.set('reflex.appearance', prefs.appearance)
+      if (['auto', 'single', 'bytes', 'raw'].includes(prefs.stream))
+        previewPrefs.set('reflex.stream', prefs.stream)
+      if (typeof prefs.theme === 'string') previewPrefs.set('reflex.term', prefs.theme)
+      if (Number.isFinite(prefs.font) && prefs.font >= 8 && prefs.font <= 32)
+        previewPrefs.set('reflex.fs', String(prefs.font))
+      if (['compact', 'normal', 'tall'].includes(prefs.scale)) previewPrefs.set('reflex.kbdScale', prefs.scale)
+      for (const key of ['observer', 'echo', 'haptics', 'preview', 'repeat', 'dynamicZones', 'flicks', 'uppercase']) {
+        if (typeof prefs[key] === 'boolean')
+          previewPrefs.set('reflex.' + (key === 'observer' ? 'scaleObs' : key), prefs[key] ? '1' : '0')
+      }
+    } catch {
+      // Ignore malformed bootstrap data and use the terminal defaults.
+    }
+  }
   const store = {
     get: (k, d) => {
+      if (embedded) return previewPrefs.get(k) ?? d
       try {
         return localStorage.getItem(k) ?? d
       } catch {
@@ -63,6 +92,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       }
     },
     set: (k, v) => {
+      if (embedded) {
+        previewPrefs.set(k, v)
+        return
+      }
       try {
         localStorage.setItem(k, v)
       } catch {}
@@ -70,15 +103,16 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   // ---------- Auth & API ----------
-  const qs = new URLSearchParams(location.search)
+  // Native terminal WebViews authenticate solely via the HttpOnly session cookie.
+  const qs = embedded ? new URLSearchParams() : params
   let token = qs.get('t') || ''
   if (token) {
     store.set('reflex.token', token)
     history.replaceState(null, '', location.pathname + location.hash)
-  } else {
+  } else if (!embedded) {
     token = store.get('reflex.token', '')
   }
-  const pairFragment = /^#pair=([0-9a-f]{32})$/.exec(location.hash)
+  const pairFragment = !embedded && /^#pair=([0-9a-f]{32})$/.exec(location.hash)
   const pairCode = pairFragment?.[1] || qs.get('p')
   let pairError = ''
   if (pairCode) history.replaceState(null, '', location.pathname + (pairFragment ? '' : location.hash))
@@ -157,7 +191,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   let appearance = store.get('reflex.appearance', 'system')
   let themeName = store.get('reflex.term', 'Auto')
-  if (themeName !== 'Auto' && !THEMES[themeName]) themeName = 'Auto'
+  if (themeName !== 'Auto' && !Object.hasOwn(THEMES, themeName)) themeName = 'Auto'
   let fontSize = Number(store.get('reflex.fs', '12')) || 12
   let kbdScale = store.get('reflex.kbdScale', 'normal')
   let kbdHaptics = store.get('reflex.haptics', '1') !== '0'
@@ -254,7 +288,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function syncNavHistory() {
-    if (typeof history?.pushState !== 'function') return
+    if (embedded || typeof history?.pushState !== 'function') return
     const desired = desiredNavDepth()
     if (navBackInFlight) return
     if (historyDepth < desired) {
@@ -319,7 +353,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   )
 
   // Feed state
-  const FEED_POS_KEY = 'reflex.feed.pos'
+  const FEED_POS_KEY = host === 'feed' ? 'reflex.embedded.feed' : 'reflex.feed.pos'
+  let savedReel = ''
   let openingFeed = false
   let feedData: import("../src/contracts.generated").FeedSnapshotResponse = null
   let feedLoading = false
@@ -370,10 +405,21 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function loadFeedPosition() {
     try {
-      const raw = store.get(FEED_POS_KEY, '')
+      const raw = host === 'feed' ? localStorage.getItem(FEED_POS_KEY) : store.get(FEED_POS_KEY, '')
       if (!raw) return
       const parsed = JSON.parse(raw)
       if (!parsed || typeof parsed !== 'object') return
+      if (host === 'feed') {
+        if (typeof parsed.active === 'string') savedReel = parsed.active
+        for (const [key, draft] of Object.entries<any>(parsed.drafts || {})) {
+          if (!/::[0-9]+$/.test(key) || !draft) continue
+          if (typeof draft.body === 'string') feedDrafts[key] = draft.body
+          if (Number.isSafeInteger(draft.ms) && draft.ms >= 0) draftEvent(key, 'focus', draft.ms)
+          if (Array.isArray(draft.images)) feedAttachments[key] = draft.images
+            .filter(path => typeof path === 'string').slice(0, 8)
+            .map(path => ({path, name: leaf(path), url: feedMediaUrl({path}, '')}))
+        }
+      }
       if (parsed.slides && typeof parsed.slides === 'object') {
         for (const [pid, idx] of Object.entries(parsed.slides)) {
           if (typeof idx === 'number' && Number.isFinite(idx) && idx > 0) feedCarouselIdx.set(pid, Math.floor(idx))
@@ -392,12 +438,15 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           kept++
         }
       }
-      store.set(
-        FEED_POS_KEY,
-        JSON.stringify({
-          slides,
-        }),
-      )
+      if (host === 'feed') {
+        const drafts = {}
+        for (const key of new Set([...Object.keys(feedDrafts), ...Object.keys(feedAttachments)])) {
+          if (feedDrafts[key] || feedAttachments[key]?.length) {
+            drafts[key] = {body: feedDrafts[key], ms: draftTimes.get(key)?.ms, images: feedAttachments[key]?.map(a => a.path)}
+          }
+        }
+        localStorage.setItem(FEED_POS_KEY, JSON.stringify({slides, active: feedActiveReelId || savedReel, drafts}))
+      } else store.set(FEED_POS_KEY, JSON.stringify({slides}))
     } catch {}
   }
 
@@ -405,7 +454,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   let readKey = ''
 
   function observeFeedPost() {
-    const post = activeTab === 'feed' && !openingFeed && !document.hidden && renderedReels.has(feedActiveReelId)
+    const post = activeTab === 'feed' && !openPane && !openingFeed && !document.hidden && renderedReels.has(feedActiveReelId)
       ? findFeedPostById(feedActiveReelId) : null
     const replies = post?.replies?.map(r => r.id) ?? []
     const key = post?.status === 'open' && !post.read ? JSON.stringify([post.id, ...replies]) : ''
@@ -422,11 +471,12 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function advanceFeed(reelId: string) {
     feedActiveReelId = reelId
+    if (host === 'feed') saveFeedPosition()
     readingOrder.visit(reelId)
     observeFeedPost()
   }
 
-  loadFeedPosition()
+  if (host === 'feed') window.addEventListener('pagehide', saveFeedPosition)
 
   // Desktops (Voxl) state
   let desktops = []
@@ -983,7 +1033,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (e.message === 'token') {
         authed = false
         token = ''
-        store.set('reflex.token', '')
+        if (!embedded) store.set('reflex.token', '')
       } else {
         offline = true
       }
@@ -1061,7 +1111,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   let feedRequest = 0
   async function refreshFeed(quiet = false) {
-    if (!authed) return
+    if ((embedded && (host !== 'feed' || activeTab !== 'feed')) || !authed) return
     const request = ++feedRequest
     if (!quiet) {
       feedLoading = true
@@ -1121,6 +1171,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (next.pause && (!media.paused || !media._userPaused)) pauseForComment(media)
     if (next.seek) media.currentTime = next.ms / 1000
     if (!next.pinned) return
+    if (host === 'feed' && event === 'scrub') saveFeedPosition()
     for (const stamp of media.closest('.reel')?.querySelectorAll<HTMLElement>('[data-draft-time]') || []) {
       stamp.textContent = fmtMediaTime(next.ms / 1000)
       stamp.hidden = false
@@ -1155,6 +1206,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
     if (added > 0) {
       feedAttachments[key] = cur
+      if (host === 'feed') saveFeedPosition()
       toast(added === 1 ? `Attached ${cur[cur.length - 1].name}` : `Attached ${added} images`)
       render(true)
     }
@@ -1276,6 +1328,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         delete feedDrafts[dKey]
         delete feedDrafts[postId]
         delete feedAttachments[dKey]
+        if (host === 'feed') saveFeedPosition()
       }
       if (!res?.ok) {
         toast(res?.error || 'Could not send reply', {bad: true})
@@ -1728,7 +1781,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   async function startDesktop(machine, {readOnly = false, takeover = ''} = {}) {
     // Pre-open the tab synchronously inside the click gesture so Safari /
     // Chromium never block a direct cross-host URL as a popup after await.
-    const tabWin = window.open('about:blank', '_blank')
+    if (host && (startingMachines.size || streamFrame)) return
+    const tabWin = host ? null : window.open('about:blank', '_blank')
     startingMachines.add(machine)
     render()
     try {
@@ -1739,7 +1793,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       // Direct-first for remote launches: hit the remote Mac's own Tailscale
       // HTTPS Reflex endpoint directly (zero SSH tunnel, survives this hub
       // Mac sleeping) whenever it's running Reflex over Tailscale.
-      if (!readOnly && machine !== 'this-mac') {
+      if (!host && !readOnly && machine !== 'this-mac') {
         try {
           const launch = await api('/api/desktops/launch', {machine})
           if (launch.ok && launch.mode === 'direct' && launch.url) {
@@ -1759,7 +1813,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         return
       }
       const id = res.machine || machine
-      openDesktopTab(tabWin, `/desktop/${encodeURIComponent(id)}/`)
+      const path = `/desktop/${encodeURIComponent(id)}/`
+      if (host === 'desktops') openStream(path)
+      else openDesktopTab(tabWin, path)
     } catch (err) {
       if (tabWin && !tabWin.closed) tabWin.close()
       startingMachines.delete(machine)
@@ -1806,14 +1862,18 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   // ---------- Rendering: Shell & Tabs ----------
   function syncNavChrome() {
-    const inFeed = Boolean(authed && activeTab === 'feed' && !openPane)
-    $('dock').hidden = !authed || activeTab !== 'agents' || !!openPane
+    if (terminalOnly) {
+      setThemeColor()
+      return
+    }
+    const inFeed = Boolean(authed && activeTab === 'feed' && (!openPane || host === 'feed'))
+    $('dock').hidden = embedded || !authed || activeTab !== 'agents' || !!openPane
     $('shell').classList.toggle('no-dock', !authed || activeTab !== 'agents')
     document.documentElement.classList.toggle('feed-snap', inFeed)
     document.documentElement.classList.toggle('feed-mode', inFeed)
     setThemeColor()
     const qsCount = state ? state.inbox.filter(asks).length : 0
-    ui.navigation({active: activeTab, hidden: !authed || inFeed, questions: qsCount, feed: feedOpenCount() + qsCount})
+    ui.navigation({active: activeTab, hidden: embedded || !authed || inFeed, questions: qsCount, feed: feedOpenCount() + qsCount})
   }
 
   function syncScrollFades(el) {
@@ -1922,36 +1982,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
 
     // Search & harness / machine / status filters
-    const machines = [...new Set<string>(s.agents.map((a) => machineOf(a)).filter(Boolean))].sort()
-    const harnesses = [...new Set<string>(s.agents.map((a) => baseHarness(a.kind)).filter(Boolean))].sort()
-    if (filterHarness !== 'all' && !harnesses.includes(filterHarness)) filterHarness = 'all'
-    if (filterMachine !== 'all' && filterMachine !== 'local' && !machines.includes(filterMachine)) filterMachine = 'all'
-
-    const profileOf = (a) => {
-      if (a.profile) return a.profile
-      const m = String(a.kind || '').match(/\[([^\]]+)\]/)
-      return m ? m[1] : ''
-    }
-
-    // Agents list (hierarchical)
-    const order = {blocked: 0, working: 1, done: 2, idle: 3}
-    const qLower = searchQuery.trim().toLowerCase()
-    const filtered = s.agents.filter((a) => {
-      const m = machineOf(a)
-      const hk = baseHarness(a.kind)
-      if (filterHarness !== 'all' && hk !== filterHarness) return false
-      if (filterMachine === 'local' && m) return false
-      if (filterMachine !== 'all' && filterMachine !== 'local' && m !== filterMachine) return false
-      if (filterStatus !== 'all' && displayStatus(a) !== filterStatus) return false
-      if (qLower) {
-        const hay =
-          `${a.title || ''} ${a.kind || ''} ${profileOf(a)} ${a.cwd || ''} ${m} ${m ? '@' + m : ''}`.toLowerCase()
-        if (!hay.includes(qLower)) return false
+    const model = ui.agentModel(s.agents.map(a => {
+      const machine = machineOf(a)
+      const profile = a.profile || String(a.kind || '').match(/\[([^\]]+)\]/)?.[1] || ''
+      return {
+        ...a, machine, harness: baseHarness(a.kind), status: displayStatus(a), label: '',
+        search: [a.title, a.kind, profile, a.cwd, machine, machine && '@' + machine].join(' '),
       }
-      return true
-    })
-
-    const hasActiveFilter = !!qLower || filterHarness !== 'all' || filterMachine !== 'all' || filterStatus !== 'all'
+    }), {query: searchQuery, harness: filterHarness, machine: filterMachine, status: filterStatus})
+    const {machines, harnesses, active: hasActiveFilter} = model
+    filterHarness = model.harness
+    filterMachine = model.machine
     const showSearch = s.agents.length > 0
     const showFilters = showSearch && (harnesses.length > 1 || machines.length > 0 || s.agents.length > 2)
     const filters: Filter[] = []
@@ -1984,25 +2025,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         filters.push({kind: 'fstatus', value, label: word[value], active: filterStatus === value})
     if (!filtersTouching) visibleFilters = filters
 
-    const sorted = [...filtered].sort((a, b) => order[displayStatus(a)] - order[displayStatus(b)])
-    const listed = new Set(sorted.map((a) => a.pane))
-    const up = (a) => (a.parent && a.parent !== a.pane && listed.has(a.parent) ? a.parent : null)
-    const agents = []
-    const depth = {}
-    const placed = new Set()
-    const put = (a, d) => {
-      if (placed.has(a.pane)) return
-      placed.add(a.pane)
-      agents.push(a)
-      depth[a.pane] = Math.min(d, 3)
-      sorted.filter((c) => up(c) === a.pane).forEach((c) => put(c, d + 1))
-    }
-    sorted.filter((a) => !up(a)).forEach((a) => put(a, 0))
-    sorted.forEach((a) => put(a, 0))
-
-    const rows = agents.map((a) => {
-      const harness = baseHarness(a.kind) || a.kind
-      const status = displayStatus(a)
+    const rows = model.rows.map(({agent: a, depth}) => {
+      const harness = a.harness || a.kind
+      const status = a.status
       return {
         pane: a.pane,
         harness,
@@ -2010,7 +2035,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         logo: logo(harness),
         mono: MONO_LOGOS.has(harness),
         machine: machineOf(a),
-        depth: depth[a.pane],
+        depth,
         armed: armedClosePane === a.pane,
         title: a.title || `${harness} · ${leaf(a.cwd)}`,
         fresh: fresh('a' + a.pane),
@@ -2057,7 +2082,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       showSearch,
       showFilters,
       filters: visibleFilters,
-      countText: hasActiveFilter ? `${filtered.length}/${s.agents.length}` : '',
+      countText: hasActiveFilter ? `${rows.length}/${s.agents.length}` : '',
       bodyHtml,
       rows,
     }
@@ -2119,6 +2144,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     })
     ui.page({
       kind: 'desktops',
+      embedded: host === 'desktops',
+      sharePhone: host === 'desktops' && /ReflexAndroid/.test(navigator.userAgent),
       settings: settingsSnapshot(),
       machines,
       isSecure,
@@ -4272,7 +4299,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const oldIds = [...previous.keys()]
     const oldIndex = oldIds.indexOf(feedActiveReelId)
     if (!oldIds.length && reels.length) {
-      feedActiveReelId = reels[0].id
+      feedActiveReelId = reels.find(item => item.id === savedReel)?.id || reels[0].id
       feedNeedsScrollRestore = true
     }
     const changed =
@@ -4339,6 +4366,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function render(force = false) {
+    if (host === 'new') return checkHostReceipt()
+    if (terminalOnly || (host && (!authed || activeTab !== host))) return
     syncNavChrome()
     if (!authed || activeTab !== 'feed') teardownFeed()
     if (!authed) {
@@ -4362,6 +4391,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   })
 
   function switchTab(next, opts: {fromPop?: boolean} = {}) {
+    if (host && next !== host) return
     if (next !== 'agents') filtersTouching = false
     if (activeTab !== 'feed' && next === 'feed') {
       openingFeed = true
@@ -4383,6 +4413,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function exitFeedToLastTab(opts: {fromPop?: boolean} = {}) {
+    if (host) return hostBack()
     if (location.hash === '#feed') {
       try {
         history.replaceState(history.state, '', location.pathname + location.search)
@@ -4396,7 +4427,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   function ensureTerminalController() {
     if (termCtrl) return termCtrl
     window.reflexStreamStats = () => termCtrl?.streamStats() ?? null
-    termCtrl = new window.ReflexTerminal({
+    termCtrl = new window.ReflexTerminalController({
       stageEl: $('termStage'),
       mountEl: $('termMount'),
       touchEl: $('termTouch'),
@@ -4532,9 +4563,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       {
         onData: (seq) => termCtrl?.sendInput(seq),
         getHaptics: () => kbdHaptics,
+        onHaptic: () => {
+          const bridge = embedded && window.webkit?.messageHandlers?.reflexTerminal
+          if (!bridge) return false
+          bridge.postMessage({event: 'haptic'})
+          return true
+        },
         getPreview: () => kbdPreview,
         getRepeat: () => kbdRepeat,
         getDynamicZones: () => kbdDynamicZones,
+        showCornerFlicks: previewPrefs.get('reflex.flicks') !== '0',
+        hardwareUppercase: previewPrefs.get('reflex.uppercase') !== '0',
         onAttachImage: () => $('oskFile').click(),
         onSettings: () => openKbdSheet(),
         onDismiss: () => setOskOpen(false),
@@ -4590,6 +4629,116 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   }
 
+  if (terminalOnly || host === 'feed') {
+    // Native hardware keys can arrive while the touch keyboard owns focus.
+    window.reflexTerminalInput = (text) => {
+      if (!authed || !openPane || !termCtrl || typeof text !== 'string' || !text) return false
+      if (document.querySelector('dialog[open]') || !$('sSwitcher').hidden || !$('sMenu').hidden) return false
+      const field = document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')
+      if (field && !$('termMount').contains(field)) return false
+      termCtrl.sendInput(text)
+      return true
+    }
+  }
+
+  function postHost(message: NativeSurfaceEvent) {
+    window.webkit?.messageHandlers?.reflexTerminal?.postMessage(message)
+    const android = window.ReflexTerminal
+    if (android && 'postMessage' in android) android.postMessage(JSON.stringify(message))
+  }
+
+  let streamFrame: HTMLIFrameElement | null = null
+  let exited = false
+  function hostEvent(event: 'ready' | 'state' | 'exit' | 'created', pane?: string) {
+    if (!host || exited) return
+    if (event === 'exit' || event === 'created') exited = true
+    postHost({surface: host, event, streaming: !!streamFrame, terminal: !!openPane, ...(pane ? {pane} : {})})
+  }
+
+  function openStream(path: string) {
+    if (exited || streamFrame) return
+    const frame = document.createElement('iframe')
+    frame.id = 'desktopViewer'
+    frame.title = 'Remote desktop'
+    frame.allow = 'autoplay; fullscreen; microphone; camera; clipboard-read; clipboard-write'
+    frame.src = path + '?reflexHost=stream'
+    frame.onload = () => {
+      if (streamFrame !== frame) return
+      if (!frame.contentDocument?.getElementById('surface')) {
+        closeStream()
+        toast('Could not load the desktop viewer', {bad: true})
+        return
+      }
+      frame.focus()
+    }
+    streamFrame = frame
+    $('shell').inert = true
+    document.body.append(frame)
+    hostEvent('state')
+  }
+
+  function closeStream() {
+    streamFrame?.remove()
+    streamFrame = null
+    $('shell').inert = false
+    hostEvent('state')
+    void refreshDesktops(true)
+  }
+
+  function hostBack() {
+    if (!host || exited) return
+    if (!$('kbdSheet').hidden) return closeKbdSheet()
+    if (docReaderOpen) return closeDocReader()
+    if (!$('mediaLightbox').hidden) return closeMediaLightbox()
+    if (reviewingPrompt !== null) return reviewPrompt(null)
+    if (openPane) {
+      if (!$('sSwitcher').hidden || !$('sMenu').hidden) {
+        $('sSwitcher').hidden = $('sMenu').hidden = true
+        return
+      }
+      if (oskOpen) return setOskOpen(false)
+      return closeSession()
+    }
+    if (feedRepliesOpen.size) {
+      feedRepliesOpen.clear()
+      return syncFeedCommentsUi()
+    }
+    if (streamFrame?.contentDocument && streamFrame.contentWindow?.reflexStreamBack?.()) return
+    if (document.fullscreenElement) {
+      void document.exitFullscreen()
+      return
+    }
+    const video = getNativeFullscreenVideo()
+    if (video?.webkitExitFullscreen) return video.webkitExitFullscreen()
+    if (streamFrame) return closeStream()
+    if (host === 'feed') {
+      saveFeedPosition()
+      playback.release()
+    }
+    hostEvent('exit')
+  }
+
+  if (host) {
+    window.reflexHostBack = hostBack
+    window.addEventListener('message', event => {
+      if (event.origin === location.origin && streamFrame && event.source === streamFrame.contentWindow &&
+          event.data?.type === 'reflex:close-stream') closeStream()
+    })
+    window.__reflexNativeKey = (...args) => streamFrame?.contentWindow?.__reflexNativeKey?.(...args)
+    window.__reflexNativeFullscreen = (...args) => streamFrame?.contentWindow?.__reflexNativeFullscreen?.(...args)
+  }
+
+  function reportTerminalPane(pane: string) {
+    if (host === 'feed') {
+      $('shell').inert = !!pane
+      observeFeedPost()
+      hostEvent('state')
+    }
+    if (!terminalOnly) return
+    history.replaceState(null, '', terminalPrefix + encodeURIComponent(pane))
+    postHost({pane})
+  }
+
   function openSession(pane) {
     playback.release()
     for (const m of $('shell')?.querySelectorAll?.<HTMLMediaElement>('video.feed-video, audio.feed-audio') || [])
@@ -4609,6 +4758,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     syncNavHistory()
     const ctrl = ensureTerminalController()
     ctrl.open(pane)
+    renderSizePill()
+    reportTerminalPane(pane)
     setTimeout(() => ctrl.refit(), 280)
   }
 
@@ -4625,6 +4776,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     $('session').classList.remove('on')
     $('session').inert = true
     termCtrl?.close()
+    reportTerminalPane('')
     syncNavChrome()
     setThemeColor()
     if (activeTab === 'feed') {
@@ -4635,6 +4787,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   window.addEventListener('popstate', (e) => {
+    if (embedded) return
     const actualDepth = e.state?.reflexEpoch === navEpoch ? Number(e.state.reflexDepth) || 0 : 0
     historyDepth = actualDepth
     if (navBackInFlight) {
@@ -4706,6 +4859,60 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     }
   }
 
+  let launching = false
+  let launchId: number | null = null
+
+  function sheetStatus(message: string) {
+    let status = $('newSheetStatus')
+    if (!status) {
+      status = document.createElement('p')
+      status.id = 'newSheetStatus'
+      status.setAttribute('role', 'status')
+      $('newSheetClose').before(status)
+    }
+    status.textContent = message
+    $('newSheetBody').inert = $('newSheetTabs').inert = launching
+  }
+
+  function checkHostReceipt() {
+    if (launchId === null) return
+    const receipt = state?.receipts?.find(item => item.id === launchId)
+    if (!receipt) return
+    launchId = null
+    if (receipt.ok) hostEvent('created', receipt.detail === 'sent' ? undefined : receipt.detail)
+    else {
+      launching = false
+      sheetStatus(receipt.detail || 'Could not start session')
+    }
+  }
+
+  async function launchSession(path: string, payload: object, label: string) {
+    if (launching) return
+    if (host === 'new') {
+      launching = true
+      sheetStatus(label)
+    } else {
+      hideDialog($('newSheet'))
+      toast(label)
+    }
+    try {
+      const result = await api(path, payload)
+      if (result.ok === false) throw new Error(result.error || 'Could not start session')
+      if (host === 'new') {
+        if (result.pane || typeof result.id !== 'number') hostEvent('created', result.pane)
+        else {
+          launchId = result.id
+          checkHostReceipt()
+        }
+      }
+      void refreshState()
+    } catch (error) {
+      launching = false
+      if (host === 'new') sheetStatus(error.message || 'Could not start session')
+      else toast('Could not start session', {bad: true})
+    }
+  }
+
   async function openNewSheet(tab = 'spawn') {
     newSheetTab = tab
     if (tab === 'spawn') {
@@ -4722,6 +4929,14 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (tab === 'spawn') {
       try {
         await refreshConfig()
+        const profile = host === 'new' && params.get('profile')
+        if (profile && !selectedHarnessManual && effectiveHarnessChoices().includes(profile)) {
+          selectedHarness = profile
+          selectedHarnessManual = true
+          selectedNewMachine = '.'
+          selectedNewMachineManual = true
+          renderNewSheet()
+        }
         if (!selectedNewMachineManual) {
           const dfltM = effectiveDefaultMachineScope()
           selectedNewMachine = dfltM || (knownMachines().length > 0 ? '.' : '')
@@ -4819,14 +5034,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           const kind = parsed.kind
           const profile = fm && !selectedHarnessManual ? '' : parsed.profile
           const displaySpec = formatHarnessSpec(kind, profile)
-          hideDialog($('newSheet'))
-          toast(`Starting ${displaySpec} in ${leaf(selectedFolder)}${fm ? ` on @${fm}` : ''}…`)
-          try {
-            await api('/api/spawn', {cwd: selectedFolder, kind, ...(profile ? {profile} : {}), text})
-            await refreshState()
-          } catch {
-            toast('Could not start session', {bad: true})
-          }
+          await launchSession('/api/spawn', {cwd: selectedFolder, kind, ...(profile ? {profile} : {}), text},
+            `Starting ${displaySpec} in ${leaf(selectedFolder)}${fm ? ` on @${fm}` : ''}…`)
         }
       }
       return
@@ -5015,32 +5224,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     renderAskControls()
   }
 
-  function parseAskDirectives(raw) {
-    let rest = String(raw || '').trim()
-    let harness = ''
-    let profile = ''
-    let machine = ''
-    for (let i = 0; i < 2; i++) {
-      const m = /^(\/[a-zA-Z0-9_-]+(?:\[[^\]]+\])?|@[a-zA-Z0-9._-]+)(?:\s+([\s\S]*))?$/.exec(rest)
-      if (!m) break
-      const tok = m[1]
-      if (tok.startsWith('/') && !harness) {
-        const sp = splitHarnessSpec(tok.slice(1))
-        const kindLower = sp.kind.toLowerCase()
-        if (DEFAULT_HARNESS_CHOICES.includes(kindLower)) {
-          harness = kindLower
-          profile = sp.profile
-          rest = (m[2] || '').trim()
-          continue
-        }
-      } else if (tok.startsWith('@') && !machine) {
-        machine = tok.slice(1)
-        rest = (m[2] || '').trim()
-        continue
-      }
-      break
-    }
-    return {text: rest, harness, profile, machine}
+  function parseAskDirectives(raw: string) {
+    return ui.parseAskDirectives(raw, DEFAULT_HARNESS_CHOICES)
   }
 
   function resolveAskPayload(rawText) {
@@ -5841,9 +6026,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     armedMenuCloseTimer = setTimeout(() => disarmMenuClose(), 3500)
   }
   $('jumpBottom').onclick = () => termCtrl?.scrollToBottom()
-  $('newSheetClose').onclick = () => hideDialog($('newSheet'))
+  $('newSheetClose').onclick = () => host === 'new' ? hostBack() : hideDialog($('newSheet'))
   $('newSheet').addEventListener('click', (e) => {
-    if (e.target === $('newSheet')) hideDialog($('newSheet'))
+    if (e.target === $('newSheet')) $('newSheetClose').click()
   })
   $('mediaLightboxClose').onclick = () => closeMediaLightbox()
   $('docReaderClose').onclick = () => closeDocReader()
@@ -5945,6 +6130,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       const sidx = feedCarouselIdx.get(pid) || 0
       if (!draftTimes.has(feedDraftKey(pid, sidx))) beginComment(pid)
       feedDrafts[feedDraftKey(pid, sidx)] = (e.target as HTMLInputElement).value
+      if (host === 'feed') saveFeedPosition()
     }
   })
 
@@ -6005,6 +6191,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   })
 
   document.addEventListener('keydown', (e) => {
+    if (host && e.key === 'Escape' && !openPane && !e.defaultPrevented) {
+      e.preventDefault()
+      return hostBack()
+    }
     if (reviewingPrompt !== null) return
     if (e.key === 'Escape' && docReaderOpen) {
       closeDocReader()
@@ -6202,6 +6392,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (Array.isArray(feedAttachments[key]) && Number.isFinite(idx)) {
         feedAttachments[key].splice(idx, 1)
         if (feedAttachments[key].length === 0) delete feedAttachments[key]
+        if (host === 'feed') saveFeedPosition()
         render(true)
       }
       return
@@ -6452,16 +6643,13 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       const raw = recentSessions[Number(ri.dataset.resumeIdx)]
       const s = raw ? normSession(raw) : null
       if (s) {
-        hideDialog($('newSheet'))
-        toast(`Resuming ${s.title || leaf(s.cwd)}${s.machine ? ` on @${s.machine}` : ''}…`)
-        await api('/api/resume', {
+        await launchSession('/api/resume', {
           cwd: s.cwd,
           kind: s.kind,
           profile: s.profile || '',
           session: s.session,
           label: s.title || leaf(s.cwd),
-        }).catch(() => {})
-        void refreshState()
+        }, `Resuming ${s.title || leaf(s.cwd)}${s.machine ? ` on @${s.machine}` : ''}…`)
       }
       return
     }
@@ -6569,8 +6757,22 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   // Hash routing (#feed, #desktops, #desktop/<machine>)
   function handleHash() {
-    if (!authed) return
+    if (!authed || host) return
     const h = location.hash
+    if (terminalOnly) {
+      let pane = ''
+      if (h.startsWith(terminalPrefix)) {
+        try {
+          pane = decodeURIComponent(h.slice(terminalPrefix.length))
+        } catch {
+          // A malformed host route closes the preview.
+        }
+      }
+      if (!pane && openPane) closeSession()
+      else if (!pane) reportTerminalPane('')
+      else if (pane !== openPane) openSession(pane)
+      return
+    }
     if (h === '#feed') {
       switchTab('feed')
     } else if (h === '#desktops') {
@@ -6594,9 +6796,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   document.addEventListener('visibilitychange', () => {
     observeFeedPost()
     if (document.hidden && !isActiveFeedVideoFullscreen()) playback.release()
+    if (document.hidden && host === 'feed') saveFeedPosition()
     if (document.visibilityState === 'visible' && authed) {
       void refreshState()
-      void refreshConfig()
+      if (!embedded || host === 'new') void refreshConfig()
       connectStateWs()
       if (activeTab === 'feed') {
         updateFeedPlayback($('shell')?.querySelector?.<HTMLElement>('#feedTrack'))
@@ -6608,6 +6811,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   // ---------- Boot ----------
   async function boot() {
+    loadFeedPosition()
     applyAppearance()
     if (pairCode) {
       try {
@@ -6628,11 +6832,20 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     await refreshState()
     if (authed) {
       connectStateWs()
-      if (alertsEnabled) void setAlerts(true, true)
-      void refreshConfig()
-      void refreshFeed(true)
-      void refreshDesktops(true)
+      if (host) {
+        if (host === 'new') void openNewSheet()
+        else switchTab(host)
+        hostEvent('ready')
+      } else if (!terminalOnly) {
+        if (alertsEnabled) void setAlerts(true, true)
+        void refreshConfig()
+        void refreshFeed(true)
+        void refreshDesktops(true)
+      }
       handleHash()
+    } else if (embedded) {
+      hostEvent('exit')
+      return
     }
     // Gentle fallback poll when WS is down
     setInterval(() => {

@@ -60,13 +60,35 @@ function feed() {
     ],
   };
 }
+const paired = process.env.REFLEX_FIXTURE_TLS
+  ? process.env.REFLEX_ANDROID_FIXTURE_TOKEN
+  : process.env.REFLEX_SIM_FIXTURE_TOKEN;
 Bun.serve({
   hostname: "127.0.0.1",
-  port: 17992,
+  port: process.env.REFLEX_FIXTURE_TLS ? 17994 : paired ? 19645 : 17992,
+  tls: process.env.REFLEX_FIXTURE_TLS
+    ? { key: Bun.file("test.key"), cert: Bun.file("test.crt") }
+    : undefined,
   async fetch(req, s) {
     const u = new URL(req.url),
       p = u.pathname;
     console.log(req.method, p);
+    if (paired) {
+      const cookie = req.headers.get("cookie")?.split(/; */).includes("reflex_session=" + paired);
+      const native = req.headers.get("authorization") === "Bearer " + paired;
+      if (req.url.includes(paired) || (!cookie && (!native || p === "/" || p.startsWith("/desktop/"))))
+        return new Response(null, {status: 401});
+      if (p === "/api/desktops")
+        return Response.json({ok: true, desktops: [{
+          id: "this-mac", name: "Fixture Mac", local: true, online: true,
+          phase: "ready", viewers: 0, relayAvailable: true, voxlInstalled: true,
+        }]});
+      if (p === "/desktop/this-mac/")
+        return new Response(
+          '<!doctype html><meta name="viewport" content="width=device-width"><div id="surface" tabindex="0"><canvas id="screen"></canvas></div><script src="/voxl-overlay.js"></script>',
+          {headers: {"Content-Type": "text/html"}},
+        );
+    }
     if (
       s.upgrade(req, {
         data: {

@@ -7066,3 +7066,56 @@ button.reel-opt:hover {
   border-radius: 12px;
 }
 .profile-machines .behind { color: var(--ink); background: color-mix(in srgb, var(--amber) 18%, transparent); }
+
+/* Native hosts provide navigation around these web surfaces. */
+/* Android WebView 124 can resolve dvh to zero even after visualViewport is ready. */
+:root[data-reflex-host="feed"],
+:root[data-reflex-host="feed"] :is(body, #root, #shell),
+:root[data-reflex-host] .sheet {
+  height: var(--vvh);
+}
+:root[data-reflex-host] .sheet .card {
+  max-height: calc(var(--vvh) * .86);
+}
+:root[data-reflex-host="feed"] .feed-review {
+  height: min(740px, calc(var(--vvh) * .90));
+}
+:root[data-reflex-host="feed"] .doc-reader-sheet {
+  height: min(calc(var(--vvh) * .86), 760px);
+}
+:root[data-reflex-host="feed"] .reel-thread-list {
+  max-height: calc(var(--vvh) * .24);
+}
+:root[data-reflex-host="feed"] .switcher {
+  max-height: calc(var(--vvh) * .60);
+}
+:root[data-reflex-host] #shell > .top,
+:root[data-reflex-host] #shell > #feedTop {
+  display: none;
+}
+:root[data-reflex-host="feed"].feed-mode .feed-stage .reel-back-btn {
+  display: grid;
+}
+:root[data-reflex-host="desktops"] #shell {
+  padding-bottom: max(18px, env(safe-area-inset-bottom));
+}
+:root[data-reflex-host="desktops"] #desktopViewer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  z-index: 100;
+  background: #000;
+}
+:root[data-reflex-host] #dock[hidden]:has(#toast:not(:empty)) {
+  display: block !important;
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: none;
+  bottom: max(12px, env(safe-area-inset-bottom));
+}
+:root[data-reflex-host] #dock .compose-wrap {
+  display: none;
+}

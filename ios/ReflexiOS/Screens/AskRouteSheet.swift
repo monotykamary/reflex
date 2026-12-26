@@ -2,384 +2,213 @@ import PhotosUI
 import ReflexShared
 import SwiftUI
 
-// Floating Meniscus Ask & Live Jev `/api/candidates` Routing Sheet:
-// - Image attachment (`PhotosPicker`, up to 4 images passed when `useAskImages` is enabled)
-// - `@` machine selector (`This Mac`, `@workbench`, etc.)
-// - Harness/profile chips with dynamic horizontal edge fade
-// - Live debounced `/api/candidates` ranking (zero hardcoded fake scores!).
+// The daemon carries a profile separately from kind. Preserve both without
+// changing the shared UniFFI action record or dropping remote session metadata.
+struct AskRanking: Decodable {
+    struct Action: Decodable {
+        let type: String
+        var pane, cwd, kind, profile, text, session, mode: String?
 
-public struct AskRouteSheet: View {
-    @ObservedObject public var store: ReflexMobileStore
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
-
-    @State private var prompt: String = ""
-    @State private var selectedHarness: String = "claude[tom]"
-    @State private var selectedMachine: String = "."
-    @State private var selectedTargetPane: String? = nil
-    @State private var thinking: Bool = false
-    @State private var loadingCandidates: Bool = false
-    @State private var liveRanked: [RankedInfo] = []
-    @State private var liveCandidateMs: Int? = nil
-    @State private var dispatchReceipt: String? = nil
-    @State private var candidateTask: Task<Void, Never>? = nil
-    @State private var pickedPhoto: PhotosPickerItem? = nil
-    @State private var attachedImages: [(id: UUID, thumb: UIImage, dataURI: String)] = []
-
-    private let defaultHarnesses = ["claude[tom]", "codex[work]", "agy[mono]", "pi", "opencode"]
-
-    public init(store: ReflexMobileStore) {
-        self.store = store
-    }
-
-    private var harnessChoices: [String] {
-        var specs = store.profiles.map(\.spec)
-        for h in defaultHarnesses where !specs.contains(h) {
-            specs.append(h)
-        }
-        return specs
-    }
-
-    private var knownMachines: [String] {
-        var set = Set<String>()
-        for a in store.state.railAgents where !a.machine.isEmpty { set.insert(a.machine) }
-        for d in store.desktops where !d.local && !d.id.isEmpty { set.insert(d.id) }
-        return set.sorted()
-    }
-
-    public var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if thinking || loadingCandidates {
-                    ThinkingLine()
+        func request(target: String, prompt: String, label: String) throws -> (String, [String: String]) {
+            let message = text ?? prompt
+            guard !message.isEmpty else { throw URLError(.badServerResponse) }
+            let machine = target == "." ? "" : target
+            switch type {
+            case "prompt", "send":
+                guard let pane, !pane.isEmpty, target.isEmpty || PaneAddress.machine(of: pane) == machine else {
+                    throw URLError(.badServerResponse)
                 }
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        // Prompt Input + Image Attachment
-                        VStack(alignment: .leading, spacing: 8) {
-                            ZStack(alignment: .bottomTrailing) {
-                                TextField("Ask an agent or describe what to build…", text: $prompt, axis: .vertical)
-                                    .font(.system(size: 16))
-                                    .lineLimit(3...6)
-                                    .padding(14)
-                                    .padding(.trailing, 34)
-                                    .meniscusContentCard(radius: 16)
-
-                                PhotosPicker(selection: $pickedPhoto, matching: .images, photoLibrary: .shared()) {
-                                    Image(systemName: attachedImages.isEmpty ? "photo.badge.plus" : "photo.fill")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(attachedImages.isEmpty ? Color.secondary : Tone.working)
-                                        .frame(width: 34, height: 34)
-                                }
-                                .buttonStyle(.plain)
-                                .padding(8)
-                                .accessibilityLabel("Attach image for routing")
-                            }
-
-                            if !attachedImages.isEmpty {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 8) {
-                                        ForEach(attachedImages, id: \.id) { img in
-                                            ZStack(alignment: .topTrailing) {
-                                                Image(uiImage: img.thumb)
-                                                    .resizable()
-                                                    .aspectRatio(contentMode: .fill)
-                                                    .frame(width: 52, height: 52)
-                                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                                Button {
-                                                    attachedImages.removeAll { $0.id == img.id }
-                                                } label: {
-                                                    Image(systemName: "xmark.circle.fill")
-                                                        .font(.system(size: 15))
-                                                        .foregroundStyle(.white, .black.opacity(0.8))
-                                                }
-                                                .offset(x: 4, y: -4)
-                                            }
-                                            .padding(.top, 4)
-                                        }
-                                    }
-                                    .padding(.horizontal, 2)
-                                }
-                                .horizontalEdgeFade(width: 20)
-                            }
-
-                            // Machine `@` Selector Strip
-                            if !knownMachines.isEmpty {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 7) {
-                                        machineChip(id: ".", label: "This Mac")
-                                        ForEach(knownMachines, id: \.self) { m in
-                                            machineChip(id: m, label: "@\(m)")
-                                        }
-                                    }
-                                }
-                                .horizontalEdgeFade(width: 24)
-                            }
-
-                            // Harness / Profile Chips
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 7) {
-                                    ForEach(harnessChoices, id: \.self) { h in
-                                        let on = selectedHarness == h
-                                        Button {
-                                            MeniscusHaptics.shared.keyTap()
-                                            selectedHarness = h
-                                        } label: {
-                                            HStack(spacing: 5) {
-                                                HarnessLogoBadge(
-                                                    kind: h,
-                                                    size: 14,
-                                                    showTile: false,
-                                                    monochromeTint: on ? .white : nil
-                                                )
-                                                Text(h)
-                                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                                    .foregroundStyle(on ? .white : .primary)
-                                            }
-                                            .padding(.horizontal, 11)
-                                            .frame(height: 30)
-                                            .background(on ? Tone.route : Color.primary.opacity(0.08), in: Capsule())
-                                        }
-                                        .buttonStyle(Pressable())
-                                    }
-                                }
-                            }
-                            .horizontalEdgeFade(width: 24)
-                        }
-
-                        // Ranked Routing Targets (Live `/api/candidates`)
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Image(systemName: "sparkles")
-                                    .foregroundStyle(Tone.route)
-                                Text("Jev Routing Candidates")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                if let ms = liveCandidateMs {
-                                    Text("\(ms)ms")
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-
-                            candidateRow(
-                                id: nil,
-                                harnessKind: nil,
-                                title: "Auto-route with Jev",
-                                subtitle: "Picks best live session or spawns \(selectedHarness)\(selectedMachine == "." ? "" : " on @\(selectedMachine)")",
-                                status: "working",
-                                score: "Auto"
-                            )
-
-                            if !liveRanked.isEmpty {
-                                ForEach(Array(liveRanked.enumerated()), id: \.offset) { _, cand in
-                                    let matched = cand.action.pane.flatMap { p in store.state.railAgents.first { $0.pane == p } }
-                                    let pct = max(0, min(100, cand.bp > 100 ? (cand.bp / 100) : cand.bp))
-                                    candidateRow(
-                                        id: cand.action.pane,
-                                        harnessKind: matched?.kind ?? cand.action.kind,
-                                        title: cand.label,
-                                        subtitle: matched.map { "\($0.spec) · \($0.place)" } ?? (cand.action.cwd ?? cand.action.type),
-                                        status: matched?.status ?? "working",
-                                        score: "\(pct)%"
-                                    )
-                                }
-                            } else {
-                                ForEach(store.state.railAgents) { agent in
-                                    candidateRow(
-                                        id: agent.pane,
-                                        harnessKind: agent.kind,
-                                        title: agent.title.isEmpty ? agent.name : agent.title,
-                                        subtitle: "\(agent.spec) · \(agent.place)",
-                                        status: agent.status,
-                                        score: HarnessIdentity.statusWord(agent.status)
-                                    )
-                                }
-                            }
-                        }
-
-                        if let dispatchReceipt {
-                            HStack(spacing: 8) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(Tone.done)
-                                Text(dispatchReceipt)
-                                    .font(.system(size: 13, weight: .semibold))
-                            }
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Tone.done.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                    }
-                    .padding(16)
+                return ("/api/send", ["pane": pane, "text": message, "label": label.bare])
+            case "spawn", "resume":
+                guard let cwd, Place.path(cwd).hasPrefix("/") else { throw URLError(.badServerResponse) }
+                let host = Place.machine(cwd)
+                guard target.isEmpty || host.isEmpty || host == machine else { throw URLError(.badServerResponse) }
+                let spec = ProfileSpec.split(kind ?? "")
+                let destination = host.isEmpty ? Place.on(machine, cwd) : cwd
+                var body = ["cwd": destination, "kind": spec.kind, "profile": profile ?? spec.profile, "text": message]
+                if type == "resume" {
+                    body["session"] = session ?? ""
+                    body["mode"] = mode ?? "attach"
+                    body["label"] = label.bare
                 }
-
-                // Bottom Dispatch CTA
-                HStack {
-                    Button {
-                        sendNow()
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "paperplane.fill")
-                            Text(selectedTargetPane == nil ? "Route with Jev" : "Send to Agent")
-                                .font(.system(size: 15, weight: .semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                        .background(
-                            prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.secondary.opacity(0.35) : Tone.route,
-                            in: Capsule()
-                        )
-                    }
-                    .buttonStyle(Pressable())
-                    .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || thinking)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-            }
-            .background(MeniscusPalette.canvasBg(scheme).ignoresSafeArea())
-            .navigationTitle("Reflex Ask")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
-            }
-            .onChange(of: prompt) { _, _ in scheduleCandidatesFetch() }
-            .onChange(of: selectedHarness) { _, _ in scheduleCandidatesFetch() }
-            .onChange(of: selectedMachine) { _, _ in scheduleCandidatesFetch() }
-            .onChange(of: pickedPhoto) { _, item in
-                guard let item else { return }
-                Task {
-                    defer { pickedPhoto = nil }
-                    if let data = try? await item.loadTransferable(type: Data.self),
-                       let ui = UIImage(data: data),
-                       let jpeg = ui.jpegData(compressionQuality: 0.72) {
-                        let uri = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
-                        if attachedImages.count < 4 {
-                            attachedImages.append((UUID(), ui, uri))
-                            scheduleCandidatesFetch()
-                        }
-                    }
-                }
-            }
-            .onDisappear {
-                candidateTask?.cancel()
+                return ("/api/" + type, body)
+            default: throw URLError(.unsupportedURL)
             }
         }
-        .presentationDetents([.medium, .large])
+    }
+    struct Choice: Decodable {
+        let bp: Int
+        let label: String
+        let action: Action
+    }
+    struct Decision: Decodable {
+        let decision: String
+        let action: Action?
+        let label: String?
+    }
+    let ok: Bool
+    var ranked: [Choice]?
+    var decision: Decision?
+    var error: String?
+}
+
+/// Native photos and daemon decisions stay on the device. React gets only
+/// thumbnail previews, editable draft state and opaque candidate identifiers.
+@MainActor @Observable
+final class AskDraft {
+    struct Attachment {
+        let id = UUID().uuidString
+        let thumbnail: String
+        let preview: String
+        let path: String
     }
 
-    private func machineChip(id: String, label: String) -> some View {
-        let on = selectedMachine == id
-        return Button {
-            MeniscusHaptics.shared.keyTap()
-            selectedMachine = id
-        } label: {
-            Text(label)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundStyle(on ? .white : Tone.remote)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(on ? Tone.remote : Tone.remote.opacity(0.14), in: Capsule())
+    private struct Accepted: Decodable { let ok: Bool; let path: String? }
+    private var ranking: Task<Void, Never>?
+    private var choices: [AskRanking.Choice] = []
+    private var decision: AskRanking.Decision?
+    private var attachments: [Attachment] = []
+    private var sending = false
+    private var error = ""
+    private var machine = ""
+    private var text = ""
+    private var stripped = ""
+    private var harness = ""
+    private var overrideTarget = ""
+    private var target: String { overrideTarget.isEmpty ? (machine == "local" ? "." : machine) : overrideTarget }
+
+    func snapshot(store: ReflexMobileStore) -> [String: Any] {
+        let names = store.state.railAgents.map(\.machine) + store.desktops.filter { !$0.local }.map(\.id)
+        let machines = ["local"] + Set(names.filter { !$0.isEmpty && $0 != "." && $0 != "local" }).sorted()
+        let candidates = choices.enumerated().map { idx, choice in
+            ["id": String(idx), "title": choice.label.bare, "detail": "\(choice.action.type) · \(choice.bp / 100)%"]
         }
-        .buttonStyle(Pressable())
+        return ["text": text, "machine": machine, "machines": machines, "sending": sending,
+                "error": error, "candidates": candidates,
+                "images": attachments.map { ["id": $0.id, "thumbnail": $0.thumbnail] }]
     }
 
-    private func candidateRow(id: String?, harnessKind: String?, title: String, subtitle: String, status: String, score: String) -> some View {
-        let on = selectedTargetPane == id
-        return Button {
-            MeniscusHaptics.shared.keyTap()
-            selectedTargetPane = id
-        } label: {
-            HStack(spacing: 11) {
-                AgentBead(status: id == nil ? "working" : status, size: 8)
-                if let harnessKind, !harnessKind.isEmpty {
-                    HarnessLogoBadge(kind: harnessKind, size: 22)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Text(score)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(on ? Tone.route : .secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background((on ? Tone.route.opacity(0.18) : Color.primary.opacity(0.06)), in: Capsule())
-            }
-            .padding(12)
-            .meniscusContentCard(radius: 14)
-            .overlay {
-                if on {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Tone.route.opacity(0.65), lineWidth: 1.3)
-                }
-            }
+    func handle(_ action: [String: String], store: ReflexMobileStore) {
+        guard !sending else { return }
+        let id = action["id"] ?? ""
+        error = ""
+        switch action["type"] {
+        case "draft":
+            text = action["text"] ?? ""
+            stripped = (action["prompt"] ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
+            overrideTarget = action["target"] ?? ""
+            harness = ProfileSpec.spec(action["harness"] ?? "", action["profile"])
+        case "machine": machine = id
+        case "removeImage": attachments.removeAll { $0.id == id }
+        case "submit":
+            guard text.trimmingCharacters(in: .whitespacesAndNewlines) == action["text"],
+                  machine == action["machine"] else { return }
+            submit(id: id, store: store)
+            return
+        default: return
         }
-        .buttonStyle(Pressable())
+        schedule(store)
     }
 
-    private func scheduleCandidatesFetch() {
-        candidateTask?.cancel()
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else {
-            liveRanked = []
-            liveCandidateMs = nil
-            loadingCandidates = false
+    private var prompt: String {
+        ([stripped] + attachments.map(\.path)).joined(separator: " ")
+    }
+
+    func attach(_ item: PhotosPickerItem, store: ReflexMobileStore) async {
+        guard !sending else { return }
+        guard attachments.count < 4 else { error = "Attach up to four images."; return }
+        sending = true
+        defer { sending = false }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self),
+                  let photo = UIImage(data: data),
+                  let jpeg = photo.jpegData(compressionQuality: 0.88),
+                  let small = photo.preparingThumbnail(of: CGSize(width: 128, height: 128))?.jpegData(compressionQuality: 0.7),
+                  let preview = photo.preparingThumbnail(of: CGSize(width: 768, height: 768))?.jpegData(compressionQuality: 0.75)
+            else { throw CocoaError(.fileReadCorruptFile) }
+            func uri(_ data: Data) -> String { "data:image/jpeg;base64," + data.base64EncodedString() }
+            let path: String
+            if store.isDemoMode {
+                path = "demo-image-\(attachments.count + 1).jpg"
+            } else {
+                guard store.askDraft === self, let client = store.makeDirectAPIClient() else { return }
+                let upload = try await client.post("/api/upload", ["name": "image.jpg", "dataUrl": uri(jpeg)], as: Accepted.self)
+                guard upload.ok, let uploaded = upload.path, !uploaded.isEmpty else { throw CocoaError(.fileWriteUnknown) }
+                path = uploaded
+            }
+            attachments.append(Attachment(thumbnail: uri(small), preview: preview.base64EncodedString(), path: path))
+            error = ""
+            schedule(store)
+        } catch { self.error = "Couldn’t attach the image. Try again." }
+    }
+
+    private func schedule(_ store: ReflexMobileStore) {
+        ranking?.cancel()
+        choices = []
+        decision = nil
+        guard stripped.count >= 3 else { return }
+        ranking = Task {
+            do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+            await rank(store)
+        }
+    }
+
+    private func rank(_ store: ReflexMobileStore) async {
+        let response = await store.fetchCandidates(text: prompt,
+            harness: harness.isEmpty ? nil : harness, machine: target.isEmpty ? nil : target,
+            images: attachments.map(\.preview))
+        guard !Task.isCancelled, store.askDraft === self else { return }
+        guard let response, response.ok else {
+            choices = []
+            decision = nil
+            error = response?.error ?? "Couldn’t reach the router on your Mac."
             return
         }
-        let harness = selectedHarness
-        let machine = selectedMachine
-        let imgs = attachedImages.map(\.dataURI)
-        candidateTask = Task {
-            try? await Task.sleep(for: .milliseconds(220))
-            guard !Task.isCancelled else { return }
-            loadingCandidates = true
-            let res = await store.fetchCandidates(
-                text: trimmed,
-                harness: harness,
-                machine: machine == "." ? nil : machine,
-                images: imgs
-            )
-            guard !Task.isCancelled else { return }
-            loadingCandidates = false
-            if let res, res.ok {
-                liveRanked = res.ranked ?? []
-                liveCandidateMs = res.ms
-            }
-        }
+        choices = response.ranked ?? []
+        decision = response.decision
     }
 
-    private func sendNow() {
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        thinking = true
-        let imgs = attachedImages.map(\.dataURI)
-        let machine = selectedMachine
+    private func submit(id: String, store: ReflexMobileStore) {
+        guard !stripped.isEmpty else { return }
+        ranking?.cancel()
+        sending = true
         Task {
-            let reply = await store.sendAskPrompt(
-                trimmed,
-                harness: selectedHarness,
-                machine: machine == "." ? nil : machine,
-                targetPane: selectedTargetPane,
-                images: imgs
-            )
-            thinking = false
-            dispatchReceipt = reply
-            prompt = ""
-            attachedImages = []
-            try? await Task.sleep(for: .milliseconds(650))
-            dismiss()
+            defer { sending = false }
+            if id.isEmpty && choices.isEmpty && decision == nil { await rank(store) }
+            guard store.askDraft === self else { return }
+            let choice: AskRanking.Choice?
+            if let index = Int(id), choices.indices.contains(index) { choice = choices[index] }
+            else if id.isEmpty && store.isDemoMode { choice = choices.first }
+            else { choice = nil }
+            guard let action = choice?.action ?? (id.isEmpty && decision?.decision == "go" ? decision?.action : nil) else {
+                if error.isEmpty { error = choices.isEmpty ? "No matching agent or folder." : "Choose a destination above." }
+                return
+            }
+            let label = choice?.label ?? decision?.label ?? ""
+            do {
+                if store.isDemoMode {
+                    store.state.receipts.insert(ReceiptInfo(id: Int.random(in: 1000...9999), label: label, ok: true,
+                        detail: prompt, at: Int(Date().timeIntervalSince1970 * 1000)), at: 0)
+                } else {
+                    guard let client = store.makeDirectAPIClient() else { throw URLError(.notConnectedToInternet) }
+                    let (path, body) = try action.request(target: target, prompt: prompt, label: label)
+                    guard attachments.allSatisfy({ body["text"]?.contains($0.path) == true }) else {
+                        error = "The router left out an attachment. Your draft is still here."
+                        return
+                    }
+                    let accepted = try await client.post(path, body, as: Accepted.self)
+                    guard accepted.ok else { throw URLError(.badServerResponse) }
+                }
+                text = ""
+                stripped = ""
+                overrideTarget = ""
+                harness = ""
+                machine = ""
+                attachments = []
+                choices = []
+                decision = nil
+                MeniscusHaptics.shared.dictationCommit()
+            } catch { self.error = "Couldn’t send. Your draft is still here." }
         }
     }
 }

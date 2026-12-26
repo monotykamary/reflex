@@ -2078,5 +2078,7 @@
     }
   }
 
-  window.ReflexTerminal = ReflexTerminal
+  window.ReflexTerminalController = ReflexTerminal
+  // Android injects its native message bridge under the original constructor name.
+  window.ReflexTerminal ??= ReflexTerminal
 })()

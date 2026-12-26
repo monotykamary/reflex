@@ -1,0 +1,270 @@
+import ReflexShared
+import SwiftUI
+import WebKit
+
+enum PairedRoute: Equatable {
+    case feed, desktops, terminal(String), new(String?)
+
+    var surface: String {
+        switch self {
+        case .feed: return "feed"
+        case .desktops: return "desktops"
+        case .terminal: return "terminal"
+        case .new: return "new"
+        }
+    }
+
+    func url(base: String, preferences: [String: Any], classic: Bool = false) -> URL? {
+        guard var parts = URLComponents(string: base), parts.host != nil,
+              parts.scheme == "http" || parts.scheme == "https", parts.user == nil, parts.password == nil,
+              let data = try? JSONSerialization.data(withJSONObject: preferences, options: .sortedKeys) else { return nil }
+        parts.path = "/"
+        parts.fragment = self == .feed || self == .desktops ? surface : nil
+        parts.query = nil
+        guard !classic else { return parts.url }
+        var query = [URLQueryItem(name: "terminalPrefs", value: String(decoding: data, as: UTF8.self))]
+        if case .terminal(let pane) = self {
+            guard let encoded = pane.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+            parts.percentEncodedFragment = "terminal/" + encoded
+        } else {
+            query.append(URLQueryItem(name: "reflexHost", value: surface))
+            if case .new(let profile?) = self { query.append(URLQueryItem(name: "profile", value: profile)) }
+        }
+        parts.queryItems = query
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return parts.url
+    }
+}
+
+/// Live surfaces share the paired Mac’s website data and a session-only cookie.
+struct PairedWebScreen: View {
+    let route: PairedRoute
+    @ObservedObject var store: ReflexMobileStore
+    @ObservedObject var keyDeck: KeyDeckState
+    var onExit: () -> Void
+    var onPane: (String) -> Void = { _ in }
+    var onImmersive: (Bool) -> Void = { _ in }
+
+    @State private var failed = false
+    @State private var classic = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if classic {
+                HStack {
+                    Button("Back", systemImage: "chevron.left", action: onExit)
+                    Spacer()
+                    Text("Classic web").foregroundStyle(.secondary)
+                }.padding()
+            }
+            if failed || url == nil {
+                ContentUnavailableView {
+                    Label("Couldn’t open \(route.surface)", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text("Check your connection or update Reflex on your Mac.")
+                } actions: {
+                    Button("Retry") { failed = false; classic = false }
+                    if !classic, url != nil {
+                        Button("Open classic web") { failed = false; classic = true }
+                        Button("Back", action: onExit)
+                    }
+                }
+            } else if let url {
+                PairedWebView(url: url, route: route, dataStore: store.webDataStore,
+                              token: store.serverToken, classic: classic,
+                              onExit: onExit, onPane: onPane, onImmersive: onImmersive) {
+                    failed = true
+                    onImmersive(false)
+                }
+                .id(url)
+            }
+        }
+    }
+
+    private var url: URL? {
+        route.url(base: store.serverURLString, preferences: [
+            "appearance": store.appearanceMode.rawValue, "theme": store.terminalThemeName,
+            "stream": store.terminalStreamMode.rawValue, "font": store.terminalFontSize,
+            "observer": store.scaleObserver, "echo": store.optimisticEchoEnabled,
+            "scale": keyDeck.heightScale.rawValue, "haptics": keyDeck.hapticsEnabled,
+            "flicks": keyDeck.showCornerFlicks, "uppercase": keyDeck.hardwareUppercaseClamshell,
+            "preview": keyDeck.showKeyCallout, "repeat": keyDeck.keyRepeatEnabled,
+        ], classic: classic)
+    }
+}
+
+private struct PairedWebView: UIViewRepresentable {
+    let url: URL
+    let route: PairedRoute
+    let dataStore: WKWebsiteDataStore
+    let token: String
+    let classic: Bool
+    let onExit: () -> Void
+    let onPane: (String) -> Void
+    let onImmersive: (Bool) -> Void
+    let onFailure: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = dataStore
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.preferences.isElementFullscreenEnabled = true
+        let coordinator = context.coordinator
+        config.userContentController.add(coordinator, name: "reflexTerminal")
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = coordinator
+        web.uiDelegate = coordinator
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.bounces = false
+        coordinator.start(web)
+        return web
+    }
+
+    func updateUIView(_ web: WKWebView, context: Context) { context.coordinator.parent = self }
+
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        coordinator.stop()
+        web.navigationDelegate = nil
+        web.uiDelegate = nil
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "reflexTerminal")
+        web.stopLoading()
+        web.pauseAllMediaPlayback()
+        web.closeAllMediaPresentations(completionHandler: nil)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        var parent: PairedWebView
+        private var timeout: Task<Void, Never>?
+        private var stopped = false
+        init(_ parent: PairedWebView) { self.parent = parent }
+
+        func start(_ web: WKWebView) {
+            timeout = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                self?.fail()
+            }
+            let url = parent.url
+            let token = parent.token
+            Task { [weak self, weak web] in
+                if !token.isEmpty {
+                    let secure = url.scheme == "https" ? "; Secure" : ""
+                    let header = "reflex_session=\(token); Path=/; HttpOnly; SameSite=Strict\(secure)"
+                    guard let cookie = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: url).first,
+                          cookie.value == token, cookie.isHTTPOnly else {
+                        self?.fail()
+                        return
+                    }
+                    await web?.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+                }
+                if self?.stopped == false { web?.load(URLRequest(url: url)) }
+            }
+        }
+
+        func stop() {
+            stopped = true
+            timeout?.cancel()
+        }
+
+        private func fail() {
+            guard !stopped else { return }
+            stop()
+            parent.onFailure()
+        }
+
+        private func paired(_ url: URL?) -> Bool {
+            guard let url else { return false }
+            return url.scheme == parent.url.scheme && url.host == parent.url.host && url.port == parent.url.port
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            let url = navigationAction.request.url
+            if paired(url), navigationAction.targetFrame != nil {
+                decisionHandler(.allow)
+                return
+            }
+            decisionHandler(.cancel)
+            guard paired(navigationAction.sourceFrame.request.url), let url,
+                  url.scheme == "https" || url.scheme == "http" else { return }
+            if navigationAction.navigationType == .linkActivated {
+                UIApplication.shared.open(url)
+            } else if navigationAction.targetFrame == nil {
+                // Web terminal links use window.open. Require confirmation for
+                // script-created popups before handing the URL to the browser.
+                self.webView(webView, runJavaScriptConfirmPanelWithMessage: "Open in browser?\n" + url.absoluteString,
+                             initiatedByFrame: navigationAction.sourceFrame) { accepted in
+                    if accepted { UIApplication.shared.open(url) }
+                }
+            }
+        }
+
+        // The web terminal asks before opening an external link. Only paired
+        // content can present the confirmation and it cannot cover an OS picker.
+        func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+            guard !stopped, paired(frame.request.url), var presenter = webView.window?.rootViewController else {
+                completionHandler(false)
+                return
+            }
+            while let presented = presenter.presentedViewController { presenter = presented }
+            guard presenter.viewIfLoaded?.window != nil, !presenter.isBeingDismissed,
+                  !(presenter is UIAlertController), !(presenter is UIImagePickerController) else {
+                completionHandler(false)
+                return
+            }
+            let alert = UIAlertController(title: parent.url.host, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
+            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+            presenter.present(alert, animated: true)
+        }
+
+        func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                     initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                     decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+            let expected = parent.url
+            let defaultPort = expected.scheme == "https" ? 443 : 80
+            let sameOrigin = origin.protocol == expected.scheme && origin.host == expected.host &&
+                (origin.port == 0 ? defaultPort : origin.port) == (expected.port ?? defaultPort)
+            decisionHandler(sameOrigin && paired(frame.request.url) ? .prompt : .deny)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if parent.classic { timeout?.cancel() }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if (error as NSError).code != NSURLErrorCancelled { fail() }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail() }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail() }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard !stopped, !parent.classic, message.frameInfo.isMainFrame, paired(message.frameInfo.request.url),
+                  let payload = message.body as? [String: Any] else { return }
+            if payload["event"] as? String == "haptic" {
+                MeniscusHaptics.shared.keyTap()
+                return
+            }
+            if case .terminal = parent.route, let pane = payload["pane"] as? String {
+                timeout?.cancel()
+                if pane.isEmpty { parent.onExit() } else { parent.onPane(pane) }
+                return
+            }
+            guard payload["surface"] as? String == parent.route.surface else { return }
+            switch payload["event"] as? String {
+            case "ready", "state":
+                timeout?.cancel()
+                parent.onImmersive(payload["streaming"] as? Bool == true || payload["terminal"] as? Bool == true)
+            case "exit": parent.onExit()
+            case "created":
+                if case .new = parent.route { parent.onPane(payload["pane"] as? String ?? "") }
+            default: break
+            }
+        }
+    }
+}

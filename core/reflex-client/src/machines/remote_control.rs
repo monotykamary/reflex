@@ -1,5 +1,5 @@
 //! Formally verified Nimvo × Meniscus remote control, gesture, 350ms drag-lock,
-//! 5-posture foldable, zoom scrubber + Fit, 3-capsule hotbar, Mac Mic, and live
+//! 5-posture foldable, pinch zoom + Fit, 3-capsule hotbar, Mac Mic, and live
 //! dictation overlay state machine (`docs/mobile-nimvo-ux-spec.md` Sections 4–6).
 //!
 //! Encodings:
@@ -14,8 +14,7 @@
 //!   are strictly mutually exclusive.
 //! - 350ms Long-Press Drag Lock (`drag_locked`) only engages when `hold_ms >= 350` in a trackpad mode
 //!   (`pointer_mode <= 1`) with no active dictation or zoom gesture, and releases cleanly on tap/Fit/mode change.
-//! - Zoom scrubber is visible iff `zoom_pct > 100` (clamped `100..=400`), and `Fit` always resets
-//!   `zoom_pct == 100`, clears `zoom_scrubber_visible`, clears `zoom_pan_active`, and releases `drag_locked`.
+//! - Zoom stays within 100–400%. Fit resets zoom to 100% and releases pan and drag lock.
 //! - 3-capsule hotbar pinning enforces `hotbar_pinned => hotbar_state == 2`; hiding/collapsing respects pin.
 //! - On-device dictation always takes priority over live Mac Mic passthrough (`!(dictation > 0 && mac_mic_live)`).
 //! - Posture transitions preserve active dictation cleanly without losing state.
@@ -32,7 +31,7 @@ pub enum ControlEvent {
     PostureUnfoldedFlat = 5,
     PostureRegularPortrait = 6,
     PostureExternalInput = 7,
-    PinchOrScrubZoom = 8,
+    PinchZoom = 8,
     Fit = 9,
     BeginTrackpadGesture = 10,
     LongPressDragLock = 11,
@@ -64,7 +63,6 @@ gdp_rule! {
             pointer_mode: Nat = 0,
             posture: Nat = 3,
             zoom_pct: Nat = 100,
-            zoom_scrubber_visible: Bool = false,
             drag_locked: Bool = false,
             hotbar_state: Nat = 2,
             hotbar_pinned: Bool = false,
@@ -78,7 +76,7 @@ gdp_rule! {
         }
         flags {
             no_gesture = !trackpad_active && !direct_active && !zoom_pan_active && !dictation_active;
-            can_zoom = event == ControlEvent::PinchOrScrubZoom && dictation == 0;
+            can_zoom = event == ControlEvent::PinchZoom && dictation == 0;
             can_begin_trackpad = event == ControlEvent::BeginTrackpadGesture
                 && dictation == 0
                 && pointer_mode <= 1
@@ -165,13 +163,6 @@ gdp_rule! {
                 }
             } else {
                 zoom_pct
-            };
-            zoom_scrubber_visible = if event == ControlEvent::Fit {
-                false
-            } else if can_zoom {
-                target_zoom > 100
-            } else {
-                zoom_scrubber_visible
             };
             drag_locked = if clear_pointer_gestures {
                 false
@@ -264,12 +255,6 @@ gdp_rule! {
         law valid_commit("last_dictation_commit stays in 0..=3") { last_dictation_commit <= 3 }
         law zoom_min("zoom factor is at least 100%") { zoom_pct >= 100 }
         law zoom_max("zoom factor is at most 400%") { zoom_pct <= 400 }
-        law scrubber_implies_zoomed("Zoom Scrubber bar visible implies zoom_pct > 100") {
-            zoom_scrubber_visible => (zoom_pct > 100)
-        }
-        law zoomed_implies_scrubber("zoom_pct > 100 implies Zoom Scrubber bar visible") {
-            (zoom_pct > 100) => zoom_scrubber_visible
-        }
         law pinned_hotbar_expanded("a pinned 3-capsule hotbar is always fully expanded") {
             hotbar_pinned => (hotbar_state == 2)
         }
@@ -315,9 +300,9 @@ gdp_rule! {
         law zoom_pan_matches_zoom("zoom-pan gesture requires zoom_pct > 100") {
             zoom_pan_active => (zoom_pct > 100)
         }
-        step_law fit_resets_zoom("Fit always resets zoom to 100% and hides zoom scrubber") {
+        step_law fit_resets_zoom("Fit always resets zoom to 100%") {
             when { event == ControlEvent::Fit }
-            then { after.zoom_pct == 100 && !after.zoom_scrubber_visible }
+            then { after.zoom_pct == 100 }
         }
         step_law fit_clears_gestures("Fit clears drag-lock and all pointer/pan gestures") {
             when { event == ControlEvent::Fit }

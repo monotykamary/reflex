@@ -25,9 +25,17 @@ async fn relay(cfg: &Config, m: &Value) -> Option<(u16, String)> {
     }
     Some((port.parse().ok()?, token.into()))
 }
-async fn diagnostics(stderr: tokio::process::ChildStderr, state: Arc<Mutex<Value>>) {
+async fn diagnostics(
+    stderr: tokio::process::ChildStderr,
+    state: Arc<Mutex<Value>>,
+    modes: viewer::ModeList,
+) {
     let mut lines = BufReader::new(stderr).lines();
     while let Ok(Some(line)) = lines.next_line().await {
+        if let Some(list) = viewer::modes(&line) {
+            modes.send_replace(list);
+            continue;
+        }
         let mut d = state.lock().await;
         let s = line.to_ascii_lowercase();
         if s.contains("accessibility") {
@@ -42,6 +50,8 @@ async fn diagnostics(stderr: tokio::process::ChildStderr, state: Arc<Mutex<Value
         }
         if s.contains("voxl_err:not_installed") {
             d["error"] = json!("voxl is not installed")
+        } else if s.contains("voxl_err:viewer_display") {
+            d["error"] = json!("Cannot connect the configured BetterDisplay virtual screen. Open BetterDisplay and check the screen and CLI settings.")
         } else if s.contains("screen recording")
             && (s.contains("missing") || s.contains("denied") || s.contains("permission"))
         {
@@ -112,7 +122,12 @@ pub(super) async fn launch(
         .stderr(Stdio::piped())
         .spawn()?;
     let diag = Arc::new(Mutex::new(json!({})));
-    tokio::spawn(diagnostics(proc.stderr.take().unwrap(), diag.clone()));
+    let display_modes = tokio::sync::watch::channel(Vec::new()).0;
+    tokio::spawn(diagnostics(
+        proc.stderr.take().unwrap(),
+        diag.clone(),
+        display_modes.clone(),
+    ));
     if relay.is_none() {
         proc.stdin
             .as_mut()
@@ -188,6 +203,7 @@ pub(super) async fn launch(
             machine: m.clone(),
             life,
             diagnostics: diag,
+            display_modes,
             mic: Mutex::default(),
             mic_owner: AtomicU64::default(),
             camera_owner: AtomicU64::default(),

@@ -32,6 +32,26 @@ bun test tests/mobile-voxl.test.ts
 
 The smoke test uses a mobile viewport, serves the built assets and intercepts API and WebSocket traffic. It does not require a paired Mac.
 
+## Embedded terminal
+
+Native hosts install the paired origin's HttpOnly `reflex_session` cookie and load `/#terminal/<encoded-pane>`. Encode the entire pane identifier with `encodeURIComponent`, including any slashes. Changing the fragment switches panes. The embedded view opens in observer mode and skips the normal tab bar, composer, feed and desktop requests.
+
+An optional `terminalPrefs` query parameter before the fragment carries URL-encoded JSON. The fields are `appearance`, `theme`, `stream` (auto, single, bytes or raw), `font` (number), `scale` (keyboard height), and the booleans `observer`, `echo`, `haptics`, `preview`, `repeat`, `flicks`, `uppercase` and `dynamicZones`. These preferences live in memory for this document. Keep credentials out of the URL.
+
+The first pane notification signals that the web terminal opened. Subsequent notifications identify the new pane, with an empty pane on close. iOS receives `{pane}` through `webkit.messageHandlers.reflexTerminal`. Android receives the JSON string through `ReflexTerminal.postMessage`. Hardware keyboard input can use `window.reflexTerminalInput(text)`, which returns false when the terminal cannot accept the event.
+
+## Embedded Feed, Desktops and session creation
+
+The same paired cookie and optional `terminalPrefs` apply to these native WebView routes.
+
+| Route | Behavior |
+| --- | --- |
+| `/?reflexHost=feed#feed` | Opens author terminals in place. Saves the active post, slide, reply text, attachment paths and pinned comment times in the paired origin's WebView storage. |
+| `/?reflexHost=desktops#desktops` | Opens Stream and Watch in a same-origin iframe. The host can pass hardware keys to the parent. Android's Share this phone link uses `reflex-app://phone`. |
+| `/?reflexHost=new` | Shows New Session and Resume Recent. The optional `profile` query parameter selects a configured harness such as `codex[work]`. |
+
+The host calls `window.reflexHostBack()` to unwind overlays and sessions. The main frame posts `{surface, event, streaming, terminal}` over the terminal bridge. The host can update its navigation on `ready` or `state`, dismiss on `exit`, and select the returned `pane` on `created`. A queued launch waits for the matching receipt. Clear site storage on sign-out or pairing changes.
+
 ## Ownership
 
 React hydrates the shell and renders each route inside `#shell`. Page snapshots drive the agent list, filters, keyed feed cards and media, desktop controls, pairing and settings. Motion handles the settings entrance and respects reduced motion. The browser sanitizes formatted HTML fragments such as feed replies before rendering them.

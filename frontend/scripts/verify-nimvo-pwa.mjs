@@ -417,7 +417,7 @@ try {
   })
 
   // -------------------------------------------------------------------------
-  // 3. iPhone Duo Unfolded Flat Landscape (1132 x 800): 3-Capsule Liquid Glass Hotbar + Zoom Scrubber + Agent Bead Peek + Collapse
+  // 3. iPhone Duo Unfolded Flat Landscape (1132 x 800): 3-Capsule Liquid Glass Hotbar + Agent Bead Peek + Collapse
   // -------------------------------------------------------------------------
   await recordScenario('03-duo-landscape', {width: 1132, height: 800}, {isMobile: false}, async (page) => {
     await page.goto('https://reflex.test/desktop/mac-studio/?nimvo=1')
@@ -429,7 +429,7 @@ try {
     await page.waitForTimeout(400)
     await page.screenshot({path: join(OUT_DIR, '07-duo-landscape-3capsule-hotbar.png')})
 
-    // Zoom scrubber to 2.5x + open Meniscus Agent Peek/Ask floating glass sheet
+    // Zoom to 2.5x + open Meniscus Agent Peek/Ask floating glass sheet
     await page.evaluate(() => {
       window.__reflexOverlayApi.setZoom(2.5)
       window.__reflexOverlayApi.openPeek(false)
@@ -438,7 +438,7 @@ try {
     await page.screenshot({path: join(OUT_DIR, '08-duo-landscape-zoom-and-peek.png')})
 
     // Reset zoom to 100% Fit, activate orange live Mac Mic banner, collapse hotbar to slim edge pill
-    await page.locator('#rx-zoom-fit').click()
+    await page.evaluate(() => window.__reflexOverlayApi.setZoom(1))
     await page.waitForTimeout(250)
     await page.evaluate(() => {
       window.__reflexOverlayApi.closePopovers()

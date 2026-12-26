@@ -1,3 +1,4 @@
+import WebKit
 import Foundation
 import ReflexShared
 import Security
@@ -127,8 +128,41 @@ public enum TerminalStreamMode: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 public final class ReflexMobileStore: ObservableObject {
     @Published public var selectedTab: MobileTab = .agents
-    @Published public var isDemoMode: Bool
+    #if DEBUG
+    var feedSession = FeedSession()
+    #endif
+    // A pairing owns its WebKit preferences (keyboard shortcuts and drafts).
+    // A new pairing never reuses a prior Mac's storage, even at the same URL.
+    private static let webStoreKey = "reflex.webStore"
+    private(set) lazy var webDataStore: WKWebsiteDataStore = {
+        guard !serverURLString.isEmpty, !isDemoMode else { return .nonPersistent() }
+        let saved = UserDefaults.standard.string(forKey: Self.webStoreKey).flatMap(UUID.init(uuidString:))
+        let id = saved ?? UUID()
+        UserDefaults.standard.set(id.uuidString, forKey: Self.webStoreKey)
+        return WKWebsiteDataStore(forIdentifier: id)
+    }()
+
+    private func resetWebSession(pairing: Bool) {
+        let previous = webDataStore
+        if pairing {
+            let id = UUID()
+            UserDefaults.standard.set(id.uuidString, forKey: Self.webStoreKey)
+            webDataStore = WKWebsiteDataStore(forIdentifier: id)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.webStoreKey)
+            webDataStore = .nonPersistent()
+        }
+        // WebKit can still have a view attached until SwiftUI dismantles it.
+        if let id = previous.identifier {
+            previous.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
+                WKWebsiteDataStore.remove(forIdentifier: id) { _ in }
+            }
+        }
+    }
+
+    @Published public private(set) var isDemoMode: Bool
     @Published public private(set) var connected: Bool = false
+    @Published public private(set) var connecting = false
     @Published public private(set) var transportBackend: ReflexCoreTransportBackend = .offlineDemo
     @Published public private(set) var rustCoreReport: ReflexRustSelfTestReport
 
@@ -154,7 +188,7 @@ public final class ReflexMobileStore: ObservableObject {
     @Published public var activeDesktopReadOnly: Bool = false
     @Published public var desktopLaunchError: String? = nil
     @Published public var peekItem: ItemInfo? = nil
-    @Published public var showAskSheet: Bool = false
+    var askDraft = AskDraft()
     @Published public var showPairingSheet: Bool = false
 
     @Published public var appearanceMode: AppAppearanceMode = {
@@ -216,7 +250,7 @@ public final class ReflexMobileStore: ObservableObject {
         }
     }
 
-    @Published public var decisionImagesAvailable: Bool = true
+    @Published public private(set) var decisionImagesAvailable = false
 
     @Published public var terminalStreamMode: TerminalStreamMode = {
         let raw = UserDefaults.standard.string(forKey: "reflex.stream") ?? TerminalStreamMode.auto.rawValue
@@ -281,10 +315,16 @@ public final class ReflexMobileStore: ObservableObject {
         } else if let host = URL(string: savedURL)?.host, !host.isEmpty {
             self.serverName = host
         }
+        #if DEBUG
         self.isDemoMode = demoMode
+        #else
+        self.isDemoMode = false
+        #endif
 
         if isDemoMode {
+            #if DEBUG
             loadDemoFixtures()
+            #endif
         } else if !savedURL.isEmpty {
             connectConfiguredServer()
         } else {
@@ -318,7 +358,9 @@ public final class ReflexMobileStore: ObservableObject {
         return state.railAgents.first { $0.pane == pane } ?? state.railAgents.first
     }
 
+    #if DEBUG
     public func loadDemoFixtures() {
+        decisionImagesAvailable = true
         stopSync()
         isDemoMode = true
         connected = true
@@ -334,7 +376,17 @@ public final class ReflexMobileStore: ObservableObject {
         selectedAgentPane = DemoFixtures.agents.first?.pane
     }
 
+    #endif
+
     public func configureServer(url: URL, token: String, name: String? = nil) {
+        #if DEBUG
+        feedSession = FeedSession()
+        #endif
+        decisionImagesAvailable = false
+        resetWebSession(pairing: true)
+        askDraft = AskDraft()
+        desktopSettings = nil
+        desktopSettingsArgs = []
         serverURLString = url.absoluteString
         serverToken = token
         if let name, !name.isEmpty {
@@ -350,6 +402,14 @@ public final class ReflexMobileStore: ObservableObject {
     }
 
     public func unpair() {
+        #if DEBUG
+        feedSession = FeedSession()
+        #endif
+        decisionImagesAvailable = false
+        resetWebSession(pairing: false)
+        askDraft = AskDraft()
+        desktopSettings = nil
+        desktopSettingsArgs = []
         stopSync()
         isDemoMode = false
         connected = false
@@ -400,6 +460,7 @@ public final class ReflexMobileStore: ObservableObject {
             return
         }
         isDemoMode = false
+        connecting = true
         let cfg = ReflexCoreConfig(baseURL: url, token: serverToken, machineName: serverName, tailscaleHost: url.host)
         let t = ReflexCoreBridge.makeTransport(config: cfg)
         transport = t
@@ -432,7 +493,15 @@ public final class ReflexMobileStore: ObservableObject {
         }
 
         pollTask = Task { [weak self] in
+            var refreshRouting = Date.distantPast
             while !Task.isCancelled {
+                if Date() >= refreshRouting, let client = self?.makeDirectAPIClient() {
+                    struct Config: Decodable { let ok: Bool; let decisionImages: Bool }
+                    let config = try? await client.get("/api/config", as: Config.self)
+                    guard !Task.isCancelled else { return }
+                    self?.decisionImagesAvailable = config?.ok == true && config?.decisionImages == true
+                    refreshRouting = Date().addingTimeInterval(60)
+                }
                 await self?.refreshAll()
                 try? await Task.sleep(for: .seconds(4))
             }
@@ -440,6 +509,7 @@ public final class ReflexMobileStore: ObservableObject {
     }
 
     public func stopSync() {
+        connecting = false
         wsTask?.cancel()
         wsTask = nil
         pollTask?.cancel()
@@ -456,6 +526,8 @@ public final class ReflexMobileStore: ObservableObject {
             let next = try await transport.fetchState()
             await applyLiveState(next)
         } catch {
+            guard !Task.isCancelled else { return }
+            connecting = false
             connected = false
         }
         if var snap = await transport.fetchFeed(project: nil) {
@@ -488,6 +560,8 @@ public final class ReflexMobileStore: ObservableObject {
             }
         }
     }
+
+    static let resizeHint = "Use the closest available display mode. Portrait requires a portrait mode on the Mac. Changing this setting can restart the stream."
 
     public func updateDesktopSettings(_ patch: [String: Any]) async {
         if isDemoMode {
@@ -604,7 +678,7 @@ public final class ReflexMobileStore: ObservableObject {
         }
     }
 
-    private func makeDirectAPIClient() -> ReflexAPIClient? {
+    func makeDirectAPIClient() -> ReflexAPIClient? {
         guard !isDemoMode, let url = URL(string: serverURLString), !serverURLString.isEmpty else { return nil }
         return ReflexAPIClient(base: url, token: serverToken)
     }
@@ -695,6 +769,7 @@ public final class ReflexMobileStore: ObservableObject {
     }
 
     private func applyLiveState(_ next: StateInfo) async {
+        connecting = false
         connected = true
         if !next.sameContent(as: state) {
             state = next
@@ -841,6 +916,40 @@ public final class ReflexMobileStore: ObservableObject {
         }
     }
 
+    #if DEBUG
+    func liveAuthor(of post: FeedPostInfo) -> AgentInfo? {
+        if let author = state.agents.first(where: { $0.pane == post.authorPane }) { return author }
+        guard let id = post.authorSession, !id.isEmpty else { return nil }
+        let machine = post.machine.isEmpty ? PaneAddress.machine(of: post.authorPane) : post.machine
+        return state.agents.first {
+            $0.machine == machine && !$0.session.isEmpty &&
+                ($0.session == id || $0.session.hasSuffix("_" + id + ".jsonl") || id.hasSuffix("_" + $0.session + ".jsonl"))
+        }
+    }
+
+    func canResumeAuthor(of post: FeedPostInfo) -> Bool {
+        if isDemoMode { return stopped.contains { $0.pane == post.authorPane } }
+        let kind = post.authorKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return !post.cwd.isEmpty && HarnessCapabilities.feedResume.contains(kind)
+            && (kind != "amp" || !(post.authorSession ?? "").isEmpty)
+    }
+
+    func resumeAuthor(of post: FeedPostInfo) async -> String? {
+        if isDemoMode {
+            guard let session = stopped.first(where: { $0.pane == post.authorPane }) else { return nil }
+            resumeStopped(session)
+            return session.pane
+        }
+        let session = feedSession
+        guard let client = makeDirectAPIClient(), let transport,
+              let result = await client.feedOpen(id: post.id), result.ok,
+              let pane = result.pane, !pane.isEmpty else { return nil }
+        let next = try? await transport.fetchState()
+        guard session === feedSession else { return nil }
+        if let next { await applyLiveState(next) }
+        return state.agents.contains(where: { $0.pane == pane }) ? pane : nil
+    }
+
     public func replyToFeed(post: FeedPostInfo, body: String, choiceKey: String? = nil, resolve: Bool = false) {
         MeniscusHaptics.shared.dictationCommit()
         let reply = FeedReplyInfo(
@@ -874,6 +983,8 @@ public final class ReflexMobileStore: ObservableObject {
         }
     }
 
+    #endif
+
     public func launchDesktop(_ desktop: DesktopInfo, readOnly: Bool = false) {
         MeniscusHaptics.shared.modifierToggle()
         activeDesktop = desktop
@@ -884,70 +995,8 @@ public final class ReflexMobileStore: ObservableObject {
             return
         }
 
-        // Resolve immediate known URL if already live so stage renders without delay
-        if let existing = resolveDesktopStreamURL(desktop.directUrl ?? desktop.url, machine: desktop.id, readOnly: readOnly) {
-            activeDesktopURL = existing
-        } else {
-            activeDesktopURL = nil
-        }
-
-        startingDesktopIDs.insert(desktop.id)
-        Task {
-            defer { startingDesktopIDs.remove(desktop.id) }
-            if !readOnly && desktop.id != "this-mac",
-               let launch = await transport?.desktopLaunch(machine: desktop.id),
-               let raw = launch.url ?? launch.cleanUrl,
-               let resolved = resolveDesktopStreamURL(raw, machine: desktop.id, readOnly: readOnly) {
-                activeDesktopURL = resolved
-                await refreshDesktops(quiet: true)
-                return
-            }
-
-            if let client = makeDirectAPIClient() {
-                let req = client.request("/api/desktops/start", body: ["machine": desktop.id, "readOnly": readOnly], timeout: 12)
-                if let (data, _) = try? await URLSession.shared.data(for: req),
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    if (json["ok"] as? Bool) == true {
-                        let rawURL = (json["url"] as? String) ?? (json["cleanUrl"] as? String) ?? desktop.directUrl ?? desktop.url ?? "/desktop/\(desktop.id)/"
-                        if let resolved = resolveDesktopStreamURL(rawURL, machine: desktop.id, readOnly: readOnly) {
-                            activeDesktopURL = resolved
-                            await refreshDesktops(quiet: true)
-                            return
-                        }
-                    } else if let err = json["error"] as? String {
-                        desktopLaunchError = err
-                    }
-                }
-            }
-
-            if activeDesktopURL == nil {
-                if let fallback = resolveDesktopStreamURL(desktop.directUrl ?? desktop.url ?? "/desktop/\(desktop.id)/", machine: desktop.id, readOnly: readOnly) {
-                    activeDesktopURL = fallback
-                } else {
-                    desktopLaunchError = "Could not start desktop stream for \(desktop.name)."
-                }
-            }
-        }
-    }
-
-    private func resolveDesktopStreamURL(_ raw: String?, machine: String, readOnly: Bool) -> URL? {
-        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let base = URL(string: serverURLString)
-        guard var comps = URLComponents(string: raw) ?? base.flatMap({ URLComponents(url: URL(string: raw, relativeTo: $0)!, resolvingAgainstBaseURL: true) }) else {
-            return nil
-        }
-        if comps.scheme == nil, let base {
-            if let combined = URL(string: raw, relativeTo: base)?.absoluteURL,
-               let resolved = URLComponents(url: combined, resolvingAgainstBaseURL: true) {
-                comps = resolved
-            }
-        }
-        var items = comps.queryItems ?? []
-        if readOnly && !items.contains(where: { $0.name == "ro" }) {
-            items.append(URLQueryItem(name: "ro", value: "1"))
-        }
-        if !items.isEmpty { comps.queryItems = items }
-        return comps.url
+        activeDesktop = nil
+        selectedTab = .desktops
     }
 
     public func exitDesktop() {
@@ -969,76 +1018,43 @@ public final class ReflexMobileStore: ObservableObject {
         )
     }
 
-    public func fetchCandidates(
+    func fetchCandidates(
         text: String,
         harness: String? = nil,
         machine: String? = nil,
         images: [String] = []
-    ) async -> CandidatesResponse? {
+    ) async -> AskRanking? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if isDemoMode {
             let lower = trimmed.lowercased()
-            let ranked: [RankedInfo] = state.railAgents.enumerated().map { idx, ag in
+            let ranked: [AskRanking.Choice] = state.railAgents.enumerated().map { idx, ag in
                 let hay = "\(ag.title) \(ag.name) \(ag.kind) \(ag.cwd) \(ag.machine)".lowercased()
                 let tokens = lower.split(separator: " ").map(String.init)
                 let hits = tokens.filter { hay.contains($0) }.count
                 let pct = min(98, max(54, 72 + hits * 11 - idx * 4))
-                return RankedInfo(
+                return AskRanking.Choice(
                     bp: pct * 100,
                     label: ag.title.isEmpty ? ag.name : ag.title,
-                    action: ActionInfo(type: "send", pane: ag.pane, cwd: ag.cwd, kind: ag.kind)
+                    action: AskRanking.Action(type: "send", pane: ag.pane, cwd: ag.cwd, kind: ag.kind)
                 )
             }.sorted { $0.bp > $1.bp }
-            return CandidatesResponse(ok: true, ms: 42, threshold: 7000, harness: harness, decision: nil, ranked: ranked, error: nil)
+            return AskRanking(ok: true, ranked: ranked)
         }
         guard let client = makeDirectAPIClient() else { return nil }
-        let sendImages = (useAskImages && decisionImagesAvailable) ? Array(images.prefix(4)) : []
-        return try? await client.candidatesWithMemory(
-            trimmed,
-            harness: harness,
-            machine: (machine == nil || machine == ".") ? nil : machine,
-            images: sendImages,
-            memory: ""
-        )
-    }
-
-    public func sendAskPrompt(
-        _ prompt: String,
-        harness: String = "claude[tom]",
-        machine: String? = nil,
-        targetPane: String? = nil,
-        images: [String] = []
-    ) async -> String {
-        MeniscusHaptics.shared.dictationCommit()
-        let prefixedPrompt: String = {
-            if let machine, !machine.isEmpty, machine != ".", !prompt.contains("@\(machine)") {
-                return "@\(machine) \(prompt)"
-            }
-            return prompt
-        }()
-        if isDemoMode {
-            let target = targetPane.flatMap { id in state.agents.first { $0.pane == id } } ?? state.agents.first
-            let label = target?.label ?? "\(harness) · reflex"
-            let imgNote = images.isEmpty ? "" : " (+\(images.count) img)"
-            state.receipts.insert(
-                ReceiptInfo(id: Int.random(in: 1000...9999), label: label, ok: true, detail: "Routed\(imgNote): \(prefixedPrompt.prefix(44))", at: Int(Date().timeIntervalSince1970 * 1000)),
-                at: 0
-            )
-            return "Routed to \(label)\(imgNote)"
+        var body: [String: Any] = ["text": trimmed, "memory": ""]
+        if let machine { body["machine"] = machine }
+        if let harness {
+            let spec = ProfileSpec.split(harness)
+            body["harness"] = spec.kind
+            body["profile"] = spec.profile
         }
-        guard let transport else { return "Not connected" }
-        do {
-            if let pane = targetPane {
-                let p = try await transport.send(pane: pane, text: prefixedPrompt, label: prefixedPrompt)
-                return "Sent: \(p.label)"
-            } else {
-                let r = try await transport.route(text: prefixedPrompt, dry: false)
-                return r.route?.label ?? "Dispatched"
-            }
-        } catch {
-            return "Error: \(error.localizedDescription)"
+        if useAskImages && decisionImagesAvailable {
+            // reflexd accepts raw JPEG base64, up to 512 KiB per preview.
+            let previews = images.prefix(4).filter { $0.hasPrefix("/9j/") && $0.utf8.count <= 524_288 }
+            if !previews.isEmpty { body["images"] = previews }
         }
+        return try? await client.post("/api/candidates", body, as: AskRanking.self)
     }
 
     public func resumeStopped(_ info: StoppedInfo) {

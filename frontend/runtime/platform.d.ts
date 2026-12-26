@@ -8,15 +8,28 @@ interface Navigator {
   virtualKeyboard?: {show(): void}
   keyboard?: {lock(keys?: string[]): Promise<void>; unlock(): void}
 }
+interface HTMLVideoElement {
+  webkitExitFullscreen?(): void
+}
 interface Document {
   webkitFullscreenElement?: Element
 }
+type NativeSurfaceEvent = {event: 'haptic'} | {pane: string} | {
+  surface: 'feed' | 'desktops' | 'new'
+  event: 'ready' | 'state' | 'exit' | 'created'
+  streaming: boolean
+  terminal: boolean
+  pane?: string
+}
 interface Window {
+  reflexHostBack?: () => void
+  reflexStreamBack?: () => boolean
   Terminal: typeof import('@xterm/xterm').Terminal
   FitAddon: {FitAddon: new () => import('@xterm/addon-fit').FitAddon}
   Unicode11Addon: {Unicode11Addon: new () => import('@xterm/addon-unicode11').Unicode11Addon}
   WebglAddon: {WebglAddon: new () => import('@xterm/addon-webgl').WebglAddon}
-  ReflexTerminal: new (options: TerminalOptions) => TerminalController
+  ReflexTerminalController: new (options: TerminalOptions) => TerminalController
+  ReflexTerminal?: Window['ReflexTerminalController'] | {postMessage(data: string): void}
   ReflexOptimisticEcho: {
     OptimisticEcho: new (options: EchoOptions) => EchoController
     findTuiEditorRange(screen: EchoScreen): {top: number; bottom: number} | null
@@ -24,17 +37,23 @@ interface Window {
     isSingleCellPrintable(ch: string): boolean
     constants: Record<string, number>
   }
+  reflexTerminalInput?: (text: string) => boolean
   reflexStreamStats?: () => unknown
   __reflexVoxlOverlay?: boolean
   __reflexShowStats?: boolean
   __reflexNativeFullscreen?: (enabled: boolean, captured: boolean) => void
+  __reflexNativeCanCapture?: (x: number, y: number) => boolean
+  __reflexNativeCapture?: (state: 'captured' | 'released' | 'unavailable') => void
   __reflexNativeKey?: (
     type: string,
     key: string,
     code: string,
     mods: Partial<Record<'ctrl' | 'meta' | 'shift' | 'alt' | 'repeat', boolean>>,
   ) => void
-  webkit?: {messageHandlers: {reflexNative?: {postMessage(data: unknown): void}}}
+  webkit?: {messageHandlers: {
+    reflexNative?: {postMessage(data: unknown): void}
+    reflexTerminal?: {postMessage(data: NativeSurfaceEvent): void}
+  }}
   voxlStats?: {fps: number; kbps: number; decodeMs: number; pipeMs: number; codec: string; queue: number}
   viewport?: {segments?: DOMRect[]}
   ReflexKeyboard?: {

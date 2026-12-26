@@ -1,6 +1,6 @@
 # Reflex Mobile UX & Visual Specification: Meniscus × Nimvo
 
-> **Status:** Implementation-grade specification for Reflex Option A (Native iOS / iPadOS / iPhone Duo, Native Android / Foldables, and Web PWA parity).
+> The platform-specific rendering proposals below describe the original design. See the [mobile workspace](../mobile/README.md) for current ownership. Both apps load the web terminal, KeyDeck and streaming controls from the paired Mac.
 > **Design Lineage:** Unifies Reflex's **Meniscus** visual language ([docs/design.md](design.md), [Design.swift](../app/Sources/Reflex/Design.swift)) with the tactile, playful mobile remote-Mac ergonomics pioneered by **Nimvo** (`nimvo.cwb.sh`).
 > **Scope:** Playful Mac virtual keyboard (`KeyDeck`), Live Dictation & Frontmost-App Action Strip, Floating 3-Capsule Liquid Glass Bottom Hotbar, Top-Right Status HUD, Trackpad / Screen-as-Trackpad / Touch Gesture Choreography, Foldable 3-Posture Transitions (iPhone Duo & Android Foldables), and Web PWA Alignment.
 
@@ -69,7 +69,7 @@ All mobile surfaces extend the canonical tokens in [app/Sources/Reflex/Design.sw
 | **1 — Deck Shell** | Keyboard tray, Trackpad deck, Modal bottom sheets | `deck.shell` + `blur(32px) saturate(160%)` | Top `1px glass.rimTop`, outer `1px glass.rim`, `0 -8px 32px rgba(0,0,0,0.35)` |
 | **2 — Recessed Well** | Inner keycap housing, Trackpad well, Scroll-wheel trough | `deck.keywell` (inset shadow) | `1px deck.keywellRim`, `inset 0 1px 4px rgba(0,0,0,0.28)` |
 | **3 — Keycap / Tile** | Individual Mac keys, Shortcut builder keys | `key.fill` / `key.modFill` | `0.75px key.rim`, `inset 0 0.75px 0 rgba(255,255,255,0.12)`, `0 1px 1.5px rgba(0,0,0,0.28)` |
-| **4 — Floating Liquid Glass** | 3-capsule hotbar, Dictation pill, App-shortcut capsule, Zoom ruler, Top-right HUD, Drag-lock badge, Biometric unlock card | Native iOS 26 `glassEffect(.regular)` inside `GlassEffectContainer(spacing: 10)` / Android `RenderEffect` / PWA `backdrop-filter: blur(28px) saturate(180%)` | Specular rim `1px glass.rim` + `inset 0 0.5px 0 glass.rimTop`, `0 10px 30px rgba(0,0,0,0.38)` |
+| **4 — Floating Liquid Glass** | 3-capsule hotbar, Dictation pill, App-shortcut capsule, Top-right HUD, Drag-lock badge, Biometric unlock card | Native iOS 26 `glassEffect(.regular)` inside `GlassEffectContainer(spacing: 10)` / Android `RenderEffect` / PWA `backdrop-filter: blur(28px) saturate(180%)` | Specular rim `1px glass.rim` + `inset 0 0.5px 0 glass.rimTop`, `0 10px 30px rgba(0,0,0,0.38)` |
 
 ### 2.3 Typography Tokens
 
@@ -110,7 +110,6 @@ All mobile surfaces extend the canonical tokens in [app/Sources/Reflex/Design.sw
 | **Dictation start / commit** | `Motion.swap` `(0.23, 1, 0.32, 1)` | `200ms` | Live dictation pill surfaces with `SurfaceFX(opacity: 0, scale: 0.96, y: 6, blur: 4)` above tray; App-Shortcut Capsule compresses horizontally while Dictation Commit Capsule (`× ↵ ✓`) expands from trailing edge. Commit dissolves pill with `160ms` exit blur. | Start: `.soft` · Commit `✓`/`↵`: `UINotificationFeedbackGenerator(.success)` · Cancel `×`: `.light` |
 | **Hotbar collapse / expand** | `Motion.spring` (`bounce: 0`) | `280ms` | 3 capsules converge smoothly into single centered grabber pill (`56×26pt` or `40×5pt` edge pill) via `matchedGeometryEffect` / `glassEffectID`. | `.light` |
 | **Drag-lock engage** | `Motion.enter` `(0.23, 1, 0.32, 1)` | `220ms` | After `350ms` stationary press on trackpad/screen: faint blue outline illuminates pad perimeter + `[🔒 Tap to let go]` pill surfaces at top-center. | Distinct double-tick: `UIImpactFeedbackGenerator(.rigid)` (Android: `LONG_PRESS`) |
-| **Zoom scrubber ticks** | Continuous `1:1` direct manipulation | `0ms` | Camera-style ruler tracks thumb `1:1`; detents at `1.0×`, `1.5×`, `2.0×`, `3.0×`, `4.0×`. | `UISelectionFeedbackGenerator.selectionChanged()` per `0.1×` tick, `.light` at major detents |
 | **Posture fold / unfold** | `Motion.spring` (`bounce: 0`) | `300ms` | Interruptible layout morph between Cover, Clamshell, and Unfolded Flat. Remote virtual-display resolution resize is **debounced `250ms`** after hinge settles to prevent macOS window thrash. | None (physical hinge provides mechanical feedback) |
 | **Biometric unlock card** | `Motion.enter` / `Motion.exit` | `240ms` in / `160ms` out | Slides up over Mac lockscreen with blur-fade; dissolves immediately on unlock. | Biometric system haptic |
 | **Reduced Motion** | `.linear(duration: 0.12)` | `120ms` | Keeps opacity & backlit color state changes; drops translation, scale, blur, and bead breathing. | Unchanged (respects OS haptics toggle) |
@@ -427,18 +426,9 @@ Positioned `max(10pt, safeAreaBottom)` above the bottom edge, centered horizonta
 
 ---
 
-### 4.2 Floating Zoom Scrubber Bar (`hero-tablet-portrait-v1.mp4`)
+### 4.2 Desktop Zoom
 
-Appears automatically `10pt` above the 3-capsule hotbar (or bottom of screen when collapsed) whenever canvas zoom `> 1.02×` or when dragging the edge magnifier:
-
-```
-┌──────────────────────────────────────────────────────────┐   ┌────┐
-│  2.5×  │ │ │ │ │ │ ▮ │ │ │ │ │ │ │ │ │ │ │   [ 100% Fit ]│   │ ⤢  │
-└──────────────────────────────────────────────────────────┘   └────┘
-```
-- **Precision Dial:** Camera-app-style vertical tick marks (`1.0×` to `4.0×`) with haptic selection ticks every `0.1×` and soft magnetic detents at `1.0×`, `1.5×`, `2.0×`, `3.0×`.
-- **`100% Fit` pill:** Single tap smoothly springs back to `1.0×` fit-to-viewport (`Motion.spring`, `280ms`) and auto-hides the zoom bar `600ms` later.
-- **Slim Edge Magnifier:** A quiet `4×44pt` vertical glass pill parked on the right edge of the desktop canvas; dragging vertically zooms smoothly around the live Mac cursor position; double-tap resets to `1.0×`.
+Pinch the desktop canvas to zoom. Keep the canvas unobstructed while zoomed. In the web overlay, the Display & Viewport menu offers `Zoom 2.5×` and `Zoom 100% Fit`.
 
 ---
 
@@ -503,7 +493,7 @@ Dragging macOS windows or selecting text on glass fails if users run out of trac
 - **Auto-Keyboard on Text Field Focus (Outside Fullscreen):** Reuse and extend Reflex's existing I-beam cursor analyzer in [voxl-overlay.ts](../frontend/runtime/voxl-overlay.ts) (`analyzeCursorUrl` + macOS AX focused-element signal from Reflex companion):
   - When tapping a text field on the Mac (and no physical keyboard was used in the last 60s), smoothly swap the lower Trackpad deck to KeyDeck (`Motion.enter`, `240ms`), and automatically return to Trackpad when clicking outside text fields (toggleable in `Settings → Controls → Auto-show keyboard`).
 - **Zoom Interaction Rules:**
-  - Pinch outward on the desktop canvas zooms smoothly (`1.0×`–`4.0×`) anchored at pinch midpoint and surfaces the **Floating Zoom Ruler** (`Fit` button).
+  - Pinch outward on the desktop canvas zooms smoothly (`1.0×`–`4.0×`) anchored at pinch midpoint.
   - Pinching on the **lower Trackpad** sends a native macOS pinch-zoom magnification event to the Mac app under the pointer (e.g., zooming a Figma artboard or Xcode canvas!).
 
 ---
@@ -585,7 +575,7 @@ Before marking any platform implementation complete, verify every item below:
   - [ ] Compact Portrait supports both Nimvo clean typing AND optional Code Keys corner-flicks + dedicated Symbol/Fn layer without obstructing neighboring keys during fast typing bursts.
   - [ ] Clamshell Row 0 media/function strip switches cleanly to `F1–F12` under `fn`; Row 5 renders a true half-height inverted-T arrow cluster (`←`, stacked `↑`/`↓`, `→`).
   - [ ] Long-press drag-lock (`350ms` haptic tick → `[🔒 Tap to let go]` pill + faint blue perimeter outline → lift & multi-swipe drag → tap to drop) works reliably across monitors.
-  - [ ] All 3 pointer modes (Dedicated Trackpad, Screen-as-Trackpad, Direct Touch) plus 2-finger right-click/scroll, 3-finger Mission Control/Spaces, and pinch-to-zoom + Floating Zoom Ruler (`100% Fit`) match Section 5.
+  - [ ] All 3 pointer modes (Dedicated Trackpad, Screen-as-Trackpad, Direct Touch) plus 2-finger right-click/scroll, 3-finger Mission Control/Spaces, and pinch-to-zoom match Section 5.
   - [ ] Dictation flow: floating live transcript pill surfaces above tray, App-Shortcut capsule compresses smoothly, `×` / `↵` / solid-white `✓` actions behave exactly as specified, and long-pressing Mic distinguishes on-device Dictation from orange live `Reflex Microphone` passthrough.
 - [ ] **Foldable & Reflex Integration:**
   - [ ] Folded cover (right-edge machined scroll wheel + big blue mic), 90° clamshell (`14pt` crease dead zone, top display + bottom 6-row keyboard/trackpad), and 7.6" flat unfolded postures transition smoothly (`Motion.spring`, `250ms` debounced virtual-display resize) without dropping the stream or losing active modifiers/dictation.

@@ -5072,7 +5072,7 @@ button.rds-duo-widget-card:active {
 }
 
 /* ==========================================================================
-   Flat 38px 3-Capsule Liquid Glass Bottom Hotbar + Zoom Bar + Mic Banner
+   Flat 38px 3-Capsule Liquid Glass Bottom Hotbar + Mic Banner
    ========================================================================== */
 
 .rds-mic-banner {
@@ -5132,71 +5132,6 @@ button.rds-duo-widget-card:active {
 .rds-wave i:nth-child(3) { height: 8px; animation-delay: 280ms; }
 .rds-wave i:nth-child(4) { height: 13px; animation-delay: 90ms; }
 .rds-wave i:nth-child(5) { height: 6px; animation-delay: 210ms; }
-
-.rds-zoom-bar {
-  position: absolute;
-  bottom: 60px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 46;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  height: 36px;
-  padding: 0 7px 0 13px;
-  border-radius: 999px;
-  background: rgba(22, 25, 34, 0.8);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
-}
-.rds-zoom-val {
-  font-family: var(--rds-round);
-  font-size: 12px;
-  font-weight: 700;
-  color: #fff;
-  min-width: 32px;
-  font-variant-numeric: tabular-nums;
-}
-.rds-zoom-track {
-  position: relative;
-  width: 170px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  cursor: ew-resize;
-  padding: 0 4px;
-}
-.rds-zoom-tick { width: 1.5px; height: 8px; border-radius: 1px; background: rgba(255, 255, 255, 0.34); pointer-events: none; }
-.rds-zoom-tick.is-major { height: 13px; background: rgba(255, 255, 255, 0.68); }
-.rds-zoom-thumb {
-  position: absolute;
-  top: 50%;
-  width: 4px;
-  height: 18px;
-  border-radius: 2px;
-  background: var(--rds-blue);
-  box-shadow: 0 0 12px rgba(92, 140, 255, 0.95);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-.rds-fit-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  color: #fff;
-  white-space: nowrap;
-}
 
 .rds-hotbar-wrap {
   position: absolute;

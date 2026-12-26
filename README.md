@@ -47,7 +47,7 @@ scripts/build-app.sh          # builds the native tools, web assets and build/Re
 open build/Reflex.app
 ```
 
-The build also compiles the [React mobile client](frontend/README.md). Run `cd frontend && bun install --frozen-lockfile && bun run build` for web-only development.
+The build also compiles the [React web client](frontend/README.md). The [React Native workspace](mobile/README.md) ships with the iOS and Android apps. Run `cd frontend && bun install --frozen-lockfile && bun run build` for web-only development.
 
 On first launch, onboarding walks you through installing `herdr-core`, connecting a System 1 provider (optional), picking project roots, and setting up `⌥⌥` and the edge rail. Everything can be revisited anytime in **Settings → Setup**.
 

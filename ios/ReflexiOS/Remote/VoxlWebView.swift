@@ -1,3 +1,4 @@
+#if DEBUG
 import AVFoundation
 import ReflexShared
 import SwiftUI
@@ -495,3 +496,4 @@ public struct DemoMacDesktopCanvas: View {
         return Color(hex: 0xC0CAF5)
     }
 }
+#endif

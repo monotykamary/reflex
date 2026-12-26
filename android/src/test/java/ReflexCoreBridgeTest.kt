@@ -5,7 +5,6 @@ import dev.reflex.phone.ui.MeniscusDarkPalette
 import dev.reflex.phone.ui.MeniscusLightPalette
 import dev.reflex.phone.ui.ReflexNativeCore
 import dev.reflex.phone.ui.RemotePointerEvent
-import dev.reflex.phone.ui.ShortcutSpec
 import dev.reflex.phone.ui.meniscusPaletteFromRust
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,18 +33,13 @@ class ReflexCoreBridgeTest {
         assertTrue(ws.livePrompts.isEmpty())
         assertTrue(ws.inboxUpdates.isEmpty())
         assertTrue(ws.stopped.isEmpty())
-        assertTrue(ws.desktops.isEmpty())
+        assertFalse(ws.desktopRunning)
         assertTrue(ws.profiles.isEmpty())
-        assertTrue(bridge.feed.value.isEmpty())
-        assertTrue(bridge.terminal.value.lines.isEmpty())
-
-        // Adding a custom shortcut updates local workspace state cleanly without crashing
-        bridge.addCustomShortcut(ShortcutSpec("test-1", "git diff", "git diff", listOf("git diff\r")))
-        assertEquals(1, bridge.workspace.value.customShortcuts.size)
+        assertNull(ws.feedOpen)
+        assertNull(ws.selectedPaneId)
 
         // Safe no-ops when unpaired
         bridge.sendRemotePointer(RemotePointerEvent.MoveDelta(0.05f, -0.02f))
-        bridge.detachTerminal()
         bridge.close()
     }
 
@@ -57,14 +51,6 @@ class ReflexCoreBridgeTest {
         assertFalse(light.isDark)
         assertEquals(MeniscusDarkPalette.canvasBg, dark.canvasBg)
         assertEquals(MeniscusLightPalette.canvasBg, light.canvasBg)
-    }
-
-    @Test
-    fun relativeTimeFormatterHandlesSecondsMinutesHoursDays() {
-        assertEquals("just now", DefaultReflexCoreBridge.formatRelativeTime(12_000L))
-        assertEquals("5m ago", DefaultReflexCoreBridge.formatRelativeTime(5 * 60_000L))
-        assertEquals("3h ago", DefaultReflexCoreBridge.formatRelativeTime(3 * 3600_000L))
-        assertEquals("2d ago", DefaultReflexCoreBridge.formatRelativeTime(2 * 86_400_000L))
     }
 
     @Test

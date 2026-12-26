@@ -14,18 +14,15 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.util.Base64
-import android.util.Log
 import android.view.*
 import android.view.ViewGroup.LayoutParams.*
 import android.webkit.*
 import android.widget.*
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ComposeView
 import com.google.zxing.RGBLuminanceSource
 import dev.reflex.phone.ui.DefaultReflexCoreBridge
@@ -42,16 +39,17 @@ import java.util.concurrent.TimeUnit
 
 @Suppress("DEPRECATION")
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val prefs by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
     private val origin get() = prefs.getString("origin", null)
     private var keyFeedback: WebMessagePort? = null
+    private var hostedPage: WebView? = null
     private lateinit var web: WebView
     private lateinit var composeView: ComposeView
     private lateinit var root: FrameLayout
     private val feedPlayer by lazy { FeedPlayer(fullscreen) }
     private lateinit var fullscreen: DesktopFullscreen
-    private val coreBridge by lazy { DefaultReflexCoreBridge(prefs) }
+    private val coreBridge by lazy { DefaultReflexCoreBridge() }
     private val tasks = Executors.newSingleThreadExecutor()
     private val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
@@ -67,14 +65,11 @@ class MainActivity : ComponentActivity() {
     private var sharingHost: String? = null
     private var audio = false
     private var pendingVoiceCallback: ((String) -> Unit)? = null
-    private var pendingImageCallback: ((name: String, dataUrl: String, preview: ImageBitmap?) -> Unit)? = null
+    private var pendingImageCallback: ((name: String, dataUrl: String, preview: String) -> Unit)? = null
 
     // Reactive Compose state mirrored from native Android services & persisted preferences
     private var useLegacyWebView by mutableStateOf(false)
     private var openFeedSignal by mutableIntStateOf(0)
-    private var isSharingState by mutableStateOf(false)
-    private var shareCodeState by mutableStateOf<String?>(null)
-    private var shareJoinedState by mutableStateOf(false)
     private var alertsEnabledState by mutableStateOf(false)
     private var pairedOriginState by mutableStateOf<String?>(null)
     private var accessibilityReadyState by mutableStateOf(false)
@@ -84,9 +79,6 @@ class MainActivity : ComponentActivity() {
     private val refresh = object : Runnable {
         override fun run() {
             val code = MirrorService.code
-            isSharingState = code != null
-            shareCodeState = code
-            shareJoinedState = MirrorService.joined
             accessibilityReadyState = Control.current != null
             if (code != observed || (session != null && MirrorService.joined)) {
                 observed = code
@@ -119,7 +111,6 @@ class MainActivity : ComponentActivity() {
         pairedOriginState = origin
         alertsEnabledState = prefs.getBoolean("alerts", false)
         appPrefsState = loadAppPreferences()
-        coreBridge.setOptimisticEchoEnabled(appPrefsState.optimisticEcho)
         if (intent?.action == AlertService.OPEN_FEED) openFeedSignal++
 
         root = FrameLayout(this)
@@ -135,14 +126,11 @@ class MainActivity : ComponentActivity() {
 
         composeView = ComposeView(this).apply {
             setContent {
-                ReflexWorkspaceApp(
+                if (!useLegacyWebView) ReflexWorkspaceApp(
                     activity = this@MainActivity,
                     bridge = coreBridge,
                     host = NativeHostActions(
                         pairedOrigin = pairedOriginState,
-                        isSharing = isSharingState,
-                        shareCode = shareCodeState,
-                        shareJoined = shareJoinedState,
                         alertsEnabled = alertsEnabledState,
                         accessibilityReady = accessibilityReadyState,
                         openFeedSignal = openFeedSignal,
@@ -150,7 +138,6 @@ class MainActivity : ComponentActivity() {
                         onUpdatePrefs = { next ->
                             appPrefsState = next
                             saveAppPreferences(next)
-                            coreBridge.setOptimisticEchoEnabled(next.optimisticEcho)
                         },
                         onScanPairQr = { startActivityForResult(Intent(this@MainActivity, ScanActivity::class.java), 5) },
                         onOpenQrImage = {
@@ -161,21 +148,31 @@ class MainActivity : ComponentActivity() {
                         },
                         onPastePairLink = { paste() },
                         onSignOut = { signOutMac() },
-                        onScanShareQr = {
-                            if (origin == null) toast("Pair your Mac first to scan a viewer QR.")
-                            else startActivityForResult(Intent(this@MainActivity, ScanActivity::class.java).putExtra("mirror", true), 7)
-                        },
-                        onShareWithPin = {
-                            if (origin == null) toast("Pair your Mac first to share with PIN.")
-                            else options()
-                        },
-                        onStopSharing = { stopService(Intent(this@MainActivity, MirrorService::class.java)) },
                         onToggleAlerts = { toggleAlerts() },
                         onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                         onPickImageForUpload = { callback -> launchImageUploadPicker(callback) },
                         onSwitchToLegacyWebView = { setLegacyWebView(true) },
-                        onStartVoiceDictation = { callback -> launchVoiceDictation(callback) },
-                        desktopWebChromeClient = { createDesktopWebChromeClient() },
+                        webChromeClient = { createDesktopWebChromeClient() },
+                        onPageReady = { page ->
+                            if (trusted(Uri.parse(page.url.orEmpty()))) {
+                                hostedPage = page
+                                connectKeyFeedback(page)
+                                origin?.let { feedPlayer.connect(page, it) }
+                            }
+                        },
+                        onPageClosed = { page ->
+                            if (hostedPage === page) {
+                                hostedPage = null
+                                closeKeyFeedback()
+                                feedPlayer.disconnect()
+                                fullscreen.exit()
+                            }
+                        },
+                        onPhoneMenu = ::menu,
+                        onOpenLink = { uri ->
+                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                                .onFailure { toast("No browser available to open this link.") }
+                        },
                     ),
                 )
             }
@@ -222,6 +219,7 @@ class MainActivity : ComponentActivity() {
         if (MirrorService.code != null) {
             stopService(Intent(this, MirrorService::class.java))
         }
+        origin?.let { WebStorage.getInstance().deleteOrigin(it) }
         prefs.edit().remove("origin").apply()
         val cm = CookieManager.getInstance()
         cm.removeAllCookies {
@@ -238,16 +236,9 @@ class MainActivity : ComponentActivity() {
     }
 
     // Keep recognition scoped to the paired page. No JavascriptInterface in child frames.
-    private open inner class VoiceChrome(private val desktop: Boolean = false) : DesktopChrome(fullscreen) {
-        protected fun allowed(uri: Uri): Boolean {
-            if (trusted(uri)) return true
-            if (!desktop || uri.scheme != "https" || uri.host.isNullOrBlank()) return false
-            val launch = coreBridge.workspace.value.activeDesktopUrl?.let(Uri::parse) ?: return false
-            return launch.scheme == "https" && launch.authority == uri.authority
-        }
-
+    private open inner class VoiceChrome : DesktopChrome(fullscreen) {
         override fun onShowFileChooser(view: WebView, reply: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
-            if (files != null || !allowed(Uri.parse(view.url.orEmpty()))) return false
+            if (files != null || !trusted(Uri.parse(view.url.orEmpty()))) return false
             val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
@@ -264,7 +255,7 @@ class MainActivity : ComponentActivity() {
 
         override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult): Boolean {
             if (message != "reflex:voice-typing") return false
-            if (!allowed(Uri.parse(url)) || Uri.parse(url).authority != Uri.parse(view.url.orEmpty()).authority ||
+            if (!trusted(Uri.parse(url)) || Uri.parse(url).authority != Uri.parse(view.url.orEmpty()).authority ||
                 !view.isShown || !view.hasWindowFocus() || pendingVoiceCallback != null) {
                 result.cancel()
                 return true
@@ -277,15 +268,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun createDesktopWebChromeClient(): WebChromeClient = object : VoiceChrome(desktop = true) {
-        override fun onConsoleMessage(cm: ConsoleMessage): Boolean {
-            Log.d("ReflexDesktopWeb", "${cm.messageLevel()}: ${cm.message()} (${cm.sourceId()}:${cm.lineNumber()})")
-            return true
-        }
-
+    private fun createDesktopWebChromeClient(): WebChromeClient = object : VoiceChrome() {
         override fun onPermissionRequest(req: PermissionRequest) {
             val reqOrigin = req.origin
-            val isTrusted = allowed(reqOrigin)
+            val isTrusted = trusted(reqOrigin)
             if (!isTrusted || permission != null) {
                 req.deny()
                 return
@@ -322,7 +308,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchImageUploadPicker(onPicked: (name: String, dataUrl: String, preview: ImageBitmap?) -> Unit) {
+    private fun launchImageUploadPicker(onPicked: (name: String, dataUrl: String, preview: String) -> Unit) {
         pendingImageCallback = onPicked
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -357,7 +343,12 @@ class MainActivity : ComponentActivity() {
                 bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
                 val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
                 val dataUrl = "data:image/jpeg;base64,$b64"
-                Triple(fileName, dataUrl, bmp.asImageBitmap())
+                val scale = minOf(1f, 320f / maxOf(bmp.width, bmp.height))
+                val preview = Bitmap.createScaledBitmap(bmp, maxOf(1, (bmp.width * scale).toInt()),
+                    maxOf(1, (bmp.height * scale).toInt()), true)
+                out.reset()
+                preview.compress(Bitmap.CompressFormat.JPEG, 75, out)
+                Triple(fileName, dataUrl, Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
             }.getOrNull()
             runOnUiThread {
                 if (!isDestroyed && !isFinishing) {
@@ -440,7 +431,7 @@ class MainActivity : ComponentActivity() {
                 if (request.isForMainFrame && !isFinishing && !isDestroyed && useLegacyWebView) {
                     sheet("Mac unavailable", "Check that Tailscale is connected and Reflex is running on your Mac.") { d ->
                         item(action("Try again", true) { d.dismiss(); home() }, 24)
-                        item(action("Return to Native Compose") { d.dismiss(); setLegacyWebView(false) }, 10)
+                        if (useLegacyWebView) item(action("Return to workspace") { d.dismiss(); setLegacyWebView(false) }, 10)
                         item(action("Pair another Mac") { d.dismiss(); pair() }, 10)
                     }
                 }
@@ -611,7 +602,7 @@ class MainActivity : ComponentActivity() {
                 pad(12, 18)
                 setOnClickListener { paste() }
             }, 4)
-            item(action("Open Native Compose Workspace") { setLegacyWebView(false) }, 8)
+            item(action("Open workspace") { setLegacyWebView(false) }, 8)
             if (origin != null) item(action("Back to my Mac") { home() }, 8)
         }
         val container = FrameLayout(this).apply {
@@ -773,13 +764,13 @@ class MainActivity : ComponentActivity() {
                 if (!MirrorService.joined && MirrorService.code?.length == 8) item(label(MirrorService.code.orEmpty().chunked(4).joinToString(" "), 28, tint, true), 18)
                 item(action("Stop sharing", danger = true) { d.dismiss(); stopService(Intent(context, MirrorService::class.java)) }, 18)
             }
-            item(action("Return to Native Compose Workspace") { d.dismiss(); setLegacyWebView(false) }, 10)
+            if (useLegacyWebView) item(action("Return to workspace") { d.dismiss(); setLegacyWebView(false) }, 10)
             val listening = prefs.getBoolean("alerts", false)
             item(action(if (listening) "Turn off notifications" else "Notify for prompts and feed") {
                 d.dismiss()
                 toggleAlerts()
             }, 10)
-            item(action("Reload Reflex") { d.dismiss(); home() }, 10)
+            if (useLegacyWebView) item(action("Reload Reflex") { d.dismiss(); home() }, 10)
             item(action("Close app") { d.dismiss(); moveTaskToBack(true) }, 10)
         }
     }
@@ -855,7 +846,7 @@ class MainActivity : ComponentActivity() {
             capture()
         } else if (id == 2) permission?.let {
             permission = null
-            val okOrigin = trusted(it.origin) || (it.origin?.scheme == "https" && it.origin?.host?.endsWith(".ts.net") == true)
+            val okOrigin = trusted(it.origin)
             if (okOrigin && results.isNotEmpty() && results.all { r -> r == PERMISSION_GRANTED }) it.grant(it.resources)
             else it.deny()
         }

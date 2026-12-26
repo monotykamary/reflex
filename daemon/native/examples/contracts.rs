@@ -126,6 +126,10 @@ fn main() {
     harness_ts.push_str("}\n");
     for (name, text) in [
         (
+            "frontend/src/harnesses.generated.ts",
+            format!("{header}export const harnesses = {:?}\n", caps::HARNESSES),
+        ),
+        (
             "app/Sources/ReflexShared/HarnessCapabilities.generated.swift",
             harness_swift,
         ),

@@ -1,3 +1,4 @@
+#if DEBUG
 import AVFoundation
 import Observation
 import PhotosUI
@@ -67,6 +68,15 @@ private struct CommentJumpRequest: Equatable {
 
 // MARK: - FeedReelsScreen
 
+// Keep the current reel, carousel selection and unsent text across tab and terminal visits.
+@MainActor @Observable
+final class FeedSession {
+    var currentID: String?
+    var slideDrafts: [String: String] = [:]
+    var slideIndices: [String: Int] = [:]
+    fileprivate let draftTimes = MobileDraftTimes()
+}
+
 public struct FeedReelsScreen: View {
     @ObservedObject public var store: ReflexMobileStore
     public var onOpenAgentPane: (String) -> Void
@@ -76,21 +86,19 @@ public struct FeedReelsScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     @Environment(\.scenePhase) private var scenePhase
-    @State private var currentID: String? = nil
+    @Bindable private var session: FeedSession
     @State private var muted: Bool = true
     @State private var hudHidden: Bool = false
     @State private var commentsExpanded = false
     @State private var commentsOpenPostId: String? = nil
     @State private var headerPlayer: MobileHeaderPlayer? = nil
-    @State private var slideDrafts: [String: String] = [:]
-    @State private var slideIndices: [String: Int] = [:]
-    @State private var draftTimes = MobileDraftTimes()
     @State private var commentJump: CommentJumpRequest? = nil
     @FocusState private var inlineReplyFocusedPostId: String?
 
     private let returnTab: MobileTab
 
     public init(store: ReflexMobileStore, returnTab: MobileTab = .agents, onOpenAgentPane: @escaping (String) -> Void) {
+        self.session = store.feedSession
         self.returnTab = returnTab
         self.store = store
         self.onOpenAgentPane = onOpenAgentPane
@@ -100,6 +108,24 @@ public struct FeedReelsScreen: View {
     @State private var arrivals = ReelArrivals()
     @State private var overflow = Set<String>()
     @State private var showPrompts = false
+    @State private var openingAuthor = false
+    @State private var resumeFailed = false
+
+    private func openAuthor(_ post: FeedPostInfo) {
+        MeniscusHaptics.shared.keyTap()
+        if let agent = store.liveAuthor(of: post) {
+            onOpenAgentPane(agent.pane)
+            return
+        }
+        guard !openingAuthor else { return }
+        openingAuthor = true
+        Task {
+            defer { openingAuthor = false }
+            let pane = await store.resumeAuthor(of: post)
+            guard store.selectedTab == .feed, session.currentID == post.id else { return }
+            if let pane { onOpenAgentPane(pane) } else { resumeFailed = true }
+        }
+    }
 
     private func refreshPosts() {
         let previous = posts.map(\.id)
@@ -107,13 +133,13 @@ public struct FeedReelsScreen: View {
         let fresh = snapshot.posts.filter { $0.priority == true && !overflow.contains($0.id) }
         let history = snapshot.posts.filter { $0.priority != true || overflow.contains($0.id) }
         let next = stableReels(fresh, history: history, order: previous)
-        arrivals.refresh(previous: previous, current: next.map(\.id), active: currentID,
+        arrivals.refresh(previous: previous, current: next.map(\.id), active: session.currentID,
                          unseen: Set(fresh.map(\.id)), overflow: overflow)
         overflow = Set(snapshot.overflow ?? [])
         posts = next
-        if !next.contains(where: { $0.id == currentID }) {
-            let index = currentID.flatMap { previous.firstIndex(of: $0) } ?? 0
-            currentID = next.isEmpty ? nil : next[min(index, next.count - 1)].id
+        if !next.contains(where: { $0.id == session.currentID }) {
+            let index = session.currentID.flatMap { previous.firstIndex(of: $0) } ?? 0
+            session.currentID = next.isEmpty ? nil : next[min(index, next.count - 1)].id
         }
     }
 
@@ -146,12 +172,12 @@ public struct FeedReelsScreen: View {
     }
 
     private var currentIndex: Int {
-        guard let currentID, let idx = posts.firstIndex(where: { $0.id == currentID }) else { return 0 }
+        guard let currentID = session.currentID, let idx = posts.firstIndex(where: { $0.id == currentID }) else { return 0 }
         return idx
     }
 
     private var activePost: FeedPostInfo? {
-        if let currentID, let found = posts.first(where: { $0.id == currentID }) { return found }
+        if let currentID = session.currentID, let found = posts.first(where: { $0.id == currentID }) { return found }
         return posts.first
     }
 
@@ -161,7 +187,7 @@ public struct FeedReelsScreen: View {
 
     private var activeSlideIsCinema: Bool {
         guard let post = activePost, !post.visualMedia.isEmpty else { return false }
-        let idx = slideIndices[post.id] ?? 0
+        let idx = session.slideIndices[post.id] ?? 0
         let media = post.visualMedia[max(0, min(idx, post.visualMedia.count - 1))]
         return media.kind == "image" || media.kind == "video"
     }
@@ -247,10 +273,11 @@ public struct FeedReelsScreen: View {
             .onPreferenceChange(MobileHeaderPlayerKey.self) { headerPlayer = $0 }
             .onChange(of: store.feed, initial: true) { _, _ in refreshPosts() }
             .sheet(isPresented: $showPrompts) { promptSheet }
+            .alert("Couldn’t resume session", isPresented: $resumeFailed) { Button("OK") {} }
             .onChange(of: store.livePrompts.isEmpty) { _, empty in
                 if empty { showPrompts = false }
             }
-            .onChange(of: currentID) { _, id in
+            .onChange(of: session.currentID) { _, id in
                 arrivals.visit(id, first: posts.first?.id)
                 if commentsOpenPostId != nil {
                     withAnimation(Motion.micro) { commentsOpenPostId = nil }
@@ -258,13 +285,13 @@ public struct FeedReelsScreen: View {
                 inlineReplyFocusedPostId = nil
             }
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("reflex.e2e.feedSlide"))) { note in
-                if let idx = note.userInfo?["index"] as? Int, let pid = currentID ?? posts.first?.id {
-                    withAnimation(Motion.micro) { slideIndices[pid] = idx }
+                if let idx = note.userInfo?["index"] as? Int, let pid = session.currentID ?? posts.first?.id {
+                    withAnimation(Motion.micro) { session.slideIndices[pid] = idx }
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("reflex.e2e.feedPost"))) { note in
                 if let idx = note.userInfo?["index"] as? Int, posts.indices.contains(idx) {
-                    withAnimation(Motion.micro) { currentID = posts[idx].id }
+                    withAnimation(Motion.micro) { session.currentID = posts[idx].id }
                 }
             }
             .accessibilityHidden(!showSideComments && commentsPost != nil)
@@ -285,9 +312,9 @@ public struct FeedReelsScreen: View {
                         store: store,
                         post: post,
                         nowMs: nowMs,
-                        activeSlideIndex: slideIndices[post.id] ?? 0,
+                        activeSlideIndex: session.slideIndices[post.id] ?? 0,
                         draft: draftBinding(for: post),
-                        draftTimes: draftTimes,
+                        draftTimes: session.draftTimes,
                         activeSlideKey: slideKey(for: post),
                         onJumpToReply: { rep in
                             commentsOpenPostId = nil
@@ -340,15 +367,15 @@ public struct FeedReelsScreen: View {
                         items: posts,
                         width: width,
                         height: height,
-                        position: $currentID,
+                        position: $session.currentID,
                         shown: true,
                         proxy: proxy
                     ) { post, nearby in
-                        let resolvedActiveID = currentID ?? posts.first?.id ?? ""
+                        let resolvedActiveID = session.currentID ?? posts.first?.id ?? ""
                         let isActive = post.id == resolvedActiveID && scenePhase == .active
                         let slideBinding = Binding<Int>(
-                            get: { slideIndices[post.id] ?? 0 },
-                            set: { slideIndices[post.id] = $0 }
+                            get: { session.slideIndices[post.id] ?? 0 },
+                            set: { session.slideIndices[post.id] = $0 }
                         )
                         MobileFeedReelCard(
                             post: post,
@@ -364,15 +391,11 @@ public struct FeedReelsScreen: View {
                             hudHidden: $hudHidden,
                             commentsOpenPostId: $commentsOpenPostId,
                             slideIndex: slideBinding,
-                            slideDrafts: $slideDrafts,
-                            draftTimes: draftTimes,
+                            slideDrafts: $session.slideDrafts,
+                            draftTimes: session.draftTimes,
                             replyFocus: $inlineReplyFocusedPostId,
                             commentJump: $commentJump,
-                            onOpenAuthor: {
-                                guard !post.authorPane.isEmpty else { return }
-                                MeniscusHaptics.shared.keyTap()
-                                onOpenAgentPane(post.authorPane)
-                            },
+                            onOpenAuthor: { openAuthor(post) },
                             onReply: { text, choiceKey, resolve, attachMedia, images in
                                 submitReply(
                                     post: post,
@@ -436,7 +459,7 @@ public struct FeedReelsScreen: View {
                         if !arrivals.posts.isEmpty {
                             let count = arrivals.posts.count
                             ReelNotice(count == 1 ? "↑ New post" : "↑ \(count) new posts") {
-                                currentID = posts.first?.id
+                                session.currentID = posts.first?.id
                             }
                         }
                     }
@@ -447,7 +470,7 @@ public struct FeedReelsScreen: View {
             }
 
             if !hudHidden {
-                if let player = headerPlayer, player.postID == (currentID ?? posts.first?.id) {
+                if let player = headerPlayer, player.postID == (session.currentID ?? posts.first?.id) {
                     MobilePlaybackHeaderButton(
                         controller: player.controller,
                         muted: $muted,
@@ -464,7 +487,7 @@ public struct FeedReelsScreen: View {
                         scrollToTop: {
                             MeniscusHaptics.shared.keyTap()
                             withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
-                                currentID = posts.first?.id
+                                session.currentID = posts.first?.id
                             }
                         },
                         step: { delta in
@@ -472,7 +495,7 @@ public struct FeedReelsScreen: View {
                             guard posts.indices.contains(target) else { return }
                             MeniscusHaptics.shared.keyTap()
                             withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
-                                currentID = posts[target].id
+                                session.currentID = posts[target].id
                             }
                         }
                     )
@@ -554,9 +577,9 @@ public struct FeedReelsScreen: View {
             store: store,
             post: post,
             nowMs: nowMs,
-            activeSlideIndex: slideIndices[post.id] ?? 0,
+            activeSlideIndex: session.slideIndices[post.id] ?? 0,
             draft: draftBinding(for: post),
-            draftTimes: draftTimes,
+            draftTimes: session.draftTimes,
             activeSlideKey: slideKey(for: post),
             onJumpToReply: { rep in
                 requestJump(for: post, reply: rep)
@@ -614,7 +637,7 @@ public struct FeedReelsScreen: View {
 
     private func activeMedia(for post: FeedPostInfo) -> FeedMediaInfo? {
         guard !post.visualMedia.isEmpty else { return nil }
-        let idx = slideIndices[post.id] ?? 0
+        let idx = session.slideIndices[post.id] ?? 0
         return post.visualMedia[max(0, min(idx, post.visualMedia.count - 1))]
     }
 
@@ -625,8 +648,8 @@ public struct FeedReelsScreen: View {
     private func draftBinding(for post: FeedPostInfo) -> Binding<String> {
         let key = slideKey(for: post)
         return Binding(
-            get: { slideDrafts[key] ?? "" },
-            set: { slideDrafts[key] = $0 }
+            get: { session.slideDrafts[key] ?? "" },
+            set: { session.slideDrafts[key] = $0 }
         )
     }
 
@@ -637,7 +660,7 @@ public struct FeedReelsScreen: View {
         } ?? reply.mediaIndex.map { $0 - 1 }
         guard let idx, slides.indices.contains(idx) else { return }
         MeniscusHaptics.shared.keyTap()
-        slideIndices[post.id] = idx
+        session.slideIndices[post.id] = idx
         commentJump = CommentJumpRequest(postID: post.id, slideIndex: idx, timeMs: reply.mediaTimeMs)
     }
 
@@ -651,17 +674,17 @@ public struct FeedReelsScreen: View {
     ) {
         let key = slideKey(for: post)
         let media = attachActiveMedia ? activeMedia(for: post) : nil
-        let mediaIdx = media != nil ? ((slideIndices[post.id] ?? 0) + 1) : nil
+        let mediaIdx = media != nil ? ((session.slideIndices[post.id] ?? 0) + 1) : nil
         let mediaTotal = media != nil ? post.visualMedia.count : nil
-        let pinnedTime = draftTimes.slides[key]
+        let pinnedTime = session.draftTimes.slides[key]
         let timeMs = (attachActiveMedia && pinnedTime?.pinned == true) ? pinnedTime?.ms : nil
 
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || choiceKey != nil || resolve || !images.isEmpty else { return }
 
         // Clear draft & release CommentTime anchor on submit
-        slideDrafts[key] = nil
-        draftTimes.slides[key]?.complete(true)
+        session.slideDrafts[key] = nil
+        session.draftTimes.slides[key]?.complete(true)
 
         // When no media slide/timestamp/image metadata is attached, delegate directly to store.replyToFeed.
         guard media != nil || timeMs != nil || !images.isEmpty else {
@@ -758,7 +781,7 @@ private struct MobilePlaybackHeaderButton: View {
 // MARK: - Observable Draft Timestamp Holder (keeps scrub ticks off the whole card)
 
 @MainActor @Observable
-private final class MobileDraftTimes {
+fileprivate final class MobileDraftTimes {
     var slides: [String: CommentTime] = [:]
 }
 
@@ -1421,8 +1444,8 @@ private struct MobileFeedReelCard: View {
     private var rightVerticalActionRail: some View {
         VStack(spacing: 10) {
             // 1. Harness Logo Avatar + Open / Resume pip (matches reference screenshot!)
-            if !post.authorPane.isEmpty {
-                let isLiveAgent = store.state.railAgents.contains(where: { $0.pane == post.authorPane })
+            let isLiveAgent = store.liveAuthor(of: post) != nil
+            if isLiveAgent || store.canResumeAuthor(of: post) {
                 Button(action: onOpenAuthor) {
                     VStack(spacing: 3) {
                         ZStack {
@@ -3490,3 +3513,4 @@ private func replyStoryReferenceLabel(_ reply: FeedReplyInfo) -> String? {
     }
     return bits.isEmpty ? nil : bits.joined(separator: " · ")
 }
+#endif

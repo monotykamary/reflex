@@ -19,7 +19,8 @@
   if (window.__reflexVoxlOverlay) return
   window.__reflexVoxlOverlay = true
 
-  const inIframe = window !== window.top
+  const embeddedStream = window !== window.top && new URLSearchParams(location.search).get('reflexHost') === 'stream'
+  const inIframe = window !== window.top && !embeddedStream
   const nativeHost = Boolean(window.webkit?.messageHandlers?.reflexNative)
   const ua = navigator.userAgent || ''
   const clientIsMac = /Mac|iPhone|iPad/.test(navigator.platform || ua)
@@ -324,7 +325,7 @@
 
     /* =====================================================================
        Meniscus × Nimvo Remote Desktop Overlay (3-Capsule Hotbar, Status HUD,
-       Zoom Scrubber, Trackpad & 350ms Drag-Lock, Unified Reflex KeyDeck)
+       Trackpad & 350ms Drag-Lock, Unified Reflex KeyDeck)
        ===================================================================== */
     :root {
       --rx-tone-working: #5c8cff;
@@ -443,80 +444,7 @@
     }
     #rx-drag-frame.active { opacity: 1; }
 
-    #rx-zoom-bar {
-      position: fixed;
-      left: 50%;
-      bottom: max(54px, calc(env(safe-area-inset-bottom, 0px) + 50px));
-      transform: translateX(-50%) translateY(8px) scale(0.96);
-      z-index: 25;
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity 200ms var(--rx-out), transform 240ms var(--rx-out);
-    }
-    #rx-zoom-bar.show {
-      opacity: 1;
-      pointer-events: auto;
-      transform: translateX(-50%) translateY(0) scale(1);
-    }
-    body.reflex-hotbar-collapsed #rx-zoom-bar {
-      bottom: max(40px, calc(env(safe-area-inset-bottom, 0px) + 36px));
-    }
-    .rx-zoom-capsule {
-      height: 36px;
-      padding: 0 5px 0 11px;
-      border-radius: 9999px;
-      background: var(--rx-glass-capsule);
-      backdrop-filter: blur(20px) saturate(160%);
-      -webkit-backdrop-filter: blur(20px) saturate(160%);
-      border: 0.75px solid var(--rx-glass-rim);
-      box-shadow: inset 0 0.5px 0 var(--rx-glass-rim-top), 0 4px 16px rgba(0, 0, 0, 0.24);
-      display: inline-flex;
-      align-items: center;
-      gap: 9px;
-      color: #f4f5f8;
-    }
-    .rx-zoom-val {
-      font: 700 12.5px/1 var(--rx-rounded);
-      font-variant-numeric: tabular-nums;
-      min-width: 34px;
-      color: #fff;
-    }
-    .rx-zoom-ruler {
-      position: relative;
-      width: 152px;
-      height: 24px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      cursor: ew-resize;
-      touch-action: none;
-    }
-    .rx-zoom-tick {
-      width: 1.5px;
-      height: 9px;
-      border-radius: 99px;
-      background: rgba(255, 255, 255, 0.28);
-      pointer-events: none;
-    }
-    .rx-zoom-tick.major {
-      height: 14px;
-      background: rgba(255, 255, 255, 0.58);
-    }
-    .rx-zoom-needle {
-      position: absolute;
-      top: 2px;
-      bottom: 2px;
-      width: 3px;
-      border-radius: 99px;
-      background: var(--rx-tone-working);
-      box-shadow: 0 0 10px var(--rx-tone-working);
-      transform: translateX(-50%);
-      pointer-events: none;
-    }
-    .rx-zoom-fit {
+    .rx-peek-close {
       height: 28px;
       padding: 0 11px;
       border: 0;
@@ -526,22 +454,7 @@
       font: 600 11.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
       cursor: pointer;
     }
-    .rx-zoom-fit:active { transform: scale(0.96); }
-    .rx-zoom-exp {
-      width: 36px;
-      height: 36px;
-      border-radius: 9999px;
-      border: 0.75px solid var(--rx-glass-rim);
-      background: var(--rx-glass-capsule);
-      backdrop-filter: blur(20px) saturate(160%);
-      -webkit-backdrop-filter: blur(20px) saturate(160%);
-      box-shadow: inset 0 0.5px 0 var(--rx-glass-rim-top), 0 4px 16px rgba(0, 0, 0, 0.22);
-      color: #f4f5f8;
-      display: inline-grid;
-      place-items: center;
-      cursor: pointer;
-    }
-
+    .rx-peek-close:active { transform: scale(0.96); }
     #rx-hotbar {
       position: fixed;
       left: 50%;
@@ -679,7 +592,7 @@
     }
 
     body.reflex-nimvo-active:not(.reflex-hotbar-collapsed):not(.reflex-keydeck-open)
-      :is(#rx-zoom-bar, #rx-popover, #rx-peek-sheet, #rx-cam-toast) {
+      :is(#rx-popover, #rx-peek-sheet, #rx-cam-toast) {
       bottom: calc(max(6px, env(safe-area-inset-bottom, 0px)) + var(--rx-toolbar-clearance, 72px));
     }
     #rx-hotbar.rx-idle:not(:active):not(:has(:focus-visible)) { opacity: 0.82; }
@@ -1149,6 +1062,7 @@
   let uiOpen = false
   let holdBarOpen = false
   let keysLocked = false
+  let nativeInputReleased = false
   let softKbdWanted = false
   let manualSoftKbd = false
   let cursorIsText = false
@@ -1519,6 +1433,7 @@
 
   function installExternalKeyboardBridge() {
     const onPhysicalKey = (e) => {
+      if (nativeInputReleased && e.isTrusted) return
       if (forwardedKeyEvents.has(e) || e.isComposing || document.querySelector('#rx-quick[open]')) return
       const target = e.target
       const kbd = document.getElementById('kbd') as HTMLInputElement
@@ -1604,6 +1519,7 @@
   }
 
   function focusVoxlInput() {
+    if (nativeHost && (nativeInputReleased || !document.hasFocus())) return
     const surface = document.getElementById('surface')
     const filesOpen = Boolean(document.getElementById('files')?.classList.contains('open'))
     if (filesOpen) return
@@ -1730,7 +1646,7 @@
 
   // =========================================================================
   // Meniscus × Nimvo Remote Desktop Chrome (3-Capsule Hotbar,
-  // Floating Zoom Scrubber, Trackpad / Screen-as-Trackpad / Direct Touch +
+  // Trackpad / Screen-as-Trackpad / Direct Touch +
   // 350ms Long-Press Drag-Lock, Meniscus Agent Bead + Peek/Ask, Unified KeyDeck)
   // =========================================================================
   type PointerMode = 'screen-trackpad' | 'trackpad' | 'direct-touch'
@@ -1823,26 +1739,6 @@
   })
   document.body.appendChild(micBanner)
 
-  const zoomBar = document.createElement('div')
-  zoomBar.id = 'rx-zoom-bar'
-  zoomBar.className = 'rx-ov'
-  const tickHtml = Array.from({length: 19}, (_, i) => {
-    const major = i === 0 || i === 3 || i === 6 || i === 12 || i === 18
-    return `<span class="rx-zoom-tick${major ? ' major' : ''}"></span>`
-  }).join('')
-  zoomBar.innerHTML = `
-    <div class="rx-zoom-capsule">
-      <span class="rx-zoom-val" id="rx-zoom-val">1.0×</span>
-      <div class="rx-zoom-ruler" id="rx-zoom-ruler" role="slider" aria-label="Zoom level" aria-valuemin="1" aria-valuemax="4" aria-valuenow="1">
-        ${tickHtml}
-        <span class="rx-zoom-needle" id="rx-zoom-needle" style="left:0%"></span>
-      </div>
-      <button type="button" class="rx-zoom-fit" id="rx-zoom-fit">100% Fit</button>
-    </div>
-    <button type="button" class="rx-zoom-exp" id="rx-zoom-exp" aria-label="Toggle zoom bar">⤢</button>
-  `
-  document.body.appendChild(zoomBar)
-
   function applyZoomTransform() {
     const screen = document.getElementById('screen') || document.getElementById('surface')
     if (screen) {
@@ -1854,74 +1750,18 @@
         screen.style.transform = `translate3d(${zoomPanX}px, ${zoomPanY}px, 0) scale(${zoomScale.toFixed(3)})`
       }
     }
-    const valEl = document.getElementById('rx-zoom-val')
-    const needleEl = document.getElementById('rx-zoom-needle')
-    const rulerEl = document.getElementById('rx-zoom-ruler')
-    const pct = Math.max(0, Math.min(100, ((zoomScale - 1) / 3) * 100))
-    if (valEl) valEl.textContent = `${zoomScale.toFixed(1)}×`
-    if (needleEl) needleEl.style.left = `${pct.toFixed(1)}%`
-    if (rulerEl) rulerEl.setAttribute('aria-valuenow', zoomScale.toFixed(1))
-    zoomBar.classList.toggle('show', zoomScale > 1.02)
   }
 
-  function setZoom(next: number, snapDetents = false) {
-    let clamped = Math.max(1.0, Math.min(4.0, next))
-    if (snapDetents) {
-      for (const d of [1.0, 1.5, 2.0, 3.0, 4.0]) {
-        if (Math.abs(clamped - d) < 0.06) {
-          clamped = d
-          break
-        }
-      }
-    }
-    const prevTick = Math.round(zoomScale * 10)
+  function setZoom(next: number) {
+    const clamped = Math.max(1.0, Math.min(4.0, next))
     zoomScale = Number(clamped.toFixed(2))
     if (zoomScale <= 1.02) {
       zoomScale = 1.0
       zoomPanX = 0
       zoomPanY = 0
     }
-    if (Math.round(zoomScale * 10) !== prevTick) {
-      try {
-        navigator.vibrate?.(4)
-      } catch {}
-    }
     applyZoomTransform()
   }
-
-  const rulerEl = zoomBar.querySelector('#rx-zoom-ruler') as HTMLElement
-  let rulerDragging = false
-  const updateZoomFromRuler = (clientX: number) => {
-    const r = rulerEl.getBoundingClientRect()
-    if (!r.width) return
-    const ratio = Math.max(0, Math.min(1, (clientX - r.left) / r.width))
-    setZoom(1 + ratio * 3, true)
-  }
-  rulerEl?.addEventListener('pointerdown', (e) => {
-    e.stopPropagation()
-    e.preventDefault()
-    rulerDragging = true
-    try {
-      rulerEl.setPointerCapture(e.pointerId)
-    } catch {}
-    updateZoomFromRuler(e.clientX)
-  })
-  rulerEl?.addEventListener('pointermove', (e) => {
-    if (!rulerDragging) return
-    e.stopPropagation()
-    updateZoomFromRuler(e.clientX)
-  })
-  rulerEl?.addEventListener('pointerup', () => {
-    rulerDragging = false
-  })
-  zoomBar.querySelector('#rx-zoom-fit')?.addEventListener('click', (e) => {
-    e.stopPropagation()
-    setZoom(1.0)
-  })
-  zoomBar.querySelector('#rx-zoom-exp')?.addEventListener('click', (e) => {
-    e.stopPropagation()
-    setZoom(zoomScale > 1.05 ? 1.0 : 2.5)
-  })
 
   const popoverEl = document.createElement('div')
   popoverEl.id = 'rx-popover'
@@ -1979,10 +1819,6 @@
       addRow('Mac Keyboard Mode (⌘=⌘)', swapCmdCtrl ? 'Mac' : 'PC', swapCmdCtrl, () => {
         toggleSwapCmdCtrl()
         openPopover('settings')
-      })
-      addRow('Zoom Scrubber (2.5×)', `${zoomScale.toFixed(1)}×`, zoomScale > 1.05, () => {
-        setZoom(zoomScale > 1.05 ? 1.0 : 2.5)
-        closeRemotePopovers()
       })
       addRow('Collapse Hotbar', 'Slim pill', false, () => {
         closeRemotePopovers()
@@ -2125,7 +1961,7 @@
           <span class="rx-bead ${agentState.status}"></span>
           <span>Reflex Agents · ${agentState.blockedCount > 0 ? agentState.blockedCount + ' waiting' : agentState.workingCount > 0 ? agentState.workingCount + ' working' : 'ready'}</span>
         </span>
-        <button type="button" class="rx-zoom-fit" data-rx-close-peek>Close</button>
+        <button type="button" class="rx-peek-close" data-rx-close-peek>Close</button>
       </div>
       ${agentState.status === 'working' ? '<div class="rx-thinking-line" aria-hidden="true"></div>' : ''}
       <div class="rx-peek-card">
@@ -2175,6 +2011,7 @@
   hotbarEl.setAttribute('aria-label', 'Remote desktop controls')
   hotbarEl.innerHTML = `
     <div class="rx-capsule" id="rx-cap-1">
+      ${embeddedStream ? '<button type="button" class="rx-hb-btn" data-hb="back" aria-label="Close stream">‹</button>' : ''}
       <button type="button" class="rx-hb-btn" data-hb="settings" title="Settings" aria-label="Settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
       </button>
@@ -2607,7 +2444,7 @@
     el.addEventListener('pointerdown', (e) => {
       if (!isDedicatedPad && (pointerMode === 'direct-touch' || e.pointerType !== 'touch')) return
       if (isDedicatedPad) el.setPointerCapture?.(e.pointerId)
-      if (!isDedicatedPad && (e.target as HTMLElement)?.closest?.('#rx-hotbar, #rx-keydeck-host, #rx-zoom-bar, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill')) {
+      if (!isDedicatedPad && (e.target as HTMLElement)?.closest?.('#rx-hotbar, #rx-keydeck-host, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill')) {
         return
       }
       const now = performance.now()
@@ -2716,7 +2553,8 @@
     const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-hb]')
     if (!btn) return
     const action = btn.dataset.hb
-    if (action === 'settings') openPopover('settings')
+    if (action === 'back') window.parent.postMessage({type: 'reflex:close-stream'}, location.origin)
+    else if (action === 'settings') openPopover('settings')
     else if (action === 'displays') openPopover('displays')
     else if (action === 'layout') openPopover('layout')
     else if (action === 'agent-bead') {
@@ -2919,6 +2757,18 @@
     }
   }
 
+  if (embeddedStream) {
+    window.reflexStreamBack = () => {
+      if (quick.open) quick.close()
+      else if (activePopover || peekOpen) closeRemotePopovers()
+      else if (holdBarOpen) setHoldBar(false)
+      else if (trackpadDeckOpen) setPointerMode('screen-trackpad')
+      else if (document.fullscreenElement) void document.exitFullscreen()
+      else return false
+      return true
+    }
+  }
+
   window.__reflexOverlayApi = {
     setPosture,
     setPointerMode,
@@ -3117,14 +2967,15 @@
   }
 
   function applyFullscreenState(fs) {
-    const entering = fs && !isFullscreen
-    isFullscreen = Boolean(fs)
+    if (fs === isFullscreen) return
+    const entering = fs
+    isFullscreen = fs
     document.body.classList.toggle('reflex-fs-clean', isFullscreen)
     if (entering) {
       setUiOpen(false)
       ensureTrackpadOn()
       // Lock ALL keys (no array filter) so Cmd+Shift+Space (Homerow), Cmd+Tab, Esc, etc. pass through.
-      if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
+      if (!nativeHost && navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
         navigator.keyboard
           .lock()
           .then(() => {
@@ -3834,7 +3685,7 @@
     toolEls.statsBtn = statsBtn
     renderStatsHud()
 
-    if (nativeHost) {
+    if (nativeHost || embeddedStream) {
       const browserBtn = document.createElement('button')
       browserBtn.type = 'button'
       browserBtn.className = 'ib'
@@ -3845,7 +3696,7 @@
         e.stopPropagation()
         window.webkit.messageHandlers.reflexNative.postMessage({action: 'openBrowser'})
       })
-      insertTool(browserBtn)
+      if (!embeddedStream) insertTool(browserBtn)
 
       const closeBtn = document.createElement('button')
       closeBtn.type = 'button'
@@ -3855,7 +3706,8 @@
       closeBtn.innerHTML = `<svg class="i" viewBox="0 0 24 24" fill="none"><path d="M6 6L18 18M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`
       closeBtn.addEventListener('click', (e) => {
         e.stopPropagation()
-        window.webkit.messageHandlers.reflexNative.postMessage({action: 'close'})
+        if (embeddedStream) window.parent.postMessage({type: 'reflex:close-stream'}, location.origin)
+        else window.webkit.messageHandlers.reflexNative.postMessage({action: 'close'})
       })
       insertTool(closeBtn)
     }
@@ -3911,13 +3763,57 @@
     mountToolsExtras()
     syncPostureClasses()
 
-    window.__reflexNativeFullscreen = (fs, captured) => {
-      keysLocked = Boolean(fs && captured)
-      applyFullscreenState(Boolean(fs))
-      if (fs && captured) {
-        keysLocked = true
-        syncTopBarState()
+    if (nativeHost) {
+      let captured = false
+      const tools = document.getElementById('tools')
+      const status = document.getElementById('status')
+      const writable = () =>
+        tools && !tools.classList.contains('read-only') && (!status || status.style.display === 'none')
+      // The host supplies a native mouse-down point normalized to the web view.
+      // A visible toolbar, menu or connection error must never lock the pointer.
+      window.__reflexNativeCanCapture = (x, y) => {
+        const hit = document.elementFromPoint(x * innerWidth, y * innerHeight)
+        return Boolean(writable() && hit?.closest('#surface, #pad'))
       }
+      const checkStream = () => {
+        if (captured && !writable()) window.webkit?.messageHandlers?.reflexNative?.postMessage({action: 'releaseCapture'})
+      }
+      for (const el of [tools, status]) {
+        if (el) new MutationObserver(checkStream).observe(el, {attributeFilter: ['class', 'style']})
+      }
+      window.__reflexNativeCapture = state => {
+        captured = state === 'captured'
+        nativeInputReleased = state === 'released'
+        keysLocked = captured
+        if (captured) {
+          focusVoxlInput()
+          showCamToast('Mouse and keyboard captured · Control + Option + Z to release', 3200)
+          checkStream()
+        } else if (nativeInputReleased) {
+          const active = document.activeElement
+          if (active instanceof HTMLElement && active.matches('#kbd, #surface')) active.blur()
+          // Voxl's blur handler sends releaseAll even if the window stays key.
+          window.dispatchEvent(new Event('blur'))
+          showCamToast('Mouse and keyboard released', 1300)
+        } else {
+          showCamToast('Capture unavailable · Allow Reflex in Accessibility on this Mac', 3800)
+        }
+      }
+      // The window may still be key after the release shortcut. Leave local
+      // shortcuts alone and stop sending hover motion until the next click.
+      const pause = (event: Event) => {
+        if (nativeInputReleased && event.isTrusted && (event.target as Element)?.closest?.('#surface, #kbd, #pad')) {
+          event.stopImmediatePropagation()
+        }
+      }
+      for (const type of ['keydown', 'keyup', 'input', 'compositionend', 'pointermove', 'wheel']) {
+        window.addEventListener(type, pause, true)
+      }
+    }
+    window.__reflexNativeFullscreen = (fs, captured) => {
+      applyFullscreenState(Boolean(fs))
+      keysLocked = captured
+      syncTopBarState()
     }
     window.__reflexNativeKey = (type, key, code, mods) => {
       const surface = document.getElementById('surface') || (document.getElementById('kbd') as HTMLInputElement)
@@ -3990,7 +3886,7 @@
     if (!target) return false
     if (
       target.closest?.(
-        '#tools, #rx-hotbar, #rx-hotbar-pill, #rx-keydeck-host, #rx-zoom-bar, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill, #rx-mic-banner, #files, #display-menu',
+        '#tools, #rx-hotbar, #rx-hotbar-pill, #rx-keydeck-host, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill, #rx-mic-banner, #files, #display-menu',
       )
     )
       return false

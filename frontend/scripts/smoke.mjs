@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright-core'
+import {verifyNativeSurfaces} from './host-smoke.mjs'
 
 const PNG_1X1 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -21,6 +22,7 @@ const browser = await chromium.launch(
     : {},
 )
 try {
+  await verifyNativeSurfaces(browser)
   const page = await browser.newPage({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true})
   page.setDefaultTimeout(5000)
   page.on('pageerror', (error) => errors.push(error.message))
@@ -82,10 +84,15 @@ try {
       if (playing.delete(this)) this.dispatchEvent(new Event('pause'))
     }
   })
+  const previewSockets = []
+  const previewMessages = []
+  let previewActive = true
   await page.routeWebSocket('**/ws/**', (socket) => {
+    if (previewActive) previewSockets.push(new URL(socket.url()))
     if (new URL(socket.url()).pathname === '/ws/state') stateSocket = socket
     socket.onMessage((data) => {
       const message = JSON.parse(data.toString())
+      if (previewActive) previewMessages.push(message.type)
       if (message.type === 'input') inputs.push(message.data)
     })
   })
@@ -179,9 +186,75 @@ try {
       await route.abort()
     }
   })
+  // The native preview shares the terminal renderer with the PWA. Both bridges must
+  // work without touching stored credentials, desktop streams, or the feed.
+  await page.context().addCookies([{name: 'reflex_session', value: 'test-cookie', url: 'https://reflex.test', httpOnly: true}])
+  await page.addInitScript(() => {
+    if (!location.hash.startsWith('#terminal/')) return
+    localStorage.setItem('reflex.token', 'stale')
+    localStorage.setItem('reflex.fs', '11')
+    window.paneEvents = []
+    window.webkit = {messageHandlers: {reflexTerminal: {postMessage: data => window.paneEvents.push(data.pane)}}}
+    window.ReflexTerminal = {postMessage: data => window.paneEvents.push(JSON.parse(data).pane)}
+  })
+  const previewPane = 'work/%7 #demo+π'
+  const prefs = encodeURIComponent(JSON.stringify({theme: 'GitHub Light', stream: 'bytes', font: 15, observer: false, scale: 'tall', flicks: false, uppercase: false}))
+  const previewRequests = []
+  const trackApi = request => {
+    if (request.url().includes('/api/')) previewRequests.push(request)
+  }
+  page.on('request', trackApi)
+  await page.goto('https://reflex.test/?terminalPrefs=' + prefs + '#terminal/' + encodeURIComponent(previewPane))
+  await page.waitForSelector('#session.on .xterm')
+  assert.equal(await page.locator('#sTitle').textContent(), previewPane)
+  assert.equal(await page.locator('#sFontLabel').textContent(), '15')
+  assert.equal(await page.locator('#sTheme').inputValue(), 'GitHub Light')
+  assert.equal(await page.locator('#sScaleState').textContent(), 'Off')
+  assert.equal(await page.locator('#tabbar:visible, .desktop-tabs:visible, #dock:visible').count(), 0)
+  await page.locator('#sMore').click()
+  assert.equal(await page.evaluate(() => window.reflexTerminalInput('blocked')), false)
+  await page.locator('#sLarger').click()
+  await page.locator('#sMore').click()
+  await page.locator('#sKbdBtn').click()
+  await page.waitForSelector('.rkbd[data-scale="tall"][data-flicks="0"]')
+  assert.equal(await page.evaluate(() => window.reflexTerminalInput('\x1b[1;2D')), true)
+  await page.locator('#sKbdBtn').click()
+  await page.setViewportSize({width: 1200, height: 800})
+  await page.locator('#sKbdBtn').click()
+  await page.waitForSelector('.rkbd[data-variant="clamshell"] .main:text-is("a")')
+  await page.locator('#sKbdBtn').click()
+  await page.locator('#sTitleBtn').click()
+  await page.locator('[data-switch-pane="demo"]').click()
+  assert.equal(await page.evaluate(() => location.hash), '#terminal/demo')
+  assert.equal(await page.locator('#tabbar:visible, .desktop-tabs:visible, #dock:visible').count(), 0)
+  await page.evaluate(pane => { location.hash = '#terminal/' + encodeURIComponent(pane) }, previewPane)
+  await page.waitForFunction(() => window.paneEvents.length >= 6)
+  await page.locator('#sBack').click()
+  assert.deepEqual(await page.evaluate(() => window.paneEvents), [previewPane, previewPane, 'demo', 'demo', previewPane, previewPane, '', ''])
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('reflex.token'), localStorage.getItem('reflex.fs')]), ['stale', '11'])
+  assert.deepEqual(previewRequests.map(request => new URL(request.url()).pathname), ['/api/state'])
+  const headers = await previewRequests[0].allHeaders()
+  assert.equal(headers.authorization, undefined)
+  assert.match(headers.cookie, /reflex_session=test-cookie/)
+  assert.ok(previewSockets.every(url => !url.searchParams.has('t')))
+  assert.deepEqual(previewSockets.filter(url => url.pathname === '/ws/term').map(url => url.searchParams.get('pane')), [previewPane, 'demo', previewPane])
+  assert.ok(previewSockets.filter(url => url.pathname === '/ws/term').every(url => url.searchParams.get('stream') === 'v1'))
+  assert.ok(!previewMessages.includes('take'))
+  assert.deepEqual(inputs.splice(0), ['\x1b[1;2D'])
+  assert.equal(await page.evaluate(() => window.reflexTerminalInput('blocked')), false)
+  previewActive = false
+  page.off('request', trackApi)
+  await page.evaluate(() => {
+    localStorage.removeItem('reflex.token')
+    localStorage.removeItem('reflex.fs')
+  })
+  await page.context().clearCookies()
+  await page.setViewportSize({width: 390, height: 844})
+  console.log('Cookie-only native terminal, preferences, bridge events and pane switching passed')
   await page.goto('https://reflex.test/')
   const tab = (name) => page.locator('#tabbar [data-tab="' + name + '"]')
   await page.waitForSelector('.agent-row .working i')
+  assert.equal(await page.evaluate(() => typeof window.reflexTerminalInput), 'undefined')
   async function checkSearchSpacing() {
     const gaps = await page.evaluate(() => {
       const rect = el => el.getBoundingClientRect()
@@ -614,6 +687,7 @@ try {
   assert.equal(await latest.isVisible(), false)
   history = []
   publish([third, first])
+  await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '1/2')
   await active('third')
   state.inbox = [permission]
   stateSocket.send(JSON.stringify(state))
@@ -915,5 +989,6 @@ try {
   console.log('Chromium mobile hydration, navigation, preferences, terminal, Code Keys and sign-out passed')
 } finally {
   console.log('Page errors', errors)
+  await Promise.all(browser.contexts().map(context => context.close()))
   await browser.close()
 }

@@ -1,8 +1,9 @@
+#if DEBUG
 import ReflexShared
 import SwiftUI
 import UIKit
 
-// Floating 3-Capsule Liquid Glass Bottom Hotbar, Floating Zoom Scrubber Bar,
+// Floating 3-Capsule Liquid Glass Bottom Hotbar,
 // Top-Right Minimal Status HUD, and Top Floating Notification Banners
 // (docs/mobile-nimvo-ux-spec.md Section 4).
 
@@ -254,135 +255,6 @@ public struct RemoteHotbarView: View {
         }
         .buttonStyle(Pressable())
         .accessibilityLabel(label)
-    }
-}
-
-// MARK: - Floating Zoom Scrubber Bar (Section 4.2)
-
-public struct FloatingZoomScrubberBar: View {
-    @Binding public var zoomScale: CGFloat
-    public var onResetFit: () -> Void
-
-    @State private var lastHapticStep: Int = 10
-
-    public init(zoomScale: Binding<CGFloat>, onResetFit: @escaping () -> Void) {
-        self._zoomScale = zoomScale
-        self.onResetFit = onResetFit
-    }
-
-    public var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Text(String(format: "%.1f×", zoomScale))
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                    .frame(width: 38, alignment: .leading)
-
-                // Precision camera-style vertical tick ruler (1.0x – 4.0x)
-                GeometryReader { geo in
-                    let tickCount = 31
-                    let progress = max(0, min(1, (zoomScale - 1.0) / 3.0))
-                    ZStack(alignment: .leading) {
-                        HStack(spacing: 0) {
-                            ForEach(0..<tickCount, id: \.self) { i in
-                                let major = i % 5 == 0
-                                Rectangle()
-                                    .fill(Color.primary.opacity(major ? 0.62 : 0.25))
-                                    .frame(width: major ? 1.5 : 1, height: major ? 14 : 8)
-                                if i < tickCount - 1 { Spacer(minLength: 0) }
-                            }
-                        }
-                        // Active indicator needle
-                        Capsule()
-                            .fill(Tone.working)
-                            .frame(width: 3.5, height: 18)
-                            .offset(x: max(0, min(geo.size.width - 3.5, progress * (geo.size.width - 3.5))))
-                    }
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                let frac = max(0, min(1, value.location.x / max(1, geo.size.width)))
-                                let raw = 1.0 + frac * 3.0
-                                // Soft magnetic detents at 1.0, 1.5, 2.0, 3.0, 4.0
-                                let detents: [CGFloat] = [1.0, 1.5, 2.0, 3.0, 4.0]
-                                let snapped = detents.first(where: { abs($0 - raw) < 0.05 }) ?? raw
-                                zoomScale = snapped
-                                let step = Int((snapped * 10).rounded())
-                                if step != lastHapticStep {
-                                    lastHapticStep = step
-                                    MeniscusHaptics.shared.zoomTick(major: step % 5 == 0)
-                                }
-                            }
-                    )
-                }
-                .frame(width: 152, height: 24)
-
-                Button(action: onResetFit) {
-                    Text("100% Fit")
-                        .font(Type.hudPill)
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
-                        .background(Color.primary.opacity(0.12), in: Capsule())
-                }
-                .buttonStyle(Pressable())
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
-            .meniscusGlassCapsule()
-
-            Button(action: onResetFit) {
-                Image(systemName: "arrow.down.right.and.arrow.up.left")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 40, height: 40)
-                    .meniscusGlass(Circle(), interactive: true)
-            }
-            .buttonStyle(Pressable())
-            .accessibilityLabel("Fit display to viewport")
-        }
-    }
-}
-
-/// Slim 4x44pt vertical edge magnifier pill parked on the right edge of the desktop canvas.
-public struct EdgeMagnifierPill: View {
-    @Binding public var zoomScale: CGFloat
-    public var onReset: () -> Void
-    @State private var startScale: CGFloat = 1.0
-
-    public init(zoomScale: Binding<CGFloat>, onReset: @escaping () -> Void) {
-        self._zoomScale = zoomScale
-        self.onReset = onReset
-    }
-
-    public var body: some View {
-        Capsule()
-            .fill(Color.white.opacity(0.36))
-            .frame(width: 4, height: 44)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 2)
-                    .onChanged { value in
-                        let next = max(1.0, min(4.0, startScale - value.translation.height / 140))
-                        zoomScale = next
-                    }
-                    .onEnded { _ in
-                        startScale = zoomScale
-                    }
-            )
-            .onTapGesture(count: 2) {
-                startScale = 1.0
-                onReset()
-            }
-            .onChange(of: zoomScale) { _, newValue in
-                if abs(newValue - 1.0) < 0.01 { startScale = 1.0 }
-            }
-            .accessibilityLabel("Zoom magnifier")
     }
 }
 
@@ -673,3 +545,4 @@ public struct BiometricUnlockCard: View {
         .meniscusGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }
+#endif

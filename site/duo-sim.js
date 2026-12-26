@@ -353,7 +353,7 @@
     English: [
       'run the Permission Guard suite and post to feed.',
       'verify 90 degree clamshell hinge alignment on Mac Studio.',
-      'add haptic ticks every 0.1x on the zoom ruler.'
+      'verify the KeyDeck haptic feedback.'
     ],
     Español: [
       'ejecuta las pruebas del simulador en Mac Studio.',
@@ -4710,7 +4710,6 @@
       editorExtraLine: '',
 
       remoteZoom: 1.0,
-      zoomBarOpen: false,
       hudHidden: false,
       micLive: false,
       touchMode: false,
@@ -5986,7 +5985,7 @@
             '<div class="rds-setting-group">' +
               '<div class="rds-setting-row"><div><div>App Theme</div><div class="rds-setting-sub">' + (state.appTheme === 'system' ? ('System (' + (getEffectiveAppTheme() === 'light' ? 'Light' : 'Dark') + ')') : (state.appTheme === 'light' ? 'Meniscus Light' : 'Meniscus Dark')) + '</div></div><button type="button" class="rds-filter-chip is-active" data-action="toggle-app-theme" aria-label="Cycle App Theme">' + (state.appTheme === 'system' ? 'System' : (state.appTheme === 'light' ? 'Light' : 'Dark')) + '</button></div>' +
               '<div class="rds-setting-row"><div><div>Left-Handed Controls</div><div class="rds-setting-sub">Mirror scroll wheel &amp; hotbar</div></div><button type="button" class="rds-switch' + (state.leftHanded ? ' is-on' : '') + '" data-action="toggle-left-handed" aria-label="Toggle Left-Handed Controls"></button></div>' +
-              '<div class="rds-setting-row"><div><div>Haptic Detents</div><div class="rds-setting-sub">KeyDeck &amp; 0.1× zoom ticks</div></div><button type="button" class="rds-switch' + (state.hapticsEnabled ? ' is-on' : '') + '" data-action="toggle-haptics" aria-label="Toggle Haptics"></button></div>' +
+              '<div class="rds-setting-row"><div><div>Haptic Detents</div><div class="rds-setting-sub">KeyDeck feedback</div></div><button type="button" class="rds-switch' + (state.hapticsEnabled ? ' is-on' : '') + '" data-action="toggle-haptics" aria-label="Toggle Haptics"></button></div>' +
               '<div class="rds-setting-row"><div><div>Permission Guard</div><div class="rds-setting-sub">Thin-Wall Intent Policy</div></div><button type="button" class="rds-filter-chip is-active" data-action="cycle-gate-mode">' + state.gateMode + '</button></div>' +
             '</div>' +
           '</div>' +
@@ -6102,9 +6101,6 @@
     function renderUnfoldedRemoteMacHtml(compactLandscape) {
       const desktopObj = DESKTOPS.find(function (d) { return d.id === state.activeDesktop; }) || DESKTOPS[0];
       const zoomScale = state.remoteZoom.toFixed(2);
-      const zoomPct = Math.max(0, Math.min(100, ((state.remoteZoom - 1.0) / 2.0) * 100));
-      const ticks = [];
-      for (let i = 0; i <= 20; i++) ticks.push('<i class="rds-zoom-tick' + (i % 5 === 0 ? ' is-major' : '') + '"></i>');
       const beadPending = state.peekStatus === 'pending';
 
       const w1 = compactLandscape ? 'left:54px;top:30px;width:366px;height:226px' : 'left:56px;top:56px;width:410px;height:412px';
@@ -6152,15 +6148,12 @@
           (state.spotlightOpen ? '<div class="rds-spotlight-pop">' + IC.search + '<span style="flex:1">Spotlight · <span style="opacity:.6">agy, claude, codex…</span></span><button type="button" data-action="toggle-spotlight">esc</button></div>' : '') +
           (state.remotePeekOpen && !state.hudHidden ? '<div class="rds-remote-peek-pop">' + renderPeekCardHtml(true) + '</div>' : '') +
           (state.remoteKbdOpen && !state.hudHidden ? '<div class="rds-remote-kbd-overlay">' + renderKeyDeckHtml('overlay') + '</div>' : '') +
-          ((state.zoomBarOpen || state.remoteZoom > 1.02) && !state.hudHidden ? (
-            '<div class="rds-zoom-bar" data-zoom-bar><span class="rds-zoom-val" data-zoom-val>' + state.remoteZoom.toFixed(1) + '×</span><div class="rds-zoom-track" data-zoom-track>' + ticks.join('') + '<span class="rds-zoom-thumb" data-zoom-thumb style="left:' + zoomPct.toFixed(1) + '%"></span></div><button type="button" class="rds-fit-btn" data-action="zoom-fit">100% Fit</button></div>'
-          ) : '') +
           '<div class="rds-hotbar-wrap' + (state.leftHanded ? ' is-left-handed' : '') + (state.hudHidden ? ' is-hud-hidden' : '') + '" data-hud-hotbar>' +
             '<div class="rds-capsule rds-cap-1">' +
               '<button type="button" class="rds-hb-btn" data-action="exit-desktop" title="Disconnect ' + escapeHtml(desktopObj.name) + '">' + IC.chevLeft + '</button>' +
               '<button type="button" class="rds-hb-btn" data-action="toggle-telemetry" title="Display &amp; Stats">' + IC.gear + '</button>' +
               '<button type="button" class="rds-hb-btn is-blue-tint" data-action="cycle-display" title="Virtual Display">' + IC.display + '</button>' +
-              '<button type="button" class="rds-hb-btn' + (state.zoomBarOpen || state.remoteZoom > 1.02 ? ' is-blue' : '') + '" data-action="toggle-zoom" title="Zoom 2.5×">' + IC.split + '</button>' +
+              '<button type="button" class="rds-hb-btn' + (state.remoteZoom > 1.02 ? ' is-blue' : '') + '" data-action="toggle-zoom" title="Zoom 2.5×">' + IC.split + '</button>' +
               '<button type="button" class="rds-agent-bead-btn' + (beadPending ? '' : ' is-clear') + '" data-action="toggle-remote-peek" title="Agent Peek"><span class="rds-bead ' + (beadPending ? 'is-asking' : 'is-working') + '"></span><span>' + (beadPending ? '1' : '4') + '</span></button>' +
             '</div>' +
             '<div class="rds-capsule rds-cap-2">' +
@@ -6172,7 +6165,7 @@
               '<button type="button" class="rds-hb-btn" data-key="Escape">esc</button>' +
               '<button type="button" class="rds-hb-btn' + (state.exposeActive ? ' is-lit' : '') + '" data-action="toggle-expose">' + IC.expose + '</button>' +
               '<button type="button" class="rds-hb-btn' + (state.spotlightOpen ? ' is-lit' : '') + '" data-action="toggle-spotlight">' + IC.search + '</button>' +
-              '<button type="button" class="rds-hb-btn' + (state.remoteZoom > 1.02 ? ' is-blue' : '') + '" data-action="toggle-zoom" style="font-size:10px">' + (state.remoteZoom > 1.02 ? state.remoteZoom.toFixed(1) + '×' : '2.5×') + '</button>' +
+              '<button type="button" class="rds-hb-btn' + (state.remoteZoom > 1.02 ? ' is-blue' : '') + '" data-action="toggle-zoom" style="font-size:10px">' + (state.remoteZoom > 1.02 ? 'Fit' : '2.5×') + '</button>' +
               '<button type="button" class="rds-hb-btn" data-action="toast" data-msg="Reflex Camera · CMIOExtension ready">' + IC.cam + '</button>' +
             '</div>' +
             '<div class="rds-cap-3-stack">' +
@@ -6942,7 +6935,7 @@
     }
 
     /* ----------------------------------------------------------------------
-       High-Frequency Surface Interactions (Cursor, Zoom Ruler, Trackpad, Wheel)
+       High-Frequency Surface Interactions (Cursor, Trackpad, Wheel)
        ---------------------------------------------------------------------- */
     function bindDynamicSurfaceEvents() {
       // 1. Live macOS Pointer Tracking on Unfolded Remote Mac
@@ -6952,7 +6945,7 @@
         const macCursor = remoteSurf.querySelector('[data-mac-cursor]');
         if (!macCursor) return;
         remoteSurf.addEventListener('pointermove', function (e) {
-          if (e.target.closest('.rds-hotbar-wrap, .rds-zoom-bar, .rds-remote-kbd-overlay, .rds-remote-peek-pop')) return;
+          if (e.target.closest('.rds-hotbar-wrap, .rds-remote-kbd-overlay, .rds-remote-peek-pop')) return;
           const r = remoteSurf.getBoundingClientRect();
           if (!r.width || !r.height) return;
           const x = Math.max(2, Math.min(97, ((e.clientX - r.left) / r.width) * 100));
@@ -6964,36 +6957,7 @@
         });
       });
 
-      // 2. Draggable Camera-Style 2.5x Zoom Scrubber
-      queryAllScreens('[data-zoom-track]').forEach(function (zoomTrack) {
-        if (zoomTrack.dataset.rdsBound === '1') return;
-        zoomTrack.dataset.rdsBound = '1';
-        const stage = zoomTrack.closest('[data-remote-surface]');
-        const zoomThumb = stage && stage.querySelector('[data-zoom-thumb]');
-        const zoomVal = stage && stage.querySelector('[data-zoom-val]');
-        const macCanvas = stage && stage.querySelector('[data-mac-canvas]');
-        if (!zoomThumb || !macCanvas) return;
-        let dragging = false;
-        const applyAt = function (clientX) {
-          const r = zoomTrack.getBoundingClientRect();
-          const t = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
-          const z = Math.round((1.0 + t * 2.0) * 10) / 10;
-          state.remoteZoom = z;
-          zoomThumb.style.left = (t * 100).toFixed(1) + '%';
-          if (zoomVal) zoomVal.textContent = z.toFixed(1) + '×';
-          macCanvas.style.transform = 'scale(' + z.toFixed(2) + ')';
-        };
-        zoomTrack.addEventListener('pointerdown', function (e) {
-          yieldTour();
-          dragging = true;
-          zoomTrack.setPointerCapture && zoomTrack.setPointerCapture(e.pointerId);
-          applyAt(e.clientX);
-        });
-        zoomTrack.addEventListener('pointermove', function (e) { if (dragging) applyAt(e.clientX); });
-        zoomTrack.addEventListener('pointerup', function () { dragging = false; });
-      });
-
-      // 3. Dedicated Trackpad + 44px Blue Halo + 350ms Drag-Lock (Cover, Clamshell, Pro)
+      // 2. Dedicated Trackpad + 44px Blue Halo + 350ms Drag-Lock (Cover, Clamshell, Pro)
       queryAllScreens('[data-trackpad]').forEach(function (pad) {
         if (pad.dataset.rdsBound === '1') return;
         pad.dataset.rdsBound = '1';
@@ -7067,7 +7031,7 @@
         pad.addEventListener('pointerleave', endPad);
       });
 
-      // 4. Machined Right-Edge Vertical Scroll Wheel
+      // 3. Machined Right-Edge Vertical Scroll Wheel
       queryAllScreens('[data-scroll-wheel]').forEach(function (wheel) {
         if (wheel.dataset.rdsBound === '1') return;
         wheel.dataset.rdsBound = '1';
@@ -7106,7 +7070,7 @@
         wheel.addEventListener('pointercancel', endW);
       });
 
-      // 5. Hideable HUD Grabber Drag-Down / Drag-Up Gesture (Remote Mac Hotbar)
+      // 4. Hideable HUD Grabber Drag-Down / Drag-Up Gesture (Remote Mac Hotbar)
       queryAllScreens('[data-hud-grabber]').forEach(function (grab) {
         if (grab.dataset.hudBound === '1') return;
         grab.dataset.hudBound = '1';
@@ -7142,7 +7106,7 @@
         });
       });
 
-      // 6. Controlled Input Sync (Agents Search + Ask bar + Feed Reply bar)
+      // 5. Controlled Input Sync (Agents Search + Ask bar + Feed Reply bar)
       queryAllScreens('[data-input="agent-search"]').forEach(function (inp) {
         if (inp.dataset.rdsBound === '1') return;
         inp.dataset.rdsBound = '1';
@@ -7209,7 +7173,6 @@
       if (next) {
         state.remotePeekOpen = false;
         state.remoteKbdOpen = false;
-        state.zoomBarOpen = false;
       }
       // Smooth spring slide in-place if 3-capsule hotbar is mounted (zero DOM flash!)
       const screenEl = getActiveScreenEl();
@@ -7219,7 +7182,7 @@
         hotbar.classList.toggle('is-hud-hidden', next);
         reveal.classList.toggle('is-visible', next);
         if (next) {
-          screenEl.querySelectorAll('.rds-remote-peek-pop, .rds-remote-kbd-overlay, .rds-zoom-bar').forEach(function (el) {
+          screenEl.querySelectorAll('.rds-remote-peek-pop, .rds-remote-kbd-overlay').forEach(function (el) {
             el.remove();
           });
         }
@@ -7706,19 +7669,7 @@
           renderAll(true);
           break;
         case 'toggle-zoom':
-          if (state.remoteZoom > 1.02 || state.zoomBarOpen) {
-            state.remoteZoom = 1.0;
-            state.zoomBarOpen = false;
-          } else {
-            state.remoteZoom = 2.5;
-            state.zoomBarOpen = true;
-          }
-          renderAll(true);
-          break;
-        case 'zoom-fit':
-          state.remoteZoom = 1.0;
-          state.zoomBarOpen = false;
-          showToast('Zoom reset · 100% Fit');
+          state.remoteZoom = state.remoteZoom > 1.02 ? 1.0 : 2.5;
           renderAll(true);
           break;
         case 'toggle-mic':

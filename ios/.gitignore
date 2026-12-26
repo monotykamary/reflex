@@ -3,3 +3,7 @@ Frameworks/ReflexClientFFI.xcframework/
 
 # Generated Xcode project (recreate via `cd ios && xcodegen generate`)
 ReflexiOS.xcodeproj/
+Pods/
+ReflexiOS.xcworkspace/
+build/
+.xcode.env*

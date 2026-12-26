@@ -1,3 +1,4 @@
+#if DEBUG
 import ReflexShared
 import SwiftUI
 import UIKit
@@ -367,3 +368,4 @@ public struct MachinedScrollWheelView: View {
         .accessibilityLabel("Vertical scroll wheel")
     }
 }
+#endif

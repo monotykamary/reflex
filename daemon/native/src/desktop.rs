@@ -23,6 +23,7 @@ mod mic;
 mod process;
 mod settings;
 mod transport;
+mod viewer;
 pub use machines::machines;
 use machines::{binary, discover, normalize, quote, ssh, valid};
 pub use transport::{camera, proxy};
@@ -65,6 +66,7 @@ struct Upstream {
     machine: Value,
     life: Arc<Lifecycle>,
     diagnostics: Arc<Mutex<Value>>,
+    display_modes: viewer::ModeList,
     mic: Mutex<Value>,
     mic_owner: AtomicU64,
     camera_owner: AtomicU64,

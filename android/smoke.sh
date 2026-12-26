@@ -75,10 +75,13 @@ PY
 sleep 6
 tap pair 'Scan QR code'
 sleep 4
+grep -q 'Open QR image' captures/pair.xml
+grep -q 'Open Classic Web App' captures/pair.xml
 tap scanner Cancel
 tap link 'Paste pairing link'
 # Avoid dropping keystrokes while the emulator is still starting the IME.
-for part in 'https://mini.example.ts.net' ':8443/?p=' 0123456789abcdef 0123456789abcdef; do
+sleep 2
+for part in 'https://' 'mini.' 'example.' 'ts.net' ':8443/?p=' 01234567 89abcdef 01234567 89abcdef; do
     adb shell input text "$part"
     sleep .3
 done
@@ -119,3 +122,41 @@ tap_desktop
 check_state reenter 'Fullscreen 3'
 tap_desktop
 check_state normal 'Returned 4'
+
+# Simulate an expired session on this disposable debug emulator. This checks
+# that the bundled RN screens load offline and an action survives a tab change.
+adb shell am force-stop dev.reflex.phone
+adb shell run-as dev.reflex.phone mkdir -p shared_prefs
+echo '<map><string name="origin">https://mini.example.ts.net</string></map>' |
+    adb shell 'run-as dev.reflex.phone sh -c "cat > shared_prefs/phone.xml"'
+adb shell am start -W dev.reflex.phone/.MainActivity
+sleep 4
+tap agents 'Select machine'
+grep -q 'Attach image' captures/agents.xml
+tap machines 'This Mac'
+tap compose 'Ask your agents'
+adb shell input text draftcheck
+tap draft Send
+tap failed-send Settings
+grep -q 'draftcheck' captures/failed-send.xml
+grep -q 'reach your Mac. Try again' captures/failed-send.xml
+grep -q 'Cannot reach your Mac' captures/agents.xml
+tap settings Dark
+grep -q 'class="android.widget.Switch"' captures/settings.xml
+adb shell run-as dev.reflex.phone cat shared_prefs/phone.xml | grep -q 'name="pref_appearance">dark<'
+tap dark Feed
+tap feed Back
+if grep -Eq '(content-desc|text)="(Agents|Feed|Desktops|Profiles|Settings)"' captures/feed.xml; then
+    echo "Bottom tabs remained visible in Feed" >&2
+    exit 1
+fi
+tap returned Profiles
+grep -q 'Terminal theme' captures/returned.xml
+tap profiles Feed
+adb shell input keyevent BACK
+tap restored-profiles Agents
+grep -q 'No profiles on this machine yet' captures/restored-profiles.xml
+tap home '+ New / Resume'
+grep -q 'draftcheck' captures/home.xml
+tap new Back
+grep -q 'Open Classic Web App' captures/new.xml

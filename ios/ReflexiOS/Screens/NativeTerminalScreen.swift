@@ -1,3 +1,4 @@
+#if DEBUG
 import ReflexShared
 import SwiftTerm
 import SwiftUI
@@ -576,7 +577,7 @@ public struct NativeTerminalScreen: View {
                 }
                 .foregroundStyle(fg)
                 .buttonStyle(Pressable())
-                .accessibilityLabel("Back to Agents")
+                .accessibilityLabel(store.selectedTab == .feed ? "Back to feed" : "Back to Agents")
             }
 
             Button {
@@ -1148,3 +1149,4 @@ private struct SwiftTermUIViewRepresentable: UIViewRepresentable {
         func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     }
 }
+#endif

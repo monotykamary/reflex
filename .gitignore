@@ -39,3 +39,4 @@ web/phone-worker.js
 .env.*
 !.env.example
 waitlist-admin-token
+/mobile/node_modules/

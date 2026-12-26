@@ -1,0 +1,23 @@
+ENV['RCT_NEW_ARCH_ENABLED'] = '0'
+require_relative '../mobile/node_modules/react-native/scripts/react_native_pods'
+
+platform :ios, '26.0'
+prepare_react_native_project!
+
+target 'ReflexiOS' do
+  react_native = '../mobile/node_modules/react-native'
+  use_react_native!(
+    :path => react_native,
+    :app_path => File.expand_path('../mobile', __dir__)
+  )
+
+  post_install do |installer|
+    react_native_post_install(installer, react_native, :mac_catalyst_enabled => false)
+    # fmt 11.0.2's compile-time format checks fail with Xcode 27's Clang.
+    installer.pods_project.targets.select { |target| target.name == 'fmt' }.each do |target|
+      target.build_configurations.each do |config|
+        config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++17'
+      end
+    end
+  end
+end

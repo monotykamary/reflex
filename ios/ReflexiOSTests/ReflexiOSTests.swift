@@ -5,6 +5,35 @@ import XCTest
 
 final class ReflexiOSTests: XCTestCase {
 
+    func testPairedWebRouteEscapesProfileAndDropsCredentials() throws {
+        let base = "https://mac.example:8443/old?token=secret#old"
+        let url = try XCTUnwrap(PairedRoute.new("codex[qa+test]").url(base: base, preferences: [:]))
+        XCTAssertTrue(url.absoluteString.contains("qa%2Btest"))
+        XCTAssertFalse(url.absoluteString.contains("secret"))
+        XCTAssertTrue(url.absoluteString.contains("reflexHost=new"))
+        XCTAssertEqual(PairedRoute.feed.url(base: base, preferences: [:])?.fragment, "feed")
+        XCTAssertEqual(PairedRoute.desktops.url(base: base, preferences: [:])?.fragment, "desktops")
+        XCTAssertNil(PairedRoute.feed.url(base: "https://user:secret@server", preferences: [:]))
+    }
+
+    func testAskRetainsProfileAndScopesRemoteTargets() throws {
+        let json = #"{"type":"resume","cwd":"work:/tmp/demo","kind":"codex","profile":"qa","session":"abc","mode":"fork"}"#
+        let action = try JSONDecoder().decode(AskRanking.Action.self, from: Data(json.utf8))
+        let (path, payload) = try action.request(target: "work", prompt: "fix /tmp/pic.jpg", label: "test")
+        XCTAssertEqual(path, "/api/resume")
+        XCTAssertEqual(payload["cwd"], "work:/tmp/demo")
+        XCTAssertEqual(payload["profile"], "qa")
+        XCTAssertEqual(payload["mode"], "fork")
+        XCTAssertEqual(payload["text"], "fix /tmp/pic.jpg")
+        XCTAssertThrowsError(try action.request(target: ".", prompt: "fix", label: "test"))
+        XCTAssertThrowsError(try action.request(target: "other", prompt: "fix", label: "test"))
+        let spawn = AskRanking.Action(type: "spawn", cwd: "/tmp/demo", kind: "claude[work]")
+        let (_, fields) = try spawn.request(target: "studio", prompt: "fix", label: "test")
+        XCTAssertEqual(fields["cwd"], "studio:/tmp/demo")
+        XCTAssertEqual(fields["profile"], "work")
+        XCTAssertEqual(fields["kind"], "claude")
+    }
+
     // MARK: - KeyDeck Formal Modifier Transitions (frontend/src/keyboard/transitions.ts parity)
 
     func testModifierTapTransitions() {
@@ -512,19 +541,6 @@ final class ReflexiOSTests: XCTestCase {
         XCTAssertEqual(ReflexTerminalThemes.theme(named: "Auto", colorScheme: .dark).name, "Tokyo Night")
         XCTAssertEqual(ReflexTerminalThemes.theme(named: "Auto", colorScheme: .light).name, "Tokyo Night Day")
         XCTAssertEqual(ReflexTerminalThemes.theme(named: "Dracula", colorScheme: .dark).background, "#282a36")
-
-        let groups = ProfileLimitGrouper.group([
-            ProfileUsageWindow(label: "5h", percent: 34, resetsAtMs: nil),
-            ProfileUsageWindow(label: "Week", percent: 18, resetsAtMs: nil),
-            ProfileUsageWindow(label: "Opus · Week", percent: 42, resetsAtMs: nil),
-        ])
-        XCTAssertEqual(groups.map(\.name), ["All models", "Opus"])
-        XCTAssertEqual(groups[0].entries.map(\.span), ["5h", "Week"])
-        XCTAssertEqual(groups[1].entries.map(\.span), ["Week"])
-
-        let nowMs = 1_700_000_000_000
-        XCTAssertEqual(ProfileLimitGrouper.tokenLife(expiresMs: nowMs - 60_000, nowMs: nowMs), "token expired")
-        XCTAssertEqual(ProfileLimitGrouper.tokenLife(expiresMs: nowMs + 180 * 60_000, nowMs: nowMs), "token 3h left")
 
         XCTAssertEqual(
             FeedMediaSanitizer.safeBasename("/Users/example/Projects/demo/si-jit-12.png"),

@@ -1,6 +1,131 @@
 import XCTest
 
 final class Mobile: XCTestCase {
+  func testSharedWorkspace() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--demo", "--demo-posture=portrait"]
+    app.launch()
+    let create = app.buttons["+ New / Resume"]
+    XCTAssertTrue(create.waitForExistence(timeout: 15))
+    create.tap()
+    XCTAssertTrue(app.navigationBars["Start or Resume"].waitForExistence(timeout: 5))
+    app.terminate()
+
+    app.launchArguments = ["--demo", "--demo-posture=portrait", "--demo-screen=settings"]
+    app.launch()
+    let routing = app.switches["Use images for routing"]
+    XCTAssertTrue(routing.waitForExistence(timeout: 10))
+    let initial = routing.value as? String
+    routing.tap()
+    let changed = expectation(for: NSPredicate(format: "value == %@", initial == "1" ? "0" : "1"), evaluatedWith: routing)
+    wait(for: [changed], timeout: 5)
+    routing.tap()
+  }
+
+  func testMatchViewerResolution() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--demo", "--demo-posture=portrait", "--demo-screen=settings"]
+    app.launch()
+    let resize = app.switches["Match Viewer Resolution"]
+    XCTAssertTrue(resize.waitForExistence(timeout: 12))
+    for _ in 0..<5 where !resize.isHittable { app.swipeUp() }
+    let initiallyOn = resize.value as? String == "1"
+    resize.tap()
+    let changed = expectation(for: NSPredicate(format: "value == %@", initiallyOn ? "0" : "1"), evaluatedWith: resize)
+    wait(for: [changed], timeout: 5)
+    app.buttons["Desktops"].tap()
+    let desktopResize = app.buttons["Match Viewer Resolution"]
+    XCTAssertTrue(desktopResize.waitForExistence(timeout: 6))
+    XCTAssertEqual(desktopResize.value as? String, initiallyOn ? "Off" : "On")
+  }
+
+  func testSharedProfiles() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--demo", "--demo-screen=profiles", "--demo-posture=portrait"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["claude[tom]"].waitForExistence(timeout: 12))
+    app.buttons["Refresh"].tap()
+    XCTAssertTrue(app.staticTexts["codex[work]"].exists)
+  }
+
+  func testTabletAgentSplit() throws {
+    guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Tablet only") }
+    let app = XCUIApplication()
+    let original = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = original }
+    XCUIDevice.shared.orientation = .landscapeLeft
+    app.launchArguments = ["--demo"]
+    app.launch()
+    let search = app.textFields["Search agents"]
+    let keyboard = app.buttons["Show KeyDeck"]
+    XCTAssertTrue(search.waitForExistence(timeout: 15))
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+    XCTAssertLessThan(search.frame.maxX, keyboard.frame.minX)
+    keyboard.tap()
+    XCTAssertTrue(app.buttons["Hide KeyDeck"].waitForExistence(timeout: 5))
+    XCTAssertTrue(search.exists)
+  }
+
+  func testPairedWebSurfaces() throws {
+    guard let token = ProcessInfo.processInfo.environment["REFLEX_SIM_FIXTURE_TOKEN"], !token.isEmpty else {
+      throw XCTSkip("Requires the loopback web fixture on port 19645")
+    }
+    let app = XCUIApplication()
+    let original = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = original }
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    XCUIDevice.shared.orientation = tablet ? .landscapeLeft : .portrait
+    app.launchArguments = ["--server-url=http://127.0.0.1:19645", "--server-token=" + token, "--screen=agents"]
+    app.launch()
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    let create = app.buttons["+ New / Resume"]
+    XCTAssertTrue(create.waitForExistence(timeout: 15))
+    if tablet {
+      XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10))
+      sleep(2)
+      capture("split")
+    }
+    create.tap()
+    let resume = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Resume Recent")).firstMatch
+    XCTAssertTrue(resume.waitForExistence(timeout: 10))
+    capture("new")
+    app.buttons["Close"].firstMatch.tap()
+    XCTAssertTrue(resume.waitForNonExistence(timeout: 5))
+    let feed = app.buttons["Feed"].firstMatch
+    XCTAssertTrue(feed.waitForExistence(timeout: 10))
+    feed.tap()
+    let comments = app.buttons["Comments"].firstMatch
+    XCTAssertTrue(comments.waitForExistence(timeout: 15))
+    XCTAssertFalse(feed.exists)
+    capture("feed")
+    comments.tap()
+    let close = app.buttons["Close comments"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 5))
+    capture("comments")
+    close.tap()
+    let back = app.buttons["Back"].firstMatch
+    XCTAssertTrue(back.waitForExistence(timeout: 5))
+    back.tap()
+    XCTAssertTrue(create.waitForExistence(timeout: 10))
+    app.buttons["Desktops"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Refresh Macs"].firstMatch.waitForExistence(timeout: 15))
+    capture("desktops")
+    let stream = app.buttons["Stream"].firstMatch
+    XCTAssertTrue(stream.waitForExistence(timeout: 8))
+    stream.tap()
+    let closeStream = app.buttons["Close stream"].firstMatch
+    XCTAssertTrue(closeStream.waitForExistence(timeout: 15))
+    XCTAssertFalse(feed.exists)
+    capture("stream")
+    closeStream.tap()
+    XCTAssertTrue(feed.waitForExistence(timeout: 8))
+  }
+
   func testVisualParity() throws {
     guard ProcessInfo.processInfo.environment["REFLEX_PARITY"] == "1" else {
       throw XCTSkip("Requires the loopback fixture and Reference app")
@@ -54,7 +179,7 @@ final class Mobile: XCTestCase {
         XCTAssertTrue(comments.waitForExistence(timeout: 3))
       } else {
         if screen == "terminal" {
-          XCTAssertTrue(app.buttons["Show KeyDeck"].waitForExistence(timeout: 10))
+          XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10))
           XCTAssertFalse(app.keyboards.firstMatch.exists)
         } else {
           XCTAssertTrue(app.buttons["Feed"].firstMatch.waitForExistence(timeout: 5))
@@ -106,11 +231,20 @@ final class Mobile: XCTestCase {
   }
 
   func testFeed() throws {
-    guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone only") }
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    let original = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = original }
+    XCUIDevice.shared.orientation = tablet ? .landscapeLeft : .portrait
     let app = XCUIApplication()
-    app.launchArguments = ["--demo", "--demo-screen=feed", "--demo-posture=portrait"]
+    app.launchArguments = ["--demo", "--demo-screen=profiles"]
     app.launch()
+    let feed = app.buttons["Feed"].firstMatch
+    XCTAssertTrue(feed.waitForExistence(timeout: 12))
+    feed.tap()
     XCTAssertTrue(app.staticTexts["1/4"].waitForExistence(timeout: 8))
+    XCTAssertFalse(feed.exists)
+    XCTAssertFalse(app.buttons["Settings"].exists)
+    XCTAssertFalse(app.textFields["Search agents"].exists)
     let prompt = app.staticTexts["Allow remote Xcode Simulator test run?"]
     XCTAssertFalse(prompt.exists)
     app.buttons["Needs you · 1"].tap()
@@ -124,9 +258,29 @@ final class Mobile: XCTestCase {
     XCTAssertTrue(close.waitForExistence(timeout: 4))
 
     XCTAssertTrue(app.buttons["Attach image"].firstMatch.exists)
+    if tablet {
+      XCTAssertGreaterThan(close.frame.midX, app.frame.midX)
+    } else {
+      app.buttons["Expand comments"].tap()
+      XCTAssertTrue(app.buttons["Collapse comments"].waitForExistence(timeout: 4))
+      app.buttons["Collapse comments"].tap()
+    }
     close.tap()
+    XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.74))
+    start.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14)))
+    XCTAssertTrue(app.staticTexts["2/4"].waitForExistence(timeout: 5))
+    let authors = app.buttons.matching(identifier: "Open agent terminal").allElementsBoundByIndex
+    try XCTUnwrap(authors.first(where: { $0.isHittable })).tap()
+    let back = app.buttons["Back to feed"]
+    XCTAssertTrue(back.waitForExistence(timeout: 6))
+    back.tap()
+    XCTAssertTrue(app.staticTexts["2/4"].waitForExistence(timeout: 5))
     app.buttons["Back from feed"].tap()
-    XCTAssertTrue(app.buttons["Feed"].firstMatch.waitForExistence(timeout: 4))
+    XCTAssertTrue(feed.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.staticTexts["claude[tom]"].waitForExistence(timeout: 8))
+    feed.tap()
+    XCTAssertTrue(app.staticTexts["2/4"].waitForExistence(timeout: 5))
   }
 
   func testTerminalKeyboard() throws {

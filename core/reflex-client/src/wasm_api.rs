@@ -140,7 +140,7 @@ impl WasmRemoteControl {
     }
 
     pub fn pinch_or_scrub_zoom(&mut self, zoom_pct: u32) -> String {
-        serde_json::to_string(&self.inner.pinch_or_scrub_zoom(zoom_pct)).unwrap_or_default()
+        serde_json::to_string(&self.inner.pinch_zoom(zoom_pct)).unwrap_or_default()
     }
 
     pub fn fit(&mut self) -> String {

@@ -5,7 +5,7 @@ import WebKit
 
 // Native macOS Desktops panel (beside the edge rail) + native WKWebView
 // desktop viewer window with WebCodecs H.264, Opus mic passthrough, clean
-// fullscreen HUD, and fullscreen CGEventTap shortcut capture (Homerow, etc.).
+// fullscreen HUD, and click-to-capture desktop input (Homerow, etc.).
 
 @MainActor
 final class DesktopsModel: ObservableObject {
@@ -509,7 +509,18 @@ struct DesktopsHost: View {
     }
 }
 
-// MARK: - Native macOS Desktop Viewer Window (WKWebView + Fullscreen Key Capture)
+// MARK: - Native macOS Desktop Viewer
+
+// Only a real click delivered to this window can start capture. A page
+// message, a reload or a focus change cannot acquire the system event tap.
+private final class StreamWindow: NSWindow {
+    var onClick: ((NSPoint) -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        super.sendEvent(event)
+        if event.type == .leftMouseDown { onClick?(event.locationInWindow) }
+    }
+}
 
 @MainActor
 final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
@@ -535,7 +546,8 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
     private let webView: WKWebView
     private var lastURL: URL?
     private var isFullScreen = false
-    private let keyCapture = FullscreenKeyCapture()
+    private let capture = StreamInputCapture()
+    private var clickGeneration = 0
     private var appResignObserver: NSObjectProtocol?
 
     static func open(machine: String, title: String?, url: URL) {
@@ -567,7 +579,7 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
         wv.allowsBackForwardNavigationGestures = false
         self.webView = wv
 
-        let win = NSWindow(
+        let win = StreamWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -588,11 +600,24 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
         wv.navigationDelegate = self
         config.userContentController.add(WeakScriptMessageHandler(self), name: "reflexNative")
 
-        keyCapture.onKeyEvent = { [weak self] type, key, code, mods in
+        win.onClick = { [weak self] point in self?.clicked(point) }
+        capture.onRelease = { [weak self] in self?.releaseCapture() }
+        capture.bounds = { [weak self] in
+            guard let self, let window, window.isKeyWindow, NSApp.isActive,
+                  let screen = NSScreen.screens.first else { return nil }
+            // Quartz uses a top-left origin on the primary display, even
+            // when the viewer is on a different screen.
+            let rect = window.convertToScreen(webView.convert(webView.visibleRect, to: nil))
+            return CGRect(x: rect.minX, y: screen.frame.maxY - rect.maxY,
+                          width: rect.width, height: rect.height)
+        }
+        capture.onKeyEvent = { [weak self] type, key, code, mods in
             self?.forwardKeyToWebView(type: type, key: key, code: code, mods: mods)
         }
-        keyCapture.onExitFullscreenShortcut = { [weak self] in
-            self?.window?.toggleFullScreen(nil)
+        capture.onExitFullscreenShortcut = { [weak self] in
+            guard let self else { return }
+            releaseCapture()
+            if isFullScreen { window?.toggleFullScreen(nil) }
         }
 
         appResignObserver = NotificationCenter.default.addObserver(
@@ -600,7 +625,7 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.syncKeyCapture() }
+            MainActor.assumeIsolated { self?.releaseCapture() }
         }
 
         load(url: url)
@@ -610,27 +635,55 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
     required init?(coder: NSCoder) { fatalError() }
 
     func load(url: URL) {
+        releaseCapture()
         lastURL = url
         webView.load(URLRequest(url: url))
     }
 
     private func syncOverlayFullscreen() {
-        let captured = keyCapture.active
+        let captured = capture.active
         let js = "window.__reflexNativeFullscreen && window.__reflexNativeFullscreen(\(isFullScreen ? "true" : "false"), \(captured ? "true" : "false"));"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    private func syncKeyCapture() {
-        let shouldCapture = isFullScreen && (window?.isKeyWindow == true) && NSApp.isActive
-        if shouldCapture {
-            keyCapture.start()
-        } else {
-            keyCapture.stop()
+    private func clicked(_ point: NSPoint) {
+        clickGeneration += 1
+        let generation = clickGeneration
+        let clickedAt = ProcessInfo.processInfo.systemUptime
+        let p = webView.convert(point, from: nil)
+        let bounds = webView.bounds
+        guard !webView.isLoading, bounds.contains(p), let url = webView.url, let lastURL,
+              url.scheme == lastURL.scheme, url.host == lastURL.host, url.port == lastURL.port,
+              url.path == lastURL.path else { releaseCapture(); return }
+        let x = (p.x - bounds.minX) / bounds.width
+        let y = (p.y - bounds.minY) / bounds.height
+        webView.callAsyncJavaScript(
+            "return window.__reflexNativeCanCapture?.(x,y) === true",
+            arguments: ["x": x, "y": webView.isFlipped ? y : 1 - y], in: nil, in: .page
+        ) { [weak self] result in
+            guard let self, generation == self.clickGeneration,
+                  let window = self.window, window.isKeyWindow, NSApp.isActive else { return }
+            guard case .success(let allowed) = result, allowed as? Bool == true else {
+                self.releaseCapture()
+                return
+            }
+            // A stalled web process must not capture input long after the click.
+            guard !self.capture.active, ProcessInfo.processInfo.systemUptime - clickedAt < 0.75 else { return }
+            self.capture.start()
+            self.webView.evaluateJavaScript(self.capture.active
+                ? "window.__reflexNativeCapture?.('captured')"
+                : "window.__reflexNativeCapture?.('unavailable')")
         }
-        syncOverlayFullscreen()
     }
 
-    private func forwardKeyToWebView(type: String, key: String, code: String, mods: FullscreenKeyCapture.Mods) {
+    private func releaseCapture() {
+        clickGeneration += 1
+        guard capture.active else { return }
+        capture.stop()
+        webView.evaluateJavaScript("window.__reflexNativeCapture?.('released')")
+    }
+
+    private func forwardKeyToWebView(type: String, key: String, code: String, mods: StreamInputCapture.Mods) {
         guard let keyJSON = jsonString(key), let codeJSON = jsonString(code) else { return }
         let js = "window.__reflexNativeKey && window.__reflexNativeKey('\(type)', \(keyJSON), \(codeJSON), {meta:\(mods.meta),ctrl:\(mods.ctrl),alt:\(mods.alt),shift:\(mods.shift),repeat:\(mods.isRepeat)});"
         webView.evaluateJavaScript(js, completionHandler: nil)
@@ -650,6 +703,8 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
               let body = message.body as? [String: Any],
               let action = body["action"] as? String else { return }
         switch action {
+        case "releaseCapture":
+            releaseCapture()
         case "toggleFullscreen":
             window?.toggleFullScreen(nil)
         case "close":
@@ -732,6 +787,14 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
         return nil
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        releaseCapture()
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        releaseCapture()
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         syncOverlayFullscreen()
     }
@@ -745,32 +808,32 @@ final class DesktopStreamWindowController: NSWindowController, NSWindowDelegate,
 
     func windowDidEnterFullScreen(_ notification: Notification) {
         isFullScreen = true
-        syncKeyCapture()
+        syncOverlayFullscreen()
         AppDelegate.current?.refreshFullScreenRail()
     }
 
     func windowWillExitFullScreen(_ notification: Notification) {
         isFullScreen = false
-        keyCapture.stop()
+        releaseCapture()
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
         isFullScreen = false
-        syncKeyCapture()
+        syncOverlayFullscreen()
         AppDelegate.current?.refreshFullScreenRail()
     }
 
-    func windowDidBecomeKey(_ notification: Notification) {
-        syncKeyCapture()
+    func windowDidResignKey(_ notification: Notification) {
+        releaseCapture()
     }
 
-    func windowDidResignKey(_ notification: Notification) {
-        syncKeyCapture()
+    func windowWillMiniaturize(_ notification: Notification) {
+        releaseCapture()
     }
 
     func windowWillClose(_ notification: Notification) {
         isFullScreen = false
-        keyCapture.stop()
+        releaseCapture()
         if let obs = appResignObserver {
             NotificationCenter.default.removeObserver(obs)
             appResignObserver = nil
@@ -788,163 +851,6 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     init(_ target: WKScriptMessageHandler) { self.target = target }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(userContentController, didReceive: message)
-    }
-}
-
-// MARK: - Fullscreen Global Shortcut & Hold-and-Release Key Capture (Homerow, ⌘Tab, ⌘Space, etc.)
-
-/// Active ONLY while a `DesktopStreamWindowController` is key AND in fullscreen.
-/// Intercepts macOS system-level shortcuts (e.g. `⌘⇧Space` for Homerow, `⌘Space`,
-/// `⌘Tab`, `⌘H`, `⌘M`, `⌘Q`, `CapsLock`, `⌃Arrows`) and forwards discrete
-/// `keydown`/`keyup` events to voxl so hold-and-release chords work natively.
-/// `⌃⌥⌘F` is reserved as an unswallowable escape hatch to exit fullscreen.
-@MainActor
-private final class FullscreenKeyCapture {
-    struct Mods {
-        var meta: Bool
-        var ctrl: Bool
-        var alt: Bool
-        var shift: Bool
-        var isRepeat: Bool
-    }
-
-    var onKeyEvent: ((_ type: String, _ key: String, _ code: String, _ mods: Mods) -> Void)?
-    var onExitFullscreenShortcut: (() -> Void)?
-    private(set) var active = false
-
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
-    private var swallowedCodes: Set<Int64> = []
-    private var capsHeld = false
-
-    func start() {
-        guard tap == nil, AXIsProcessTrusted() else { return }
-        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
-            | (1 << CGEventType.keyUp.rawValue)
-            | (1 << CGEventType.flagsChanged.rawValue)
-        let refcon = Unmanaged.passUnretained(self).toOpaque()
-        guard let port = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: { _, type, event, refcon in
-                guard let refcon else { return Unmanaged.passUnretained(event) }
-                let me = Unmanaged<FullscreenKeyCapture>.fromOpaque(refcon).takeUnretainedValue()
-                return me.handle(type: type, event: event)
-            },
-            userInfo: refcon
-        ) else {
-            active = false
-            return
-        }
-        let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
-        CGEvent.tapEnable(tap: port, enable: true)
-        tap = port
-        source = src
-        active = true
-    }
-
-    func stop() {
-        swallowedCodes.removeAll()
-        capsHeld = false
-        if let port = tap {
-            CGEvent.tapEnable(tap: port, enable: false)
-            CFMachPortInvalidate(port)
-            tap = nil
-        }
-        if let src = source {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), src, .commonModes)
-            source = nil
-        }
-        active = false
-    }
-
-    private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            return Unmanaged.passUnretained(event)
-        }
-
-        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        let flags = event.flags
-        let cmd = flags.contains(.maskCommand)
-        let ctrl = flags.contains(.maskControl)
-        let alt = flags.contains(.maskAlternate)
-        let shift = flags.contains(.maskShift)
-        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-
-        // Unswallowable local escape hatch: Ctrl+Option+Cmd+F exits fullscreen.
-        if type == .keyDown && keyCode == 3 && cmd && ctrl && alt {
-            onExitFullscreenShortcut?()
-            return nil
-        }
-
-        // CapsLock hold-and-release (keyCode 57): forward cleanly as discrete keydown/keyup.
-        if type == .flagsChanged && keyCode == 57 {
-            let down = flags.contains(.maskAlphaShift)
-            if down != capsHeld {
-                capsHeld = down
-                let mods = Mods(meta: cmd, ctrl: ctrl, alt: alt, shift: shift, isRepeat: false)
-                onKeyEvent?(down ? "keydown" : "keyup", "CapsLock", "CapsLock", mods)
-            }
-            return nil
-        }
-
-        guard type == .keyDown || type == .keyUp else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        // Intercept macOS global shortcuts that AppKit/WindowServer would otherwise steal:
-        // - Cmd+Shift+Space (Homerow), Cmd+Space (Spotlight), Cmd+Tab (App Switcher),
-        //   Cmd+` (Window cycle), Cmd+H (Hide), Cmd+M (Minimize), Cmd+Q (Quit),
-        //   Cmd+W (Close local window), Ctrl+Arrow (Mission Control / Spaces).
-        let isSystemShortcut: Bool = {
-            if cmd && (keyCode == 49 || keyCode == 48 || keyCode == 50 || keyCode == 4 || keyCode == 46 || keyCode == 12 || keyCode == 13) {
-                return true
-            }
-            if ctrl && (keyCode == 123 || keyCode == 124 || keyCode == 125 || keyCode == 126) {
-                return true
-            }
-            return false
-        }()
-
-        if type == .keyDown && isSystemShortcut {
-            swallowedCodes.insert(keyCode)
-            if let (key, code) = Self.mapKey(keyCode) {
-                let mods = Mods(meta: cmd, ctrl: ctrl, alt: alt, shift: shift, isRepeat: isRepeat)
-                onKeyEvent?("keydown", key, code, mods)
-            }
-            return nil
-        }
-
-        if type == .keyUp && swallowedCodes.remove(keyCode) != nil {
-            if let (key, code) = Self.mapKey(keyCode) {
-                let mods = Mods(meta: cmd, ctrl: ctrl, alt: alt, shift: shift, isRepeat: false)
-                onKeyEvent?("keyup", key, code, mods)
-            }
-            return nil
-        }
-
-        return Unmanaged.passUnretained(event)
-    }
-
-    private static func mapKey(_ keyCode: Int64) -> (String, String)? {
-        switch keyCode {
-        case 49: return (" ", "Space")
-        case 48: return ("Tab", "Tab")
-        case 50: return ("`", "Backquote")
-        case 4: return ("h", "KeyH")
-        case 46: return ("m", "KeyM")
-        case 12: return ("q", "KeyQ")
-        case 13: return ("w", "KeyW")
-        case 123: return ("ArrowLeft", "ArrowLeft")
-        case 124: return ("ArrowRight", "ArrowRight")
-        case 125: return ("ArrowDown", "ArrowDown")
-        case 126: return ("ArrowUp", "ArrowUp")
-        default: return nil
-        }
     }
 }
 

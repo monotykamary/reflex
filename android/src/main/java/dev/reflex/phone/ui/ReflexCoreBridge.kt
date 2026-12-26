@@ -1,12 +1,8 @@
 package dev.reflex.phone.ui
 
-import android.graphics.BitmapFactory
 import android.util.Log
-import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,7 +22,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.reflex_client.FeedInboxHandle
@@ -38,11 +33,6 @@ import uniffi.reflex_client.reflexCoreVersion
 import uniffi.reflex_wire.ControlSurfaceMode
 import uniffi.reflex_wire.DevicePosture
 import uniffi.reflex_wire.EncodedKeyEvent
-import uniffi.reflex_wire.FeedMediaInfo
-import uniffi.reflex_wire.FeedOptionInfo
-import uniffi.reflex_wire.FeedPostInfo
-import uniffi.reflex_wire.FeedReplyInfo
-import uniffi.reflex_wire.FeedSnapshotResponse
 import uniffi.reflex_wire.KeyboardLayoutPreset
 import uniffi.reflex_wire.KeyboardLayoutSpec
 import uniffi.reflex_wire.MeniscusRgba
@@ -50,10 +40,7 @@ import uniffi.reflex_wire.MeniscusTokens
 import uniffi.reflex_wire.ModifierKind
 import uniffi.reflex_wire.ModifierSnapshot
 import uniffi.reflex_wire.RemoteControlSnapshot
-import uniffi.reflex_wire.TerminalColor
-import uniffi.reflex_wire.TerminalColorKind
 import uniffi.reflex_wire.TerminalGridSnapshot as RustTerminalGridSnapshot
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 private const val RUST_LOG_TAG = "ReflexRustCore"
@@ -175,35 +162,14 @@ data class InboxUpdateModel(
 )
 
 @Immutable
+data class ReceiptModel(val id: String, val label: String, val detail: String)
+
+@Immutable
 data class ProfileWindowModel(
     val label: String,
     val percent: Int,
     val resetsAtMs: Long? = null,
 )
-
-@Immutable
-data class GroupedProfileLimit(
-    val group: String,
-    val entries: List<Pair<String, ProfileWindowModel>>,
-)
-
-/** Exact port of `groupLimits()` from `frontend/src/Profiles.tsx`. */
-fun groupProfileLimits(windows: List<ProfileWindowModel>): List<GroupedProfileLimit> {
-    val groups = LinkedHashMap<String, MutableList<Pair<String, ProfileWindowModel>>>()
-    val periods = setOf("Week", "5h", "5 hours")
-    for (limit in windows) {
-        val parts = limit.label.split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
-        val period = parts.firstOrNull { it in periods }
-        val group = parts.filter { it != period }.joinToString(" · ").ifBlank { "All models" }
-        val span = when (period) {
-            "5 hours" -> "5h"
-            null -> ""
-            else -> period
-        }
-        groups.getOrPut(group) { mutableListOf() }.add(span to limit)
-    }
-    return groups.entries.map { (g, list) -> GroupedProfileLimit(g, list) }
-}
 
 @Immutable
 data class ProfileModel(
@@ -223,31 +189,6 @@ data class ProfileModel(
 )
 
 @Immutable
-data class FolderModel(
-    val path: String,
-    val shortPath: String,
-    val name: String,
-    val branch: String = "",
-)
-
-@Immutable
-data class RecentSessionModel(
-    val id: String,
-    val harness: String,
-    val profile: String? = null,
-    val cwd: String = "",
-    val title: String = "",
-    val last: String = "",
-    val ageHours: Int = 0,
-    val state: String = "",
-) {
-    val folder: String
-        get() = cwd.substringAfter(':').trimEnd('/').substringAfterLast('/', "")
-    val machine: String?
-        get() = if (!cwd.startsWith("/") && ':' in cwd) cwd.substringBefore(':') else null
-}
-
-@Immutable
 data class AgentModel(
     val id: String,
     val name: String,
@@ -263,6 +204,7 @@ data class AgentModel(
     val session: String = "",
     val peekQuestion: PeekQuestion? = null,
     val pulse: Int = 0,
+    val seq: Int = 0,
 ) {
     val displayTitle: String
         get() = title.ifBlank { name.ifBlank { id } }
@@ -286,247 +228,6 @@ data class StoppedSessionModel(
 )
 
 @Immutable
-data class FeedMediaModel(
-    val path: String,
-    val displayPath: String,
-    val kind: String, // image | video | audio | file
-    val machine: String = "",
-    val mime: String = "",
-)
-
-@Immutable
-data class FeedOptionModel(
-    val key: String,
-    val label: String,
-)
-
-@Immutable
-data class FeedReplyModel(
-    val id: String,
-    val author: String,
-    val authorLabel: String,
-    val text: String,
-    val timeAgo: String,
-    val choiceKey: String? = null,
-    val mediaPath: String? = null,
-    val mediaIndex: Int? = null,
-    val images: List<String> = emptyList(),
-)
-
-@Immutable
-data class FeedItemModel(
-    val id: String,
-    val kind: String, // ask | decision | update | discovery | review | blocker | handoff
-    val status: String = "open",
-    val authorPane: String = "",
-    val author: String = "",
-    val authorKind: String = "",
-    val authorProfile: String? = null,
-    val project: String = "",
-    val machineName: String? = null,
-    val title: String = "",
-    val summary: String = "",
-    val timestamp: String = "",
-    val atMs: Long = 0L,
-    val unread: Boolean = false,
-    val needsAnswer: Boolean = false,
-    val priority: Boolean = false,
-    val media: List<FeedMediaModel> = emptyList(),
-    val options: List<FeedOptionModel> = emptyList(),
-    val replies: List<FeedReplyModel> = emptyList(),
-) {
-    val visualMedia: List<FeedMediaModel>
-        get() = media.filter { it.kind == "image" || it.kind == "video" || it.kind == "audio" }
-
-    val docFiles: List<FeedMediaModel>
-        get() = media.filter { it.kind == "file" }
-
-    val videoPath: String?
-        get() = media.firstOrNull { it.kind == "video" }?.path
-
-    val firstImage: FeedMediaModel?
-        get() = media.firstOrNull { it.kind == "image" }
-
-    val isActionableAsk: Boolean
-        get() = (needsAnswer || kind == "ask" || kind == "decision" || kind == "blocker") && status == "open"
-}
-
-@Immutable
-data class DesktopCuaModel(
-    val id: String,
-    val state: String, // pending | active | paused
-    val controller: String,
-    val existingProfile: Boolean = false,
-    val observe: Boolean = false,
-    val tool: String = "",
-    val busy: Boolean = false,
-)
-
-@Immutable
-data class DesktopQualitySettings(
-    val profile: String = "sharp",
-    val preset: String = "superfast",
-    val crf: Int = 22,
-    val paintoverCrf: Int = 14,
-    val paintoverBurst: Int = 2,
-    val paintoverDelayMs: Int = 200,
-    val minKbps: Int = 2000,
-    val maxKbps: Int = 12000,
-    val framerate: Int = 60,
-    val showStats: Boolean = false,
-    val audioEnabled: Boolean = true,
-    val audioBitrate: Int = 128000,
-    val audioBuffer: String = "adaptive",
-    val enableResize: Boolean = true,
-    val enableClipboard: String = "true",
-    val maxCapturePixels: Int = 3686400,
-    val captureScale: Double = 0.0,
-    val adaptiveThreads: Boolean = true,
-    val showCursor: Boolean = true,
-    val args: List<String> = emptyList(),
-)
-
-@Immutable
-data class DesktopMachineModel(
-    val id: String,
-    val name: String,
-    val local: Boolean = false,
-    val online: Boolean = true,
-    val host: String? = null,
-    val os: String? = null,
-    val model: String? = null,
-    val phase: String = "stopped", // running | starting | stopped | backoff
-    val viewers: Int = 0,
-    val readOnly: Boolean = false,
-    val voxlInstalled: Boolean = true,
-    val voxlVersion: String? = null,
-    val error: String? = null,
-    val errorCode: String? = null,
-    val accessibilityWarning: Boolean = false,
-    val micDevice: String? = null,
-    val micMissingLoopback: Boolean = false,
-    val url: String? = null,
-    val directUrl: String? = null,
-    val cua: DesktopCuaModel? = null,
-    val fps: Int? = null,
-)
-
-@Immutable
-data class UploadedAttachment(
-    val path: String,
-    val name: String,
-    val preview: ImageBitmap? = null,
-)
-
-@Immutable
-data class AskCandidateModel(
-    val id: String,
-    val label: String,
-    val detail: String,
-    val scorePct: Int,
-    val actionType: String, // send | spawn | resume
-    val pane: String? = null,
-    val cwd: String? = null,
-    val kind: String? = null,
-    val profile: String? = null,
-    val session: String? = null,
-)
-
-sealed interface AnsiCellColor {
-    data object Default : AnsiCellColor
-    data class Indexed(val index: Int) : AnsiCellColor
-    data class Rgb(val color: Color) : AnsiCellColor
-}
-
-@Immutable
-data class AnsiSpan(
-    val text: String,
-    val fg: AnsiCellColor = AnsiCellColor.Default,
-    val bg: AnsiCellColor = AnsiCellColor.Default,
-    val bold: Boolean = false,
-    val dim: Boolean = false,
-    val underline: Boolean = false,
-    val inverse: Boolean = false,
-    val cells: Int = text.length,
-)
-
-@Immutable
-data class TerminalLine(
-    val id: Int,
-    val spans: List<AnsiSpan>,
-)
-
-@Immutable
-data class TerminalEchoOverlay(
-    val row: Int,
-    val col: Int,
-    val text: String,
-    val clearCols: Int,
-    val showCaret: Boolean,
-    val bgHex: String?,
-    val suppressed: Boolean,
-)
-
-@Immutable
-data class TerminalUrlLink(
-    val row: Int,
-    val startCol: Int,
-    val endCol: Int,
-    val url: String,
-)
-
-@Immutable
-data class TerminalGridSnapshot(
-    val paneId: String = "",
-    val paneTitle: String = "",
-    val harness: String = "",
-    val connected: Boolean = false,
-    val connecting: Boolean = false,
-    val owns: Boolean = false,
-    val observingOther: Boolean = false,
-    val inReplay: Boolean = false,
-    val macOpen: Boolean = false,
-    val ptyCols: Int = 80,
-    val ptyRows: Int = 24,
-    val cols: Int = 80,
-    val rows: Int = 24,
-    val scrollbackLen: Int = 0,
-    val scrollOffset: Int = 0,
-    val lines: List<TerminalLine> = emptyList(),
-    val urls: List<TerminalUrlLink> = emptyList(),
-    val cursorRow: Int = 0,
-    val cursorCol: Int = 0,
-    val cursorVisible: Boolean = true,
-    val alternateScreen: Boolean = false,
-    val echoOverlay: TerminalEchoOverlay? = null,
-    val kittyFlags: Int = 0,
-) {
-    val ownerLabel: String
-        get() = when {
-            owns -> "phone"
-            observingOther || macOpen -> "other"
-            else -> ""
-        }
-}
-
-@Immutable
-data class ShortcutSpec(
-    val id: String,
-    val label: String,
-    val chordDisplay: String,
-    val steps: List<String>,
-)
-
-@Immutable
-data class MacAppContext(
-    val bundleId: String,
-    val name: String,
-    val badgeGlyph: String,
-    val badgeColor: Color,
-    val shortcuts: List<ShortcutSpec>,
-)
-
-@Immutable
 data class WorkspaceSnapshot(
     val connected: Boolean = false,
     val loading: Boolean = false,
@@ -537,39 +238,20 @@ data class WorkspaceSnapshot(
     val feedOpen: Int? = null,
     val livePrompts: List<PeekQuestion> = emptyList(),
     val inboxUpdates: List<InboxUpdateModel> = emptyList(),
+    val receipts: List<ReceiptModel> = emptyList(),
     val stopped: List<StoppedSessionModel> = emptyList(),
-    val recentSessions: List<RecentSessionModel> = emptyList(),
-    val folders: List<FolderModel> = emptyList(),
-    val foldersLoading: Boolean = false,
-    val harnessChoices: List<String> = listOf("claude", "codex", "agy", "pi", "opencode", "amp"),
-    val defaultHarness: String = "claude",
     val decisionImagesAvailable: Boolean = true,
     val knownMachines: List<String> = emptyList(),
     val profiles: List<ProfileModel> = emptyList(),
     val profilesLoading: Boolean = false,
     val profilesError: String? = null,
-    val desktops: List<DesktopMachineModel> = emptyList(),
-    val desktopQuality: DesktopQualitySettings? = null,
-    val startingDesktopIds: Set<String> = emptySet(),
-    val activeDesktopUrl: String? = null,
-    val activeDesktopName: String? = null,
-    val activeDesktopMachineId: String? = null,
+    val desktopRunning: Boolean = false,
     val selectedPaneId: String? = null,
-    val askRouting: Boolean = false,
-    val askCandidates: List<AskCandidateModel> = emptyList(),
-    val lastRouteNote: String? = null,
     val toastMessage: String? = null,
-    val customShortcuts: List<ShortcutSpec> = emptyList(),
     val rustCoreActive: Boolean = false,
     val rustCoreVersion: String? = null,
     val rustTokenVersion: String? = null,
 )
-
-enum class PointerMode(val label: String) {
-    TRACKPAD("Dedicated Trackpad"),
-    SCREEN_AS_TRACKPAD("Screen as Trackpad"),
-    DIRECT_TOUCH("Direct Touch"),
-}
 
 sealed interface RemotePointerEvent {
     data class MoveDelta(val dx: Float, val dy: Float) : RemotePointerEvent
@@ -582,32 +264,15 @@ sealed interface RemotePointerEvent {
 
 interface ReflexCoreBridge {
     val workspace: StateFlow<WorkspaceSnapshot>
-    val terminal: StateFlow<TerminalGridSnapshot>
-    val feed: StateFlow<List<FeedItemModel>>
-
     fun configure(origin: String?, cookie: String?)
     fun refreshNow()
     fun selectAgentPane(paneId: String)
-    fun detachTerminal()
-    fun resizeTerminal(cols: Int, rows: Int)
-    fun takeTerminalOwnership()
-    fun releaseTerminalOwnership()
-    fun scrollTerminalRows(rows: Int)
-    fun setTerminalScrollOffset(offset: Int)
-    fun setOptimisticEchoEnabled(enabled: Boolean)
-    fun sendTerminalInput(bytes: String, displayEcho: String = "")
-    fun commitDictationToTerminal(text: String, sendReturn: Boolean)
     fun answerPrompt(itemId: Int, pane: String, key: String)
     fun dismissPrompt(itemId: Int)
     fun dismissAllUpdates()
-    fun focusAgentOnMac(pane: String)
     fun closeAgent(pane: String)
     fun resumeStopped(pane: String)
     fun fetchProfiles()
-    fun fetchConfig()
-    fun fetchFolders(query: String = "", machine: String = "")
-    fun fetchRecentSessions(query: String = "")
-    fun spawnSession(cwd: String, kind: String, profile: String?, prompt: String, onPaneReady: (String) -> Unit = {})
     fun resumeSession(
         cwd: String,
         kind: String,
@@ -617,72 +282,14 @@ interface ReflexCoreBridge {
         prompt: String = "",
         onPaneReady: (String) -> Unit = {},
     )
-    fun fetchAskCandidates(query: String, images: List<String> = emptyList(), machine: String? = null)
-    fun sendAskQuery(
-        prompt: String,
-        candidate: AskCandidateModel? = null,
-        images: List<String> = emptyList(),
-        machine: String? = null,
-    )
-    fun clearAskCandidates()
-    fun markFeedRead(id: String)
-    fun replyFeed(
-        id: String,
-        text: String,
-        choiceKey: String? = null,
-        images: List<String> = emptyList(),
-        mediaPath: String? = null,
-        mediaDisplayPath: String? = null,
-        mediaIndex: Int? = null,
-        mediaCount: Int? = null,
-    )
-    fun openFeedAuthor(postId: String, onPaneReady: (String) -> Unit)
-    fun startAndConnectDesktop(
-        machineId: String,
-        machineName: String,
-        readOnly: Boolean = false,
-        takeoverId: String = "",
-    )
-    fun stopDesktop(machineId: String)
-    fun openDesktopPermissions(machineId: String, pane: String)
-    fun controlDesktopCua(machineId: String, cuaId: String, action: String)
-    fun updateDesktopSettings(patch: Map<String, Any>)
-    fun closeActiveDesktop()
-    fun addCustomShortcut(shortcut: ShortcutSpec)
+    suspend fun askCandidates(payload: JSONObject): JSONObject?
+    suspend fun dispatchAsk(action: JSONObject): Boolean
     fun clearToast()
     suspend fun uploadImage(name: String, dataUrl: String): String?
-    suspend fun loadMediaBitmap(path: String, machine: String?): ImageBitmap?
     fun close()
 }
 
-object DefaultMacApps {
-    val claude = MacAppContext(
-        bundleId = "ai.reflex.terminal",
-        name = "Terminal",
-        badgeGlyph = ">_",
-        badgeColor = Color(0xFF5C8CFF),
-        shortcuts = listOf(
-            ShortcutSpec("cl-esc", "Esc", "Esc", listOf("\u001b")),
-            ShortcutSpec("shift-left", "⇧←", "⇧←", listOf("\u001b[1;2D")),
-            ShortcutSpec("cl-shifttab", "⇧Tab", "⇧Tab", listOf("\u001b[Z")),
-            ShortcutSpec("cl-ctrlc", "⌃C", "⌃C", listOf("\u0003")),
-            ShortcutSpec("cl-ctrld", "⌃D", "⌃D", listOf("\u0004")),
-            ShortcutSpec("cl-clear", "/clear", "/clear", listOf("/clear\r")),
-            ShortcutSpec("cl-git", "git status", "git status", listOf("git status\r")),
-        ),
-    )
-
-    val all: List<MacAppContext> = listOf(claude)
-
-    fun byId(bundleId: String): MacAppContext =
-        all.firstOrNull { it.bundleId == bundleId } ?: claude
-}
-
-// ---------------------------------------------------------------------------
-// Production ReflexCoreBridge: 100% Live Server Data + Live Rust UniFFI Core
-// ---------------------------------------------------------------------------
-
-class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferences? = null) : ReflexCoreBridge {
+class DefaultReflexCoreBridge : ReflexCoreBridge {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -710,36 +317,18 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
 
     @Volatile private var activeOrigin: String? = null
     @Volatile private var activeCookie: String? = null
-    @Volatile private var lastFeedRev: Long = -1L
-    @Volatile private var optimisticEchoPref: Boolean = true
-
     private var stateWs: WebSocket? = null
     private var stateReconnectJob: Job? = null
     private var pollJob: Job? = null
 
-    private var termWs: WebSocket? = null
-    private var echoTickJob: Job? = null
-    private var activeTermPane: String? = null
-    private var termCols: Int = 64
-    private var termRows: Int = 28
-
-    private val mediaCache = object : LruCache<String, ImageBitmap>(32) {}
-
     private val _workspace = MutableStateFlow(
         WorkspaceSnapshot(
-            customShortcuts = loadShortcuts(),
             rustCoreActive = rust != null,
             rustCoreVersion = rust?.version,
             rustTokenVersion = rust?.tokenVersion,
         ),
     )
     override val workspace: StateFlow<WorkspaceSnapshot> = _workspace.asStateFlow()
-
-    private val _terminal = MutableStateFlow(TerminalGridSnapshot())
-    override val terminal: StateFlow<TerminalGridSnapshot> = _terminal.asStateFlow()
-
-    private val _feed = MutableStateFlow<List<FeedItemModel>>(emptyList())
-    override val feed: StateFlow<List<FeedItemModel>> = _feed.asStateFlow()
 
     private fun initRustHandles(): LiveRustHandles? {
         val probe = ReflexNativeCore.probe()
@@ -832,7 +421,6 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
         stopConnections()
         activeOrigin = cleanOrigin
         activeCookie = cookie
-        lastFeedRev = -1L
 
         if (cleanOrigin.isNullOrBlank() || cookie.isNullOrBlank()) {
             _workspace.update {
@@ -845,20 +433,14 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
                     feedOpen = null,
                     livePrompts = emptyList(),
                     inboxUpdates = emptyList(),
+                    receipts = emptyList(),
                     stopped = emptyList(),
-                    recentSessions = emptyList(),
-                    folders = emptyList(),
                     profiles = emptyList(),
-                    desktops = emptyList(),
-                    desktopQuality = null,
-                    activeDesktopUrl = null,
-                    activeDesktopName = null,
-                    activeDesktopMachineId = null,
+                    desktopRunning = false,
+                    selectedPaneId = null,
                     errorMessage = null,
                 )
             }
-            _feed.value = emptyList()
-            _terminal.value = TerminalGridSnapshot()
             return
         }
 
@@ -890,9 +472,7 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
         val cookie = activeCookie ?: return
         scope.launch {
             fetchStateHttp(origin, cookie)
-            fetchFeedHttp(origin, cookie)
             fetchDesktops(origin, cookie)
-            fetchDesktopSettingsHttp(origin, cookie)
             fetchStoppedHttp(origin, cookie)
             fetchConfigHttp(origin, cookie)
         }
@@ -905,7 +485,6 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
         pollJob = null
         stateWs?.close(1000, "reconfigure")
         stateWs = null
-        detachTerminal()
     }
 
     override fun close() {
@@ -997,6 +576,7 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
     }
 
     private fun applyStateJson(json: JSONObject, origin: String, cookie: String) {
+        if (origin != activeOrigin || cookie != activeCookie) return
         val inboxArr = json.optJSONArray("inbox") ?: JSONArray()
         val prompts = mutableListOf<PeekQuestion>()
         val updates = mutableListOf<InboxUpdateModel>()
@@ -1046,6 +626,14 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
         val sortedUpdates = updates.sortedByDescending { it.atMs }
         val promptByPane = sortedPrompts.filter { it.pane.isNotBlank() }.associateBy { it.pane }
 
+        val receipts = buildList {
+            val recent = json.optJSONArray("receipts") ?: return@buildList
+            for (i in 0 until minOf(4, recent.length())) {
+                val item = recent.optJSONObject(i) ?: continue
+                add(ReceiptModel(item.optString("id", i.toString()),
+                    item.optString("label").removePrefix("→ "), item.optString("detail")))
+            }
+        }
         val agentsArr = json.optJSONArray("agents") ?: JSONArray()
         val parsedAgents = buildList {
             for (i in 0 until agentsArr.length()) {
@@ -1065,6 +653,7 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
                 add(
                     AgentModel(
                         id = pane,
+                        seq = a.optInt("seq", i + 1),
                         name = a.optString("name", pane),
                         title = a.optString("title"),
                         harness = rawKind,
@@ -1093,16 +682,11 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
                 feedOpen = json.optJSONObject("feed")?.optInt("open", -1)?.takeIf { it >= 0 },
                 livePrompts = sortedPrompts,
                 inboxUpdates = sortedUpdates,
+                receipts = receipts,
                 selectedPaneId = keepPane,
             )
         }
 
-        val feedMeta = json.optJSONObject("feed")
-        val nextRev = feedMeta?.optLong("rev", -1L) ?: -1L
-        if (nextRev >= 0L && nextRev != lastFeedRev) {
-            lastFeedRev = nextRev
-            scope.launch { fetchFeedHttp(origin, cookie) }
-        }
     }
 
     private fun fetchStoppedHttp(origin: String, cookie: String) {
@@ -1140,623 +724,9 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
     }
 
     // -----------------------------------------------------------------------
-    // /ws/term Live PTY Streaming — 100% Wired Through Rust TerminalSessionHandle
-    // -----------------------------------------------------------------------
-
+    // WebView owns the terminal socket. Retain only the selected row here.
     override fun selectAgentPane(paneId: String) {
-        val agent = _workspace.value.agents.firstOrNull { it.id == paneId }
         _workspace.update { it.copy(selectedPaneId = paneId) }
-        if (activeTermPane == paneId && termWs != null) return
-        attachTerminal(
-            paneId = paneId,
-            paneTitle = agent?.displayTitle ?: paneId,
-            harness = agent?.harness.orEmpty(),
-        )
-    }
-
-    private fun attachTerminal(paneId: String, paneTitle: String, harness: String) {
-        detachTerminal()
-        activeTermPane = paneId
-        val origin = activeOrigin
-        val cookie = activeCookie
-
-        synchronized(rustLock) {
-            rust?.let { handles ->
-                runCatching {
-                    val fresh = TerminalSessionHandle.newOffline(
-                        pane = paneId,
-                        cols = termCols.coerceIn(24, 240).toUShort(),
-                        rows = termRows.coerceIn(10, 120).toUShort(),
-                        isRemote = true,
-                    )
-                    fresh.setOptimisticEchoEnabled(optimisticEchoPref)
-                    handles.terminalSession = fresh
-                }
-            }
-        }
-
-        _terminal.value = TerminalGridSnapshot(
-            paneId = paneId,
-            paneTitle = paneTitle,
-            harness = harness,
-            connected = false,
-            connecting = origin != null && cookie != null,
-            cols = termCols,
-            rows = termRows,
-            ptyCols = termCols,
-            ptyRows = termRows,
-            lines = emptyList(),
-        )
-
-        if (origin.isNullOrBlank() || cookie.isNullOrBlank()) return
-
-        // Periodic 250ms echo watchdog ticker so stale unconfirmed predictions expire cleanly
-        echoTickJob = scope.launch {
-            while (isActive) {
-                delay(250)
-                if (_terminal.value.echoOverlay != null) {
-                    val snap = synchronized(rustLock) {
-                        rust?.let { handles ->
-                            runCatching {
-                                handles.terminalSession.tickEcho(System.currentTimeMillis().toULong())
-                            }.getOrNull()
-                        }
-                    }
-                    if (snap != null) publishRustTerminalSnapshot(snap, connected = termWs != null)
-                }
-            }
-        }
-
-        val encodedPane = URLEncoder.encode(paneId, "UTF-8")
-        val path = "/ws/term?pane=$encodedPane&cols=$termCols&rows=$termRows&stream=v1&codec=gzip"
-        val req = authedRequest(wsUrl(origin, path), origin, cookie).build()
-        termWs = http.newWebSocket(
-            req,
-            object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    if (termWs !== webSocket) return
-                    _terminal.update { it.copy(connected = true, connecting = false) }
-                }
-
-                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                    if (termWs !== webSocket) return
-                    val raw = bytes.toByteArray()
-                    if (raw.isEmpty()) return
-                    val nowU = System.currentTimeMillis().toULong()
-                    val step = synchronized(rustLock) {
-                        rust?.let { handles ->
-                            runCatching { handles.terminalSession.handleBinaryFrame(raw, nowU) }.getOrNull()
-                        }
-                    }
-                    if (step != null) {
-                        step.outboundJson.forEach { out -> webSocket.send(out) }
-                        publishRustTerminalSnapshot(step.snapshot, connected = true)
-                    } else {
-                        // Pure JVM fallback when native .so is absent
-                        val text = raw.toString(Charsets.UTF_8).replace(ANSI_ESCAPE_REGEX, "")
-                        val rawLines = text.split("\r\n", "\n")
-                        _terminal.update { cur ->
-                            val appended = rawLines.mapIndexed { idx, line ->
-                                TerminalLine(cur.lines.size + idx + 1, listOf(AnsiSpan(line)))
-                            }
-                            cur.copy(connected = true, connecting = false, lines = (cur.lines + appended).takeLast(200))
-                        }
-                    }
-                }
-
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    if (termWs !== webSocket) return
-                    val nowU = System.currentTimeMillis().toULong()
-                    val step = synchronized(rustLock) {
-                        rust?.let { handles ->
-                            runCatching { handles.terminalSession.handleTextFrame(text, nowU) }.getOrNull()
-                        }
-                    }
-                    if (step != null) {
-                        step.outboundJson.forEach { out -> webSocket.send(out) }
-                        publishRustTerminalSnapshot(step.snapshot, connected = true)
-                    }
-                }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (termWs !== webSocket) return
-                    termWs = null
-                    _terminal.update { it.copy(connected = false, connecting = false) }
-                }
-
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    if (termWs !== webSocket) return
-                    termWs = null
-                    _terminal.update { it.copy(connected = false, connecting = false) }
-                }
-            },
-        )
-    }
-
-    private fun publishRustTerminalSnapshot(rustSnap: RustTerminalGridSnapshot, connected: Boolean) {
-        val mappedLines = convertRustGridToLines(rustSnap)
-        val mappedUrls = rustSnap.urls.map { u ->
-            TerminalUrlLink(
-                row = u.row.toInt(),
-                startCol = u.startCol.toInt(),
-                endCol = u.endCol.toInt(),
-                url = u.url,
-            )
-        }
-        val mappedEcho = rustSnap.echoOverlay?.let { e ->
-            TerminalEchoOverlay(
-                row = e.row.toInt(),
-                col = e.col.toInt(),
-                text = e.text,
-                clearCols = e.clearCols.toInt(),
-                showCaret = e.showCaret,
-                bgHex = e.bgHex,
-                suppressed = e.suppressed,
-            )
-        }
-        val prevEcho = _terminal.value.echoOverlay
-        if (prevEcho?.text != mappedEcho?.text || (prevEcho == null) != (mappedEcho == null)) {
-            Log.i(
-                "ReflexEcho",
-                if (mappedEcho != null) {
-                    "overlay ACTIVE row=${mappedEcho.row} col=${mappedEcho.col} text='${mappedEcho.text}' clear=${mappedEcho.clearCols}"
-                } else {
-                    "overlay CLEARED (reconciled) cursor=(${rustSnap.cursor.row},${rustSnap.cursor.col})"
-                },
-            )
-        }
-        val own = rustSnap.ownership
-        _terminal.update { cur ->
-            cur.copy(
-                connected = connected,
-                connecting = false,
-                owns = own.owns,
-                observingOther = own.observingOther,
-                inReplay = own.inReplay,
-                macOpen = own.macOpen,
-                ptyCols = own.ptyCols.toInt(),
-                ptyRows = own.ptyRows.toInt(),
-                cols = rustSnap.cols.toInt(),
-                rows = rustSnap.rows.toInt(),
-                scrollbackLen = rustSnap.scrollbackLen.toInt(),
-                scrollOffset = rustSnap.scrollOffset.toInt(),
-                lines = mappedLines,
-                urls = mappedUrls,
-                cursorRow = rustSnap.cursor.row.toInt(),
-                cursorCol = rustSnap.cursor.col.toInt(),
-                cursorVisible = rustSnap.cursor.visible,
-                alternateScreen = rustSnap.alternateScreen,
-                echoOverlay = mappedEcho,
-            )
-        }
-    }
-
-    override fun detachTerminal() {
-        echoTickJob?.cancel()
-        echoTickJob = null
-        termWs?.close(1000, "detach")
-        termWs = null
-        activeTermPane = null
-        _terminal.update { it.copy(connected = false, connecting = false, echoOverlay = null) }
-    }
-
-    override fun resizeTerminal(cols: Int, rows: Int) {
-        val c = cols.coerceIn(24, 240)
-        val r = rows.coerceIn(8, 120)
-        termCols = c
-        termRows = r
-        val ws = termWs ?: return
-        val (json, snap) = synchronized(rustLock) {
-            rust?.let { handles ->
-                val out = runCatching {
-                    handles.terminalSession.requestResizeJson(c.toUShort(), r.toUShort())
-                }.getOrNull()
-                out to runCatching { handles.terminalSession.snapshot() }.getOrNull()
-            } ?: (null to null)
-        }
-        if (json != null) {
-            ws.send(json)
-            if (snap != null) publishRustTerminalSnapshot(snap, connected = true)
-        }
-    }
-
-    override fun takeTerminalOwnership() {
-        val ws = termWs ?: return
-        val (json, snap) = synchronized(rustLock) {
-            rust?.let { handles ->
-                val out = runCatching {
-                    handles.terminalSession.requestTakeoverJson(
-                        termCols.coerceIn(24, 240).toUShort(),
-                        termRows.coerceIn(8, 120).toUShort(),
-                    )
-                }.getOrNull()
-                out to runCatching { handles.terminalSession.snapshot() }.getOrNull()
-            } ?: (null to null)
-        }
-        if (json != null) {
-            ws.send(json)
-            if (snap != null) publishRustTerminalSnapshot(snap, connected = true)
-        }
-    }
-
-    override fun releaseTerminalOwnership() {
-        val ws = termWs ?: return
-        val (json, snap) = synchronized(rustLock) {
-            rust?.let { handles ->
-                val out = runCatching { handles.terminalSession.requestReleaseJson() }.getOrNull()
-                out to runCatching { handles.terminalSession.snapshot() }.getOrNull()
-            } ?: (null to null)
-        }
-        if (json != null) {
-            ws.send(json)
-            if (snap != null) publishRustTerminalSnapshot(snap, connected = true)
-        }
-    }
-
-    override fun scrollTerminalRows(rows: Int) {
-        val grid = _terminal.value
-        if (!grid.connected || grid.inReplay || rows == 0) return
-        if (grid.alternateScreen || grid.scrollbackLen == 0) {
-            termWs?.send(JSONObject().put("type", "scroll")
-                .put("direction", if (rows > 0) "up" else "down")
-                .put("lines", kotlin.math.abs(rows).coerceAtMost(8)).toString())
-        } else {
-            val next = (grid.scrollOffset + rows).coerceIn(0, grid.scrollbackLen)
-            if (next != grid.scrollOffset) setTerminalScrollOffset(next)
-        }
-    }
-
-    override fun setTerminalScrollOffset(offset: Int) {
-        val clamped = offset.coerceAtLeast(0)
-        val snap = synchronized(rustLock) {
-            rust?.let { handles ->
-                runCatching {
-                    handles.terminalSession.setScrollOffset(clamped.toUInt())
-                    handles.terminalSession.snapshot()
-                }.getOrNull()
-            }
-        }
-        if (snap != null) {
-            publishRustTerminalSnapshot(snap, connected = termWs != null)
-        } else {
-            _terminal.update { it.copy(scrollOffset = clamped) }
-        }
-    }
-
-    override fun setOptimisticEchoEnabled(enabled: Boolean) {
-        optimisticEchoPref = enabled
-        val snap = synchronized(rustLock) {
-            rust?.let { handles ->
-                runCatching {
-                    handles.terminalSession.setOptimisticEchoEnabled(enabled)
-                    handles.terminalSession.snapshot()
-                }.getOrNull()
-            }
-        }
-        if (snap != null) {
-            publishRustTerminalSnapshot(snap, connected = termWs != null)
-        }
-    }
-
-    override fun sendTerminalInput(bytes: String, displayEcho: String) {
-        if (bytes.isEmpty()) return
-        val ws = termWs
-        if (ws == null) {
-            activeTermPane?.let { pane ->
-                val agent = _workspace.value.agents.firstOrNull { it.id == pane }
-                attachTerminal(pane, agent?.displayTitle ?: pane, agent?.harness.orEmpty())
-            }
-            return
-        }
-        val nowU = System.currentTimeMillis().toULong()
-        val step = synchronized(rustLock) {
-            rust?.let { handles ->
-                runCatching { handles.terminalSession.prepareInput(bytes, nowU) }.getOrNull()
-            }
-        }
-        if (step != null) {
-            step.outboundJson.forEach { out -> ws.send(out) }
-            publishRustTerminalSnapshot(step.snapshot, connected = true)
-        } else {
-            ws.send(JSONObject().put("type", "input").put("data", bytes).toString())
-        }
-    }
-
-    override fun commitDictationToTerminal(text: String, sendReturn: Boolean) {
-        val clean = text.trim()
-        if (clean.isNotEmpty()) {
-            sendTerminalInput(if (sendReturn) "$clean\r" else clean)
-        } else if (sendReturn) {
-            sendTerminalInput("\r")
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // /api/feed, /api/feed/reply, /api/feed/read, /api/feed/open, /api/media, /api/upload
-    // -----------------------------------------------------------------------
-
-    private fun fetchFeedHttp(origin: String, cookie: String) {
-        runCatching {
-            http.newCall(authedRequest("$origin/api/feed?scope=timeline&limit=160", origin, cookie).build()).execute().use { resp ->
-                if (!resp.isSuccessful) return
-                val body = resp.body?.string().orEmpty()
-                if (body.isBlank()) return
-                val json = JSONObject(body)
-                if (!json.optBoolean("ok", true)) return
-                val rev = json.optLong("rev", -1L)
-                if (rev >= 0L) lastFeedRev = rev
-                val postsArr = json.optJSONArray("posts") ?: JSONArray()
-                val nowMs = System.currentTimeMillis()
-                val parsed = buildList {
-                    for (i in 0 until postsArr.length()) {
-                        val p = postsArr.optJSONObject(i) ?: continue
-                        add(parseFeedPost(p, nowMs))
-                    }
-                }
-                val overflow = json.optJSONArray("overflow")
-                val retained = _feed.value.associateBy { it.id }
-                _feed.value = parsed + (0 until (overflow?.length() ?: 0)).mapNotNull {
-                    retained[overflow?.optString(it)]
-                }
-                syncRustFeedInbox(parsed, rev.coerceAtLeast(1L), nowMs)
-            }
-        }
-    }
-
-    private fun parseFeedPost(p: JSONObject, nowMs: Long): FeedItemModel {
-        val atMs = p.optLong("at", nowMs)
-        val mediaArr = p.optJSONArray("media") ?: JSONArray()
-        val mediaList = buildList {
-            for (i in 0 until mediaArr.length()) {
-                val m = mediaArr.optJSONObject(i) ?: continue
-                val path = m.optString("path")
-                if (path.isBlank()) continue
-                add(
-                    FeedMediaModel(
-                        path = path,
-                        displayPath = m.optString("displayPath").ifBlank { path.substringAfterLast('/') },
-                        kind = m.optString("kind", "file"),
-                        machine = m.optString("machine"),
-                        mime = m.optString("mime"),
-                    ),
-                )
-            }
-        }
-        val optsArr = p.optJSONArray("options") ?: JSONArray()
-        val optsList = buildList {
-            for (i in 0 until optsArr.length()) {
-                val o = optsArr.optJSONObject(i) ?: continue
-                val key = o.optString("key")
-                val label = o.optString("label")
-                if (key.isNotBlank() || label.isNotBlank()) {
-                    add(FeedOptionModel(key = key.ifBlank { "${i + 1}" }, label = label.ifBlank { key }))
-                }
-            }
-        }
-        val repliesArr = p.optJSONArray("replies") ?: JSONArray()
-        val repliesList = buildList {
-            for (i in 0 until repliesArr.length()) {
-                val r = repliesArr.optJSONObject(i) ?: continue
-                val rAt = r.optLong("at", nowMs)
-                val imgArr = r.optJSONArray("images") ?: JSONArray()
-                val imgs = buildList {
-                    for (k in 0 until imgArr.length()) {
-                        imgArr.optString(k).takeIf { it.isNotBlank() }?.let(::add)
-                    }
-                }
-                add(
-                    FeedReplyModel(
-                        id = r.optString("id", "r-$i"),
-                        author = r.optString("author"),
-                        authorLabel = r.optString("authorLabel").ifBlank { r.optString("author", "Agent") },
-                        text = r.optString("body"),
-                        timeAgo = formatRelativeTime(nowMs - rAt),
-                        choiceKey = r.optString("choiceKey").takeIf { it.isNotBlank() && it != "null" },
-                        mediaPath = r.optString("mediaPath").takeIf { it.isNotBlank() && it != "null" },
-                        mediaIndex = r.takeIf { it.has("mediaIndex") && !it.isNull("mediaIndex") }?.optInt("mediaIndex"),
-                        images = imgs,
-                    ),
-                )
-            }
-        }
-        val readFlag = if (p.has("read") && !p.isNull("read")) p.optBoolean("read", false) else false
-        val title = p.optString("title").trim()
-        val body = p.optString("body")
-        val opening = body.substringBefore('\n').trim().trimStart('#', '>', ' ').trim('*')
-        val duplicate = p.optString("source") == "passive" &&
-            (opening == title || (title.endsWith("…") && opening.startsWith(title.dropLast(1))))
-        return FeedItemModel(
-            id = p.optString("id"),
-            kind = p.optString("kind", "update"),
-            status = p.optString("status", "open"),
-            authorPane = p.optString("authorPane"),
-            author = p.optString("authorName").ifBlank { p.optString("authorKind", "agent") },
-            authorKind = p.optString("authorKind"),
-            authorProfile = p.optString("authorProfile").takeIf { it.isNotBlank() && it != "null" },
-            project = p.optString("project"),
-            machineName = p.optString("machine").takeIf { it.isNotBlank() && it != "null" },
-            title = if (duplicate) "" else if (body.isEmpty()) title.substringBefore('\n') else title,
-            summary = body.ifEmpty { title.substringAfter('\n', "").trim() },
-            timestamp = formatRelativeTime(nowMs - atMs),
-            atMs = atMs,
-            unread = !readFlag,
-            needsAnswer = p.optBoolean("needsAnswer", false),
-            priority = p.optBoolean("priority", false),
-            media = mediaList,
-            options = optsList,
-            replies = repliesList,
-        )
-    }
-
-    private fun syncRustFeedInbox(items: List<FeedItemModel>, rev: Long, nowMs: Long) {
-        synchronized(rustLock) {
-            val handles = rust ?: return
-            runCatching {
-                val posts = items.mapIndexed { idx, item ->
-                    FeedPostInfo(
-                        id = item.id,
-                        seq = (idx + 1).toLong(),
-                        at = item.atMs,
-                        updatedAt = item.atMs,
-                        source = "live",
-                        kind = item.kind,
-                        status = item.status,
-                        authorPane = item.authorPane,
-                        authorName = item.author,
-                        authorKind = item.authorKind,
-                        authorProfile = item.authorProfile,
-                        authorSession = null,
-                        cwd = "",
-                        project = item.project,
-                        machine = item.machineName.orEmpty(),
-                        title = item.title,
-                        body = item.summary,
-                        media = item.media.map { FeedMediaInfo(it.path, it.displayPath, it.kind, it.machine, it.mime) },
-                        options = item.options.map { FeedOptionInfo(it.key, it.label, null) },
-                        mentions = emptyList(),
-                        tags = emptyList(),
-                        threadId = null,
-                        supersedes = null,
-                        supersededBy = null,
-                        replies = item.replies.map { r ->
-                            FeedReplyInfo(
-                                id = r.id,
-                                at = nowMs,
-                                author = r.author,
-                                authorLabel = r.authorLabel,
-                                body = r.text,
-                                choiceKey = r.choiceKey,
-                                images = r.images.takeIf { it.isNotEmpty() },
-                                mediaPath = r.mediaPath,
-                                mediaDisplayPath = null,
-                                mediaIndex = r.mediaIndex?.toLong(),
-                                mediaCount = null,
-                                mediaTimeMs = null,
-                                via = "android",
-                            )
-                        },
-                        userScore = if (item.unread) 100L else 10L,
-                        userUrgency = if (item.needsAnswer) "high" else "normal",
-                        userReason = "",
-                        read = !item.unread,
-                        priority = item.priority,
-                        needsAnswer = item.needsAnswer,
-                    )
-                }
-                handles.feedInbox.applySnapshot(
-                    FeedSnapshotResponse(
-                        ok = true,
-                        rev = rev,
-                        open = posts.count { it.status == "open" }.toLong(),
-                        urgent = posts.count { it.priority == true }.toLong(),
-                        projects = items.mapNotNull { it.project.takeIf(String::isNotBlank) }.distinct(),
-                        prefs = null,
-                        posts = posts,
-                        overflow = null,
-                    ),
-                    nowMs.toULong(),
-                )
-            }
-        }
-    }
-
-    override fun markFeedRead(id: String) {
-        synchronized(rustLock) {
-            rust?.let { handles ->
-                runCatching { handles.feedInbox.markRead(id, System.currentTimeMillis().toULong()) }
-            }
-        }
-        _feed.update { list -> list.map { if (it.id == id) it.copy(unread = false) else it } }
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        scope.launch {
-            postJson("$origin/api/feed/read", origin, cookie, JSONObject().put("id", id))
-        }
-    }
-
-    override fun replyFeed(
-        id: String,
-        text: String,
-        choiceKey: String?,
-        images: List<String>,
-        mediaPath: String?,
-        mediaDisplayPath: String?,
-        mediaIndex: Int?,
-        mediaCount: Int?,
-    ) {
-        val clean = text.trim()
-        if (clean.isEmpty() && choiceKey.isNullOrBlank() && images.isEmpty()) return
-        val nowMs = System.currentTimeMillis()
-        val optimisticReply = FeedReplyModel(
-            id = "local-$nowMs",
-            author = "user",
-            authorLabel = "You",
-            text = clean.ifBlank { choiceKey.orEmpty() },
-            timeAgo = "now",
-            choiceKey = choiceKey,
-            mediaPath = mediaPath,
-            mediaIndex = mediaIndex,
-            images = images,
-        )
-        _feed.update { list ->
-            list.map { item ->
-                if (item.id == id) item.copy(
-                    unread = false,
-                    status = if (choiceKey != null) "resolved" else item.status,
-                    replies = item.replies + optimisticReply,
-                ) else item
-            }
-        }
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        scope.launch {
-            val payload = JSONObject()
-                .put("id", id)
-                .put("body", clean)
-                .put("author", "user")
-            if (!choiceKey.isNullOrBlank()) {
-                payload.put("choiceKey", choiceKey)
-                payload.put("resolve", true)
-            }
-            if (images.isNotEmpty()) {
-                payload.put("images", JSONArray(images))
-            }
-            if (!mediaPath.isNullOrBlank()) payload.put("mediaPath", mediaPath)
-            if (!mediaDisplayPath.isNullOrBlank()) payload.put("mediaDisplayPath", mediaDisplayPath)
-            if (mediaIndex != null) payload.put("mediaIndex", mediaIndex)
-            if (mediaCount != null) payload.put("mediaCount", mediaCount)
-            val resp = postJson("$origin/api/feed/reply", origin, cookie, payload)
-            if (resp?.optBoolean("ok") == true) {
-                fetchFeedHttp(origin, cookie)
-                showToast("Sent to agent")
-            } else {
-                showToast(resp?.optString("error")?.takeIf { it.isNotBlank() } ?: "Could not send reply")
-            }
-        }
-    }
-
-    override fun openFeedAuthor(postId: String, onPaneReady: (String) -> Unit) {
-        val post = _feed.value.firstOrNull { it.id == postId } ?: return
-        val live = _workspace.value.agents.firstOrNull { it.id == post.authorPane }
-        if (live != null) {
-            selectAgentPane(live.id)
-            onPaneReady(live.id)
-            return
-        }
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        scope.launch {
-            showToast("Resuming ${post.author}…")
-            val res = postJson("$origin/api/feed/open", origin, cookie, JSONObject().put("id", postId))
-            val pane = res?.optString("pane")?.takeIf { it.isNotBlank() }
-            if (res?.optBoolean("ok") == true && pane != null) {
-                fetchStateHttp(origin, cookie)
-                selectAgentPane(pane)
-                withContext(Dispatchers.Main) { onPaneReady(pane) }
-            } else {
-                showToast(res?.optString("error")?.takeIf { it.isNotBlank() } ?: "Could not open session")
-            }
-        }
     }
 
     override suspend fun uploadImage(name: String, dataUrl: String): String? {
@@ -1775,37 +745,6 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
             }
         }
     }
-
-    override suspend fun loadMediaBitmap(path: String, machine: String?): ImageBitmap? {
-        val key = "${machine.orEmpty()}:$path"
-        mediaCache.get(key)?.let { return it }
-        val origin = activeOrigin ?: return null
-        val cookie = activeCookie ?: return null
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val encPath = URLEncoder.encode(path, "UTF-8")
-                val mParam = if (!machine.isNullOrBlank()) "&machine=${URLEncoder.encode(machine, "UTF-8")}" else ""
-                val req = authedRequest("$origin/api/media?path=$encPath$mParam", origin, cookie).build()
-                http.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
-                    val bytes = resp.body?.bytes() ?: return@use null
-                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                    var sample = 1
-                    while (opts.outWidth / sample > 1440 || opts.outHeight / sample > 1440) {
-                        sample *= 2
-                    }
-                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return@use null
-                    bmp.asImageBitmap().also { mediaCache.put(key, it) }
-                }
-            }.getOrNull()
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // /api/answer, /api/dismiss, /api/close, /api/resume, /api/candidates, /api/send
-    // -----------------------------------------------------------------------
 
     override fun answerPrompt(itemId: Int, pane: String, key: String) {
         _workspace.update { ws ->
@@ -1854,18 +793,8 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
         }
     }
 
-    override fun focusAgentOnMac(pane: String) {
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        scope.launch {
-            val res = postJson("$origin/api/focus", origin, cookie, JSONObject().put("pane", pane))
-            if (res?.optBoolean("ok") == true) showToast("Shown on Mac")
-        }
-    }
-
     override fun closeAgent(pane: String) {
         _workspace.update { ws -> ws.copy(agents = ws.agents.filterNot { it.id == pane }) }
-        if (activeTermPane == pane) detachTerminal()
         val origin = activeOrigin ?: return
         val cookie = activeCookie ?: return
         scope.launch {
@@ -1964,141 +893,25 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
         }
     }
 
-    override fun fetchConfig() {
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        scope.launch { fetchConfigHttp(origin, cookie) }
-    }
-
     private fun fetchConfigHttp(origin: String, cookie: String) {
         runCatching {
             http.newCall(authedRequest("$origin/api/config", origin, cookie).build()).execute().use { resp ->
                 if (!resp.isSuccessful) return
                 val json = JSONObject(resp.body?.string().orEmpty())
                 if (!json.optBoolean("ok", true)) return
-                val choicesArr = json.optJSONArray("choices") ?: JSONArray()
-                val choices = buildList {
-                    for (i in 0 until choicesArr.length()) {
-                        choicesArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
-                    }
-                }
                 val machinesArr = json.optJSONArray("machines") ?: JSONArray()
                 val machines = buildList {
                     for (i in 0 until machinesArr.length()) {
                         machinesArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
                     }
                 }
-                val dflt = json.optString("harness").ifBlank { "claude" }
                 val decisionImages = json.optBoolean("decisionImages", true)
                 _workspace.update {
                     it.copy(
-                        harnessChoices = if (choices.isNotEmpty()) choices else it.harnessChoices,
-                        defaultHarness = dflt,
                         decisionImagesAvailable = decisionImages,
                         knownMachines = machines,
                     )
                 }
-            }
-        }
-    }
-
-    override fun fetchFolders(query: String, machine: String) {
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        _workspace.update { it.copy(foldersLoading = true) }
-        scope.launch {
-            runCatching {
-                val encQ = URLEncoder.encode(query, "UTF-8")
-                val mParam = if (machine.isNotBlank()) "&machine=${URLEncoder.encode(machine, "UTF-8")}" else ""
-                http.newCall(authedRequest("$origin/api/folders?q=$encQ$mParam", origin, cookie).build()).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use
-                    val json = JSONObject(resp.body?.string().orEmpty())
-                    val arr = json.optJSONArray("folders") ?: JSONArray()
-                    val list = buildList {
-                        for (i in 0 until arr.length()) {
-                            val f = arr.optJSONObject(i) ?: continue
-                            val path = f.optString("path")
-                            if (path.isBlank()) continue
-                            add(
-                                FolderModel(
-                                    path = path,
-                                    shortPath = f.optString("short").ifBlank { path },
-                                    name = f.optString("name").ifBlank { path.substringAfter(':').trimEnd('/').substringAfterLast('/', path) },
-                                    branch = f.optString("branch"),
-                                ),
-                            )
-                        }
-                    }
-                    _workspace.update { it.copy(folders = list, foldersLoading = false) }
-                }
-            }.onFailure {
-                _workspace.update { it.copy(foldersLoading = false) }
-            }
-        }
-    }
-
-    override fun fetchRecentSessions(query: String) {
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        scope.launch {
-            fetchStoppedHttp(origin, cookie)
-            runCatching {
-                val encQ = URLEncoder.encode(query, "UTF-8")
-                http.newCall(authedRequest("$origin/api/sessions?q=$encQ", origin, cookie).build()).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use
-                    val json = JSONObject(resp.body?.string().orEmpty())
-                    val arr = json.optJSONArray("sessions") ?: JSONArray()
-                    val list = buildList {
-                        for (i in 0 until arr.length()) {
-                            val s = arr.optJSONObject(i) ?: continue
-                            val id = s.optString("id")
-                            if (id.isBlank()) continue
-                            add(
-                                RecentSessionModel(
-                                    id = id,
-                                    harness = s.optString("agent", s.optString("kind")),
-                                    profile = s.optString("profile").takeIf { it.isNotBlank() && it != "null" },
-                                    cwd = s.optString("cwd"),
-                                    title = s.optString("title"),
-                                    last = s.optString("last"),
-                                    ageHours = s.optInt("ageHours", 0),
-                                    state = s.optString("state"),
-                                ),
-                            )
-                        }
-                    }
-                    _workspace.update { it.copy(recentSessions = list) }
-                }
-            }
-        }
-    }
-
-    override fun spawnSession(
-        cwd: String,
-        kind: String,
-        profile: String?,
-        prompt: String,
-        onPaneReady: (String) -> Unit,
-    ) {
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        scope.launch {
-            showToast("Starting $kind…")
-            val body = JSONObject()
-                .put("cwd", cwd)
-                .put("kind", kind)
-                .put("text", prompt.trim())
-            if (!profile.isNullOrBlank()) body.put("profile", profile)
-            val res = postJson("$origin/api/spawn", origin, cookie, body)
-            val pane = res?.optString("pane")?.takeIf { it.isNotBlank() }
-            if (res?.optBoolean("ok") == true) {
-                fetchStateHttp(origin, cookie)
-                if (pane != null) {
-                    selectAgentPane(pane)
-                    withContext(Dispatchers.Main) { onPaneReady(pane) }
-                }
-            } else {
-                showToast(res?.optString("error")?.takeIf { it.isNotBlank() } ?: "Could not start session")
             }
         }
     }
@@ -2138,130 +951,38 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
         }
     }
 
-    override fun fetchAskCandidates(query: String, images: List<String>, machine: String?) {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty() && images.isEmpty()) {
-            clearAskCandidates()
-            return
-        }
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        _workspace.update { it.copy(askRouting = true) }
-        scope.launch {
-            val payload = JSONObject().put("text", trimmed)
-            if (images.isNotEmpty()) payload.put("images", JSONArray(images))
-            if (!machine.isNullOrBlank()) payload.put("machine", machine)
-            val res = postJson("$origin/api/candidates", origin, cookie, payload)
-            val ranked = res?.optJSONArray("ranked") ?: JSONArray()
-            val cands = buildList {
-                for (i in 0 until ranked.length()) {
-                    val c = ranked.optJSONObject(i) ?: continue
-                    val act = c.optJSONObject("action") ?: JSONObject()
-                    val prob = c.optDouble("p", c.optDouble("score", 0.0))
-                    val pct = if (prob <= 1.0) (prob * 100).toInt() else prob.toInt()
-                    add(
-                        AskCandidateModel(
-                            id = c.optString("id", "cand-$i"),
-                            label = c.optString("label").ifBlank { act.optString("pane").ifBlank { act.optString("cwd") } },
-                            detail = c.optString("detail", c.optString("sub")),
-                            scorePct = pct.coerceIn(0, 100),
-                            actionType = act.optString("type", "send"),
-                            pane = act.optString("pane").takeIf { it.isNotBlank() },
-                            cwd = act.optString("cwd").takeIf { it.isNotBlank() },
-                            kind = act.optString("kind").takeIf { it.isNotBlank() },
-                            profile = act.optString("profile").takeIf { it.isNotBlank() },
-                            session = act.optString("session").takeIf { it.isNotBlank() },
-                        ),
-                    )
-                }
-            }
-            _workspace.update { it.copy(askRouting = false, askCandidates = cands) }
+    override suspend fun askCandidates(payload: JSONObject): JSONObject? {
+        val origin = activeOrigin ?: return null
+        val cookie = activeCookie ?: return null
+        return withContext(Dispatchers.IO) {
+            postJson("$origin/api/candidates", origin, cookie, payload)
         }
     }
 
-    override fun sendAskQuery(
-        prompt: String,
-        candidate: AskCandidateModel?,
-        images: List<String>,
-        machine: String?,
-    ) {
-        val trimmed = prompt.trim()
-        if (trimmed.isEmpty() && images.isEmpty()) return
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        _workspace.update { it.copy(askRouting = true, lastRouteNote = "Routing…") }
-        scope.launch {
-            val chosen = candidate ?: run {
-                val candBody = JSONObject().put("text", trimmed)
-                if (images.isNotEmpty()) candBody.put("images", JSONArray(images))
-                if (!machine.isNullOrBlank()) candBody.put("machine", machine)
-                val res = postJson("$origin/api/candidates", origin, cookie, candBody)
-                val first = res?.optJSONArray("ranked")?.optJSONObject(0)
-                val act = first?.optJSONObject("action")
-                if (first != null && act != null) {
-                    AskCandidateModel(
-                        id = first.optString("id", "top"),
-                        label = first.optString("label"),
-                        detail = first.optString("detail"),
-                        scorePct = 100,
-                        actionType = act.optString("type", "send"),
-                        pane = act.optString("pane").takeIf { it.isNotBlank() },
-                        cwd = act.optString("cwd").takeIf { it.isNotBlank() },
-                        kind = act.optString("kind").takeIf { it.isNotBlank() },
-                        profile = act.optString("profile").takeIf { it.isNotBlank() },
-                        session = act.optString("session").takeIf { it.isNotBlank() },
-                    )
-                } else null
-            }
-
-            fun attachExtras(body: JSONObject): JSONObject {
-                if (images.isNotEmpty()) body.put("images", JSONArray(images))
-                if (!machine.isNullOrBlank()) body.put("machine", machine)
-                return body
-            }
-
-            val ok = when {
-                chosen?.actionType == "spawn" && !chosen.cwd.isNullOrBlank() -> {
-                    val body = attachExtras(JSONObject().put("cwd", chosen.cwd).put("text", trimmed))
-                    if (!chosen.kind.isNullOrBlank()) body.put("kind", chosen.kind)
-                    if (!chosen.profile.isNullOrBlank()) body.put("profile", chosen.profile)
-                    postJson("$origin/api/spawn", origin, cookie, body)?.optBoolean("ok") == true
-                }
-                chosen?.actionType == "resume" && !chosen.session.isNullOrBlank() -> {
-                    val body = attachExtras(JSONObject().put("session", chosen.session).put("text", trimmed))
-                    if (!chosen.cwd.isNullOrBlank()) body.put("cwd", chosen.cwd)
-                    if (!chosen.kind.isNullOrBlank()) body.put("kind", chosen.kind)
-                    postJson("$origin/api/resume", origin, cookie, body)?.optBoolean("ok") == true
-                }
-                !chosen?.pane.isNullOrBlank() -> {
-                    val body = attachExtras(JSONObject().put("pane", chosen!!.pane).put("text", trimmed))
-                    postJson("$origin/api/send", origin, cookie, body)?.optBoolean("ok") == true
-                }
-                else -> {
-                    val fallbackPane = _workspace.value.selectedPaneId ?: _workspace.value.agents.firstOrNull()?.id
-                    if (fallbackPane != null) {
-                        val body = attachExtras(JSONObject().put("pane", fallbackPane).put("text", trimmed))
-                        postJson("$origin/api/send", origin, cookie, body)?.optBoolean("ok") == true
-                    } else false
-                }
-            }
-            _workspace.update {
-                it.copy(
-                    askRouting = false,
-                    askCandidates = emptyList(),
-                    lastRouteNote = if (ok) "Sent to ${chosen?.label ?: "agent"}" else "Could not route prompt",
-                )
-            }
-            fetchStateHttp(origin, cookie)
+    override suspend fun dispatchAsk(action: JSONObject): Boolean {
+        val origin = activeOrigin ?: return false
+        val cookie = activeCookie ?: return false
+        val endpoint = when (action.optString("type")) {
+            "prompt", "send" -> "send"
+            "spawn" -> "spawn"
+            "resume" -> "resume"
+            else -> return false
         }
-    }
-
-    override fun clearAskCandidates() {
-        _workspace.update { it.copy(askCandidates = emptyList()) }
+        if (action.optString(if (endpoint == "send") "pane" else "cwd").isBlank()) return false
+        val payload = JSONObject()
+        for (field in listOf("pane", "text", "kind", "profile", "session", "cwd", "mode", "label")) {
+            if (action.has(field)) payload.put(field, action.get(field))
+        }
+        if (endpoint == "resume" && !payload.has("mode")) payload.put("mode", "attach")
+        return withContext(Dispatchers.IO) {
+            val ok = postJson("$origin/api/$endpoint", origin, cookie, payload)?.optBoolean("ok") == true
+            if (ok) scope.launch { fetchStateHttp(origin, cookie) }
+            ok
+        }
     }
 
     // -----------------------------------------------------------------------
-    // /api/desktops, /launch, /start, /stop, /permissions, /control, /settings
+    // Navigation only needs the active-stream badge.
     // -----------------------------------------------------------------------
 
     private fun fetchDesktops(origin: String, cookie: String) {
@@ -2270,248 +991,10 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
                 if (!resp.isSuccessful) return
                 val json = JSONObject(resp.body?.string().orEmpty())
                 val arr = json.optJSONArray("desktops") ?: json.optJSONArray("machines") ?: JSONArray()
-                val list = buildList {
-                    for (i in 0 until arr.length()) {
-                        val d = arr.optJSONObject(i) ?: continue
-                        val id = d.optString("id")
-                        if (id.isBlank()) continue
-                        val cuaObj = d.optJSONObject("cua")
-                        val cua = cuaObj?.let { c ->
-                            val cId = c.optString("id")
-                            if (cId.isBlank()) null
-                            else DesktopCuaModel(
-                                id = cId,
-                                state = c.optString("state", "pending"),
-                                controller = c.optString("controller", "Agent"),
-                                existingProfile = c.optBoolean("existingProfile", false),
-                                observe = c.optBoolean("observe", false),
-                                tool = c.optString("tool"),
-                                busy = c.optBoolean("busy", false),
-                            )
-                        }
-                        add(
-                            DesktopMachineModel(
-                                id = id,
-                                name = d.optString("name", id),
-                                local = d.optBoolean("local", false),
-                                online = d.optBoolean("online", true),
-                                host = d.optString("host").takeIf { it.isNotBlank() && it != "null" },
-                                os = d.optString("os").takeIf { it.isNotBlank() && it != "null" },
-                                model = d.optString("model").takeIf { it.isNotBlank() && it != "null" },
-                                phase = d.optString("phase", "stopped"),
-                                viewers = d.optInt("viewers", 0),
-                                readOnly = d.optBoolean("readOnly", false),
-                                voxlInstalled = if (d.has("voxlInstalled") && !d.isNull("voxlInstalled")) d.optBoolean("voxlInstalled", true) else true,
-                                voxlVersion = d.optString("voxlVersion").takeIf { it.isNotBlank() && it != "null" },
-                                error = d.optString("error").takeIf { it.isNotBlank() && it != "null" },
-                                errorCode = d.optString("errorCode").takeIf { it.isNotBlank() && it != "null" },
-                                accessibilityWarning = d.optBoolean("accessibilityWarning", false),
-                                micDevice = d.optString("micDevice").takeIf { it.isNotBlank() && it != "null" },
-                                micMissingLoopback = d.optBoolean("micMissingLoopback", false),
-                                url = d.optString("url").takeIf { it.isNotBlank() && it != "null" },
-                                directUrl = d.optString("directUrl").takeIf { it.isNotBlank() && it != "null" },
-                                cua = cua,
-                            ),
-                        )
-                    }
-                }
-                _workspace.update { it.copy(desktops = list) }
+                val running = (0 until arr.length()).any { arr.optJSONObject(it)?.optString("phase") == "running" }
+                _workspace.update { it.copy(desktopRunning = running) }
             }
         }
-    }
-
-    private fun fetchDesktopSettingsHttp(origin: String, cookie: String) {
-        runCatching {
-            http.newCall(authedRequest("$origin/api/desktops/settings", origin, cookie).build()).execute().use { resp ->
-                if (!resp.isSuccessful) return
-                val json = JSONObject(resp.body?.string().orEmpty())
-                if (!json.optBoolean("ok", true)) return
-                val s = json.optJSONObject("settings") ?: return
-                val argsArr = json.optJSONArray("args") ?: JSONArray()
-                val args = buildList {
-                    for (i in 0 until argsArr.length()) {
-                        argsArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
-                    }
-                }
-                _workspace.update { it.copy(desktopQuality = parseDesktopQuality(s, args)) }
-            }
-        }
-    }
-
-    override fun startAndConnectDesktop(
-        machineId: String,
-        machineName: String,
-        readOnly: Boolean,
-        takeoverId: String,
-    ) {
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        _workspace.update { it.copy(startingDesktopIds = it.startingDesktopIds + machineId) }
-        scope.launch {
-            try {
-                if (takeoverId.isNotBlank()) {
-                    val pause = postJson(
-                        "$origin/api/desktops/control",
-                        origin,
-                        cookie,
-                        JSONObject().put("machine", machineId).put("id", takeoverId).put("action", "pause"),
-                    )
-                    if (pause?.optBoolean("ok") != true) {
-                        _workspace.update {
-                            it.copy(
-                                startingDesktopIds = it.startingDesktopIds - machineId,
-                                toastMessage = pause?.optString("error")?.takeIf { e -> e.isNotBlank() } ?: "Could not pause automation",
-                            )
-                        }
-                        return@launch
-                    }
-                }
-                if (!readOnly && machineId != "this-mac") {
-                    val launch = postJson("$origin/api/desktops/launch", origin, cookie, JSONObject().put("machine", machineId))
-                    val directUrl = launch?.optString("url")?.takeIf { it.isNotBlank() }
-                    if (launch?.optBoolean("ok") == true && launch.optString("mode") == "direct" && directUrl != null) {
-                        _workspace.update {
-                            it.copy(
-                                startingDesktopIds = it.startingDesktopIds - machineId,
-                                activeDesktopUrl = directUrl,
-                                activeDesktopName = machineName,
-                                activeDesktopMachineId = machineId,
-                            )
-                        }
-                        fetchDesktops(origin, cookie)
-                        return@launch
-                    }
-                }
-                val startBody = JSONObject().put("machine", machineId).put("readOnly", readOnly)
-                val res = postJson("$origin/api/desktops/start", origin, cookie, startBody)
-                fetchDesktops(origin, cookie)
-                if (res?.optBoolean("ok") == true) {
-                    val id = res.optString("machine").ifBlank { machineId }
-                    val encId = URLEncoder.encode(id, "UTF-8")
-                    _workspace.update {
-                        it.copy(
-                            startingDesktopIds = it.startingDesktopIds - machineId,
-                            activeDesktopUrl = "$origin/desktop/$encId/",
-                            activeDesktopName = if (readOnly) "$machineName (Watch)" else machineName,
-                            activeDesktopMachineId = id,
-                        )
-                    }
-                } else {
-                    _workspace.update {
-                        it.copy(
-                            startingDesktopIds = it.startingDesktopIds - machineId,
-                            toastMessage = res?.optString("error")?.takeIf { e -> e.isNotBlank() } ?: "Could not start desktop stream",
-                        )
-                    }
-                }
-            } catch (t: Throwable) {
-                _workspace.update {
-                    it.copy(
-                        startingDesktopIds = it.startingDesktopIds - machineId,
-                        toastMessage = "Could not start stream: ${t.message}",
-                    )
-                }
-            }
-        }
-    }
-
-    override fun stopDesktop(machineId: String) {
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        scope.launch {
-            postJson("$origin/api/desktops/stop", origin, cookie, JSONObject().put("machine", machineId))
-            _workspace.update {
-                if (it.activeDesktopMachineId == machineId) {
-                    it.copy(activeDesktopUrl = null, activeDesktopName = null, activeDesktopMachineId = null)
-                } else it
-            }
-            fetchDesktops(origin, cookie)
-            showToast("Desktop stream stopped")
-        }
-    }
-
-    override fun openDesktopPermissions(machineId: String, pane: String) {
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        scope.launch {
-            val res = postJson(
-                "$origin/api/desktops/permissions",
-                origin,
-                cookie,
-                JSONObject().put("machine", machineId).put("pane", pane),
-            )
-            showToast(res?.optString("message")?.takeIf { it.isNotBlank() } ?: "Opened System Settings")
-        }
-    }
-
-    override fun controlDesktopCua(machineId: String, cuaId: String, action: String) {
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        scope.launch {
-            val res = postJson(
-                "$origin/api/desktops/control",
-                origin,
-                cookie,
-                JSONObject().put("machine", machineId).put("id", cuaId).put("action", action),
-            )
-            fetchDesktops(origin, cookie)
-            if (res?.optBoolean("ok") == true) {
-                showToast("Desktop control updated")
-            } else {
-                showToast(res?.optString("error")?.takeIf { it.isNotBlank() } ?: "Control update failed")
-            }
-        }
-    }
-
-    override fun updateDesktopSettings(patch: Map<String, Any>) {
-        val origin = activeOrigin ?: return
-        val cookie = activeCookie ?: return
-        scope.launch {
-            val body = JSONObject()
-            patch.forEach { (k, v) -> body.put(k, v) }
-            val res = postJson("$origin/api/desktops/settings", origin, cookie, body)
-            val s = res?.optJSONObject("settings")
-            if (res?.optBoolean("ok") == true && s != null) {
-                val argsArr = res.optJSONArray("args") ?: JSONArray()
-                val args = buildList {
-                    for (i in 0 until argsArr.length()) {
-                        argsArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
-                    }
-                }
-                _workspace.update { it.copy(desktopQuality = parseDesktopQuality(s, args)) }
-                showToast(
-                    if (res.optBoolean("restarted", false)) "Stream quality updated (restarting…)"
-                    else "Stream settings saved",
-                )
-            } else {
-                showToast("Could not save stream settings")
-            }
-        }
-    }
-
-    override fun closeActiveDesktop() {
-        _workspace.update { it.copy(activeDesktopUrl = null, activeDesktopName = null, activeDesktopMachineId = null) }
-    }
-
-    private fun loadShortcuts(): List<ShortcutSpec> = runCatching {
-        val stored = JSONArray(prefs?.getString("terminal_shortcuts", null) ?: return@runCatching emptyList<ShortcutSpec>())
-        List(stored.length()) { i ->
-            val item = stored.getJSONObject(i)
-            val steps = item.getJSONArray("steps")
-            ShortcutSpec(item.getString("id"), item.getString("label"), item.getString("display"),
-                List(steps.length()) { steps.getString(it) })
-        }
-    }.getOrDefault(emptyList())
-
-    override fun addCustomShortcut(shortcut: ShortcutSpec) {
-        _workspace.update { ws -> ws.copy(customShortcuts = ws.customShortcuts + shortcut) }
-        val storage = prefs ?: return
-        val stored = JSONArray()
-        for (item in _workspace.value.customShortcuts) {
-            stored.put(JSONObject().put("id", item.id).put("label", item.label)
-                .put("display", item.chordDisplay).put("steps", JSONArray(item.steps)))
-        }
-        storage.edit().putString("terminal_shortcuts", stored.toString()).apply()
     }
 
     override fun clearToast() {
@@ -2529,137 +1012,14 @@ class DefaultReflexCoreBridge(private val prefs: android.content.SharedPreferenc
                 .build()
             http.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
-                if (raw.isBlank()) JSONObject().put("ok", resp.isSuccessful)
-                else JSONObject(raw)
+                val result = if (raw.isBlank()) JSONObject().put("ok", resp.isSuccessful) else JSONObject(raw)
+                if (!resp.isSuccessful) result.put("ok", false)
+                result
             }
         }.getOrNull()
 
     // -----------------------------------------------------------------------
-    // Rust vt100 TerminalGridSnapshot -> Theme-Dynamic Compose TerminalLine
-    // -----------------------------------------------------------------------
-
-    private fun convertRustGridToLines(snap: RustTerminalGridSnapshot): List<TerminalLine> {
-        return snap.lines.map { row ->
-            val spans = mutableListOf<AnsiSpan>()
-            val buf = StringBuilder()
-            var spanCells = 0
-            var curFg: AnsiCellColor = AnsiCellColor.Default
-            var curBg: AnsiCellColor = AnsiCellColor.Default
-            var curBold = false
-            var curDim = false
-            var curUnderline = false
-            var curInverse = false
-
-            fun flush() {
-                if (buf.isNotEmpty()) {
-                    spans.add(
-                        AnsiSpan(
-                            text = buf.toString(),
-                            fg = curFg,
-                            bg = curBg,
-                            bold = curBold,
-                            dim = curDim,
-                            underline = curUnderline,
-                            inverse = curInverse,
-                            cells = spanCells,
-                        ),
-                    )
-                    buf.setLength(0)
-                    spanCells = 0
-                }
-            }
-
-            for (cell in row.cells) {
-                if (cell.wideContinuation) continue
-                val fg = mapCellColor(cell.fg)
-                val bg = mapCellColor(cell.bg)
-                if (
-                    fg != curFg ||
-                    bg != curBg ||
-                    cell.bold != curBold ||
-                    cell.dim != curDim ||
-                    cell.underline != curUnderline ||
-                    cell.inverse != curInverse
-                ) {
-                    flush()
-                    curFg = fg
-                    curBg = bg
-                    curBold = cell.bold
-                    curDim = cell.dim
-                    curUnderline = cell.underline
-                    curInverse = cell.inverse
-                }
-                // Keep fallback glyph advances from shifting the following ASCII run.
-                val separate = cell.wide || cell.text.any { it.code > 127 }
-                if (separate) flush()
-                buf.append(cell.text.ifEmpty { " " })
-                spanCells += if (cell.wide) 2 else 1
-                if (separate) flush()
-            }
-            flush()
-
-            // Trim trailing unstyled whitespace for crisp drawing performance
-            while (spans.isNotEmpty()) {
-                val last = spans.last()
-                if (last.bg == AnsiCellColor.Default && !last.underline && !last.inverse && last.text.isBlank()) {
-                    spans.removeAt(spans.lastIndex)
-                } else {
-                    if (last.bg == AnsiCellColor.Default && !last.underline && !last.inverse) {
-                        val trimmed = last.text.trimEnd()
-                        val removed = last.text.length - trimmed.length
-                        spans[spans.lastIndex] = last.copy(text = trimmed, cells = (last.cells - removed).coerceAtLeast(0))
-                    }
-                    break
-                }
-            }
-            TerminalLine(id = row.row.toInt(), spans = spans)
-        }
-    }
-
-    private fun mapCellColor(c: TerminalColor): AnsiCellColor = when (c.kind) {
-        TerminalColorKind.DEFAULT -> AnsiCellColor.Default
-        TerminalColorKind.RGB -> AnsiCellColor.Rgb(
-            Color(c.r.toInt() and 0xFF, c.g.toInt() and 0xFF, c.b.toInt() and 0xFF),
-        )
-        TerminalColorKind.INDEXED -> AnsiCellColor.Indexed(c.index.toInt() and 0xFF)
-    }
-
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        private val ANSI_ESCAPE_REGEX = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)""")
-
-        internal fun parseDesktopQuality(s: JSONObject, args: List<String> = emptyList()): DesktopQualitySettings =
-            DesktopQualitySettings(
-                profile = s.optString("profile", "sharp"),
-                preset = s.optString("preset", "superfast"),
-                crf = s.optInt("crf", 22),
-                paintoverCrf = s.optInt("paintoverCrf", 14),
-                paintoverBurst = s.optInt("paintoverBurst", 2),
-                paintoverDelayMs = s.optInt("paintoverDelayMs", 200),
-                minKbps = s.optInt("minKbps", 2000),
-                maxKbps = s.optInt("maxKbps", 12000),
-                framerate = s.optInt("framerate", 60),
-                showStats = s.optBoolean("showStats", false),
-                audioEnabled = s.optBoolean("audioEnabled", true),
-                audioBitrate = s.optInt("audioBitrate", 128000),
-                audioBuffer = s.optString("audioBuffer", "adaptive"),
-                enableResize = s.optBoolean("enableResize", true),
-                enableClipboard = s.optString("enableClipboard", "true"),
-                maxCapturePixels = s.optInt("maxCapturePixels", 3686400),
-                captureScale = s.optDouble("captureScale", 0.0),
-                adaptiveThreads = s.optBoolean("adaptiveThreads", true),
-                showCursor = s.optBoolean("showCursor", true),
-                args = args,
-            )
-
-        internal fun formatRelativeTime(diffMs: Long): String {
-            val sec = (diffMs / 1000L).coerceAtLeast(0L)
-            return when {
-                sec < 60 -> "just now"
-                sec < 3600 -> "${sec / 60}m ago"
-                sec < 86400 -> "${sec / 3600}h ago"
-                else -> "${sec / 86400}d ago"
-            }
-        }
     }
 }

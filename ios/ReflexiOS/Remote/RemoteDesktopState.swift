@@ -3,7 +3,7 @@ import LocalAuthentication
 import ReflexShared
 import SwiftUI
 
-// Remote Desktop state, velocity-sensitive S-curve trackpad math, Virtual Display presets,
+// Remote Desktop state, velocity-sensitive S-curve trackpad math,
 // and live interactive Demo Mac Desktop canvas state (docs/mobile-nimvo-ux-spec.md Sections 4–6).
 
 public enum PointerMode: String, CaseIterable, Identifiable, Sendable {
@@ -11,24 +11,6 @@ public enum PointerMode: String, CaseIterable, Identifiable, Sendable {
     case screenAsTrackpad = "Screen as Trackpad"
     case directTouch = "Direct Touch"
     public var id: String { rawValue }
-}
-
-public enum VirtualDisplayPreset: String, CaseIterable, Identifiable, Sendable {
-    case largerText = "960×600"
-    case largeText = "1120×700"
-    case balanced = "1280×800"
-    case moreSpace = "1440×900"
-
-    public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .largerText: return "Larger text"
-        case .largeText: return "Large text"
-        case .balanced: return "Balanced"
-        case .moreSpace: return "More space"
-        }
-    }
 }
 
 public struct VoxlTelemetry: Equatable, Sendable {
@@ -94,9 +76,6 @@ public final class RemoteDesktopState: ObservableObject {
     @Published public var zoomScale: CGFloat = 1.0
     @Published public var panOffset: CGSize = .zero
 
-    @Published public var selectedPreset: VirtualDisplayPreset = .balanced
-    @Published public var matchDeviceShape: Bool = true
-    @Published public var soloVirtualDisplay: Bool = true
     @Published public var activeDisplayName: String = "Reflex Virtual Display"
 
     @Published public var macAudioEnabled: Bool = true

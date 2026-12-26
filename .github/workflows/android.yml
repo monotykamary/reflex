@@ -2,7 +2,7 @@ name: Android
 on:
   workflow_dispatch:
   push:
-    paths: ['android/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'mobile/**', 'frontend/src/agentModel.ts', 'frontend/src/profileModel.ts', 'frontend/src/askModel.ts', 'frontend/src/harnesses.generated.ts', 'web/logos/**', '.github/workflows/android.yml']
 permissions:
   contents: read
 jobs:
@@ -11,6 +11,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix mobile
+      - run: npm run check --prefix mobile
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,6 +37,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix mobile
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

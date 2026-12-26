@@ -7,7 +7,7 @@
 //! - `VirtualKeyboardHandle` (KeyDeck 5-row compact + 6-row clamshell layouts, frontmost-app shortcuts,
 //!   proven `KeyboardModifiers`, dual Terminal ANSI + Remote Desktop HID encoder, predictions)
 //! - `RemoteControlHandle` (proven `RemoteControlMode`: 3 pointer modes, 350ms drag-lock, 5 foldable
-//!   postures, zoom scrubber + Fit, 3-capsule hotbar collapse/pin, live dictation commit & Mac Mic priority)
+//!   postures, pinch zoom + Fit, 3-capsule hotbar collapse/pin, live dictation commit & Mac Mic priority)
 //! - `FeedInboxHandle` (proven `FeedPriority`/`FeedOrder`/`FeedThreadLaw` inbox engine)
 
 use crate::design::meniscus_tokens;
@@ -151,7 +151,7 @@ impl RemoteControlHandle {
     }
 
     pub fn pinch_or_scrub_zoom(&self, zoom_pct: u32) -> RemoteControlSnapshot {
-        self.inner.lock().unwrap().pinch_or_scrub_zoom(zoom_pct)
+        self.inner.lock().unwrap().pinch_zoom(zoom_pct)
     }
 
     pub fn pan_by(&self, dx: f32, dy: f32) -> RemoteControlSnapshot {

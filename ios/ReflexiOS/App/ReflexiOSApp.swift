@@ -34,7 +34,12 @@ public struct ReflexiOSApp: App {
         _ = ReflexCoreBridge.bootstrap()
         ReflexTerminalFonts.registerBundledFontsIfNeeded()
         let args = ProcessInfo.processInfo.arguments
+        #if DEBUG
         let demo = args.contains("--demo") || args.contains { $0.hasPrefix("--demo-") }
+
+        #else
+        let demo = false
+        #endif
 
         // Parse --demo-posture=... or --posture=...
         let initialPosture: DevicePosture? = (args.first(where: { $0.hasPrefix("--demo-posture=") })

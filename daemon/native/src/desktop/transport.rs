@@ -164,46 +164,73 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
             html.insert_str(html.find("</body>").unwrap_or(html.len()), &js)
         }
         Body::from(html)
+    } else if path == "/worker.js"
+        && parts.method == Method::GET
+        && response.status() == StatusCode::OK
+        && auth::header(&parts.headers, "user-agent").contains("Android")
+        && auth::header(response.headers(), "content-type").contains("javascript")
+    {
+        let worker = response.bytes().await?;
+        match android_worker(&worker) {
+            Some(patched) => Body::from(patched),
+            None => Body::from(worker),
+        }
     } else {
         Body::from_stream(response.bytes_stream())
     };
     Ok(out.body(data)?)
 }
+
+// Android MediaCodec can crop to 1280×720 without explicit coded dimensions.
+// Only the stock Voxl 0.4.1 bundle below has these verified minified bindings:
+// d = canvas, w = hello.stripes, t = decoder stripe index. A new hello resets
+// all decoders, so each configure uses the current width and stripe height.
+fn android_worker(worker: &[u8]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    const STOCK: &str = "f69eb1a0ae382fb456881b7bcee37dcd2e16946fa11d0a1b06b07849da677886";
+    if format!("{:x}", Sha256::digest(worker)) != STOCK {
+        return None;
+    }
+    let mut js = std::str::from_utf8(worker).ok()?.to_owned();
+    let offset = js.find("optimizeForLatency:!0")?;
+    js.insert_str(
+        offset,
+        "...(d&&w[t]?{codedWidth:d.width,codedHeight:w[t][1]}:{}),",
+    );
+    Some(js)
+}
+
+#[cfg(test)]
+mod worker_tests {
+    use super::android_worker;
+
+    #[test]
+    fn unknown_and_already_patched_workers_pass_through() {
+        assert!(android_worker(b"s.configure({codec:e,optimizeForLatency:!0})").is_none());
+        assert!(android_worker(b"s.configure({codec:e,codedWidth:200,codedHeight:80})").is_none());
+        assert!(android_worker(&[0xff]).is_none());
+    }
+
+    // Use the upstream esbuild output without vendoring Voxl's worker.
+    #[test]
+    #[ignore = "set VOXL_WORKER_JS to the stock Voxl 0.4.1 worker.js"]
+    fn stock_android_worker() {
+        let path = std::env::var("VOXL_WORKER_JS").unwrap();
+        let worker = std::fs::read(path).unwrap();
+        let patched = android_worker(&worker).unwrap();
+        assert!(
+            patched.contains("codec:e,...(d&&w[t]?{codedWidth:d.width,codedHeight:w[t][1]}:{})")
+        );
+        assert!(android_worker(patched.as_bytes()).is_none());
+    }
+}
+
 struct Viewer(Arc<Upstream>);
 impl Drop for Viewer {
     fn drop(&mut self) {
         self.0.life.event(Event::Leave);
     }
 }
-// Voxl selects the largest mode fitting both requested dimensions. A phone
-// narrower than every desktop mode otherwise falls back to the smallest
-// landscape mode, even when BetterDisplay offers a matching portrait mode.
-fn portrait_size(command: &str, scale: f64) -> Option<String> {
-    let (w, h) = command.strip_prefix("sz,")?.split_once(',')?;
-    let (w, h) = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
-    let width = (800.0 * scale).round() as u32;
-    if w == 0 || w >= h || w >= width || h > 16384 {
-        return None;
-    }
-    let height = (width as f64 * h as f64 / w as f64).round().min(8192.0) as u32;
-    Some(format!("sz,{width},{height}"))
-}
-
-#[test]
-fn phone_mode_preserves_aspect() {
-    assert_eq!(
-        portrait_size("sz,390,844", 1.0).as_deref(),
-        Some("sz,800,1731")
-    );
-    assert_eq!(
-        portrait_size("sz,744,1133", 1.5).as_deref(),
-        Some("sz,1200,1827")
-    );
-    for cmd in ["sz,900,1440", "sz,844,390", "sz,0,20", "mi,1", "sz,2,3,4"] {
-        assert!(portrait_size(cmd, 1.0).is_none());
-    }
-}
-
 async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
     let mut req = up
         .url(if cam { "/cam" } else { "/ws" })
@@ -232,11 +259,13 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
     let owner = rand::random::<u64>() | 1;
     let mut mic = None::<Mic>;
     let buffer = !cam && !up.readonly && !up.relay;
-    let auto_size = buffer
+    // SSH relays pass viewerResize to the target daemon. Only its bridge
+    // sees the Voxl process and should translate the sizes.
+    let match_viewer = buffer
         && up.machine["os"] == "macos"
-        && up.viewer_resize["enableResize"] == true
-        && up.viewer_resize["resizeScale"] == 0;
-    let mut resize_scale = None;
+        && up.viewer_resize["enableResize"] == true;
+    let mut viewer = viewer::ViewerSize::default();
+    let mut modes = up.display_modes.subscribe();
     loop {
         tokio::select! {
         incoming=ws.recv()=>{
@@ -246,7 +275,12 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
         if s.as_str()=="mi,1"{up.mic_owner.store(owner,Ordering::Relaxed);mic=Some(Mic::default())}
         else{mic=None;if up.mic_owner.compare_exchange(owner,0,Ordering::Relaxed,Ordering::Relaxed).is_ok(){*up.mic.lock().await=Value::Null}}
         }
-        let sized = resize_scale.and_then(|scale| portrait_size(s.as_str(), scale));
+        let sized = if match_viewer && s.starts_with("sz,") {
+            viewer.request(s.as_str(), &mut modes).await
+        } else if match_viewer && s.starts_with("ds,") {
+            viewer.switch(s.as_str(), &up.display_modes);
+            None
+        } else { None };
         Wire::Text(sized.unwrap_or_else(|| s.to_string()).into())},
         Some(Ok(Message::Binary(b)))=>{
         if buffer&&matches!(b.first(),Some(0x12|0x13)){
@@ -258,6 +292,12 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
         _=>break};
         server.send(msg).await?
         },
+        _=modes.changed(),if viewer.pending()=>{
+            let sized = viewer.retry(&modes.borrow_and_update());
+            if let Some(command) = sized {
+                server.send(Wire::Text(command.into())).await?;
+            }
+        },
         _=timer.tick(),if mic.is_some()=>{
         if up.mic_owner.load(Ordering::Relaxed)!=owner{mic=None;continue}
         let m=mic.as_mut().unwrap();
@@ -268,15 +308,11 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
         let msg=match incoming{
         Some(Ok(Wire::Binary(b)))=>Message::Binary(b),
         Some(Ok(Wire::Text(s)))=>{
-        if auto_size && s.contains("\"hello\"") {
-            if let Ok(v) = serde_json::from_str::<Value>(&s) {
-                if v["t"] == "hello" {
-                    resize_scale = v["resize"]["scale"].as_f64().filter(|n| (0.5..=2.0).contains(n));
-                }
-            }
-        }
+        let hello = if match_viewer && s.contains("\"hello\"") {
+            viewer.hello(s.as_str(), &up.viewer_resize)
+        } else { None };
         if mic.is_some()&&s.contains("\"mic\"")&&serde_json::from_str::<Value>(&s).is_ok_and(|v|v["t"]=="mic"&&v["on"]==false){mic=None;}
-        Message::Text(s.to_string().into())},
+        Message::Text(hello.unwrap_or_else(|| s.to_string()).into())},
         Some(Ok(Wire::Ping(_)|Wire::Pong(_)))=>continue,
         _=>break};
         ws.send(msg).await?

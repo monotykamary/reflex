@@ -303,7 +303,7 @@ test('Prediction tap-zone model and formal modifier transitions stay intact with
   expect(transitions.consume.locked).toBe('locked')
 })
 
-test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (#rx-status-hud / #rx-edge-mag), plus Zoom Scrubber and 350ms Drag-Lock', () => {
+test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (#rx-status-hud / #rx-edge-mag), with viewport zoom and 350ms Drag-Lock', () => {
   withDom(1132, (win) => {
     const doc = win.document
     doc.body.innerHTML = `
@@ -381,12 +381,20 @@ test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (
     drag(pill, 0, -32)
     expect(doc.body.classList.contains('reflex-hotbar-collapsed')).toBe(false)
 
-    // Floating Zoom Scrubber Bar (2.5x -> 100% Fit)
-    api.setZoom(2.5)
-    expect(doc.getElementById('rx-zoom-bar')?.classList.contains('show')).toBe(true)
-    expect(doc.getElementById('rx-zoom-val')?.textContent).toBe('2.5×')
-    asEl(doc.getElementById('rx-zoom-fit')).click()
-    expect(doc.getElementById('rx-zoom-bar')?.classList.contains('show')).toBe(false)
+    // Display presets should change the canvas without adding floating controls.
+    function chooseDisplayPreset(label: string) {
+      api.openPopover('displays')
+      const preset = Array.from(doc.querySelectorAll('#rx-popover button')).find(
+        (button) => button.firstElementChild?.textContent === label,
+      )
+      asEl(preset ?? null).click()
+    }
+    const screen = asEl(doc.getElementById('screen'))
+    chooseDisplayPreset('Zoom 2.5×')
+    expect(screen.style.transform).toContain('scale(2.500)')
+    expect(doc.querySelector('#rx-zoom-bar, [role="slider"][aria-label="Zoom level"]')).toBeNull()
+    chooseDisplayPreset('Zoom 100% Fit')
+    expect(screen.style.transform).toBe('')
 
     // 350ms Long-Press Drag-Lock pill & luminous perimeter outline
     const mouseEvents: string[] = []

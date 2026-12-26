@@ -1,5 +1,5 @@
 //! Nimvo × Meniscus remote control gesture, 350ms drag-lock, 5-posture foldable,
-//! zoom scrubber + Fit, 3-capsule hotbar, Mac Mic, and live dictation controller
+//! pinch zoom + Fit, 3-capsule hotbar, Mac Mic, and live dictation controller
 //! backed directly by the formally proven `RemoteControlMode` state machine.
 
 use crate::machines::{ControlEvent, RemoteControlMode, RemoteControlModeInput};
@@ -76,8 +76,8 @@ impl RemoteControlController {
         self.step(ev, 100, 0)
     }
 
-    pub fn pinch_or_scrub_zoom(&mut self, zoom_pct: u32) -> RemoteControlSnapshot {
-        self.step(ControlEvent::PinchOrScrubZoom, u64::from(zoom_pct), 0)
+    pub fn pinch_zoom(&mut self, zoom_pct: u32) -> RemoteControlSnapshot {
+        self.step(ControlEvent::PinchZoom, u64::from(zoom_pct), 0)
     }
 
     pub fn pan_by(&mut self, dx: f32, dy: f32) -> RemoteControlSnapshot {
@@ -244,7 +244,7 @@ impl RemoteControlController {
             pointer_mode,
             posture,
             zoom_pct: s.zoom_pct as u32,
-            zoom_scrubber_visible: s.zoom_scrubber_visible,
+            zoom_scrubber_visible: false,
             pan_x: self.pan_x,
             pan_y: self.pan_y,
             drag_locked: s.drag_locked,
@@ -280,11 +280,14 @@ mod tests {
         assert_eq!(flat.pointer_mode, ControlSurfaceMode::ScreenAsTrackpad);
         assert_eq!(flat.hotbar_state, HotbarState::ExpandedThreeCapsule);
 
-        // Zoom scrubber activates > 100% and Fit resets cleanly.
-        let zoomed = ctl.pinch_or_scrub_zoom(250);
-        assert!(zoomed.zoom_scrubber_visible);
+        // Zoom keeps the canvas clear and Fit resets both scale and pan.
+        let zoomed = ctl.pinch_zoom(250);
+        assert!(!zoomed.zoom_scrubber_visible);
         assert_eq!(zoomed.zoom_pct, 250);
+        let panned = ctl.pan_by(0.25, -0.5);
+        assert_eq!((panned.pan_x, panned.pan_y), (0.25, -0.5));
         let fitted = ctl.fit();
+        assert_eq!((fitted.pan_x, fitted.pan_y), (0.0, 0.0));
         assert_eq!(fitted.zoom_pct, 100);
         assert!(!fitted.zoom_scrubber_visible);
 

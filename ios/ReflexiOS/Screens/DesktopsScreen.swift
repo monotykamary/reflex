@@ -1,3 +1,4 @@
+#if DEBUG
 import ReflexShared
 import SwiftUI
 
@@ -581,7 +582,7 @@ private struct DesktopStreamQualityCard: View {
 
                 qualityToggleRow(
                     title: "Match Viewer Resolution",
-                    subtitle: "Use the closest available display mode. Portrait requires a portrait mode on the Mac.",
+                    subtitle: ReflexMobileStore.resizeHint,
                     isOn: settings.enableResize
                 ) { onPatch(["enableResize": !settings.enableResize]) }
 
@@ -719,6 +720,8 @@ private struct DesktopStreamQualityCard: View {
                     .frame(height: 30)
                     .background(isOn ? Tone.keyPressedGlow : Color.primary.opacity(0.08), in: Capsule())
             }
+            .accessibilityLabel(title)
+            .accessibilityValue(isOn ? "On" : "Off")
             .buttonStyle(Pressable())
         }
         .padding(.horizontal, 14)
@@ -759,3 +762,4 @@ private struct DesktopStreamQualityCard: View {
         }
     }
 }
+#endif

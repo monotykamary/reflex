@@ -130,7 +130,9 @@ pub(super) fn args(s: &Value, mac: bool, read_only: bool) -> Vec<String> {
             }
             "encoderThreads" => s[k] != 0,
             "captureScale" => mac && s[k] != 0,
-            "resizeScale" => !read_only && (!mac || s["enableResize"] == true) && s[k] != 0,
+            // On macOS preserve the capture scale in Voxl's hello. The bridge
+            // applies the viewer scale after reading the display geometry.
+            "resizeScale" => !read_only && !mac && s[k] != 0,
             "showCursor" => mac && s[k] == true,
             "maxCapturePixels" => mac,
             _ => true,
@@ -205,7 +207,9 @@ mod tests {
         let s = for_viewer(base, Some(&request));
         let flags = args(&s, true, false);
         assert!(flags.contains(&"--enable-resize".to_string()));
-        assert!(flags.contains(&"--resize-scale=2.0".to_string()));
+        assert!(!flags.iter().any(|v| v.starts_with("--resize-scale")));
+        assert_eq!(viewer_resize(&s)["resizeScale"], 2.0);
+        assert!(args(&s, false, false).contains(&"--resize-scale=2.0".to_string()));
         assert_eq!(s["crf"], base["crf"]);
         assert_eq!(base["enableResize"], false);
         assert!(!args(&s, true, true).iter().any(|v| v.contains("resize")));

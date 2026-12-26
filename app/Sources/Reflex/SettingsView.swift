@@ -1667,6 +1667,10 @@ private struct PhonePane: View {
                 Toggle(isOn: $openInBrowser) {
                     RowLabel("Open in browser", "Open machine streams and Android mirrors in your default browser. When off, each stream opens in its own Reflex window.")
                 }
+                if !openInBrowser {
+                    Text("Click the remote desktop to capture your mouse and keyboard. Press Control–Option–Z to release them. Capture requires Accessibility access on this Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Desktop Streaming & Audio") {
                 CheckRow(ok: Onboarding.shared.voxlInstalled, title: "voxl installed",
@@ -1840,7 +1844,7 @@ private struct StreamQualitySection: View {
                 get: { m.settings.enableResize },
                 set: { v in m.settings.enableResize = v; m.applyPatch(["enableResize": v]) }
             )) {
-                RowLabel("Match Viewer Resolution", "Use the closest available display mode. Portrait requires a portrait mode on the Mac.")
+                RowLabel("Match Viewer Resolution", "Match the viewer’s shape and size using available display modes. Restart the stream to apply.")
             }
 
             Picker(selection: Binding(

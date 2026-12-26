@@ -1,3 +1,4 @@
+import {parseAskDirectives} from '../src/askModel'
 import {expect, test} from 'bun:test'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
@@ -12,6 +13,7 @@ function section(start: string, end: string) {
 
 test('machine-first slash choices use the destination and either directive order sends the same profile', async () => {
   const ctx = {
+    ui: {parseAskDirectives},
     DEFAULT_HARNESS_CHOICES: ['agy'], serverConfig: {harness: 'agy[local]', choices: ['agy[local]']},
     api: async (_: string, {machine}: {machine: string}) => ({ok: true, names: machine === 'workbench' ? ['agy[mono]', 'agy[tom]'] : []}),
     askMachine: '', askHarness: '', askPickerMode: '', askAcTrigger: null, selectedNewMachine: '',

@@ -1,3 +1,4 @@
+#if DEBUG
 import ReflexShared
 import SwiftUI
 
@@ -298,13 +299,7 @@ public struct RemoteDesktopStageView: View {
                 }
             }
 
-            // Bottom floating stack: Zoom Scrubber (when zoomed > 1.02x) + KeyDeck Overlay OR 3-Capsule Hotbar
             VStack(spacing: 10) {
-                if remote.zoomScale > 1.02 {
-                    FloatingZoomScrubberBar(zoomScale: $remote.zoomScale, onResetFit: remote.resetZoom)
-                        .transition(.surface(reduce: reduce))
-                }
-
                 if remote.showKeyboard && remote.overlayControls {
                     KeyDeckView(
                         layoutStyle: size.width < 660 ? .compactPortrait : .fullClamshell,
@@ -356,10 +351,6 @@ public struct RemoteDesktopStageView: View {
                         exitsFullscreen: true
                     )
                     .padding(8)
-                } else if remote.zoomScale > 1.02 {
-                    FloatingZoomScrubberBar(zoomScale: $remote.zoomScale, onResetFit: remote.resetZoom)
-                        .padding(.bottom, 12)
-                        .transition(.surface(reduce: reduce))
                 } else if !remote.showKeyboard {
                     // Compact middle pill above trackpad (includes Back/Disconnect so user can always exit cleanly!)
                     HStack(spacing: 10) {
@@ -585,3 +576,4 @@ public struct FloatingAgentPeekSheet: View {
         .presentationDetents([.medium, .large])
     }
 }
+#endif

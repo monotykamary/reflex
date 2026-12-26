@@ -5,6 +5,54 @@ import {chromium} from 'playwright-core'
 
 const browser = await chromium.launch({executablePath: process.env.CHROME_PATH})
 try {
+  // macOS: a stream losing focus must never re-focus its hidden textarea.
+  const mac = await browser.newPage({viewport: {width: 1000, height: 700}})
+  await mac.setContent(`
+    <style>body{margin:0}#surface{width:100vw;height:75vh}</style>
+    <div id="surface" tabindex="0"><canvas id="screen"></canvas></div>
+    <textarea id="kbd"></textarea><div id="tools"></div><div id="status" style="display:none"></div>
+  `)
+  await mac.evaluate(() => {
+    window.messages = []
+    window.webkit = {messageHandlers: {reflexNative: {postMessage: m => messages.push(m)}}}
+    window.remoteKeys = []
+    for (const target of document.querySelectorAll('#kbd, #surface')) {
+      target.addEventListener('keydown', e => remoteKeys.push(e.code))
+    }
+    window.blurs = 0
+    window.addEventListener('blur', () => window.blurs++)
+  })
+  await mac.addScriptTag({path: new URL('../../web/voxl-overlay.js', import.meta.url).pathname})
+  await mac.waitForFunction(() => document.activeElement === document.querySelector('#kbd'))
+  await mac.evaluate(() => {
+    document.querySelector('#kbd').blur()
+    window.__reflexNativeFullscreen(false, false)
+  })
+  assert.equal(await mac.evaluate(() => document.activeElement.id), '')
+  assert.equal(await mac.evaluate(() => window.__reflexNativeCanCapture(.5, .4)), true)
+  assert.equal(await mac.evaluate(() => window.__reflexNativeCanCapture(.5, .9)), false)
+  await mac.evaluate(() => window.__reflexNativeCapture('captured'))
+  assert.match(await mac.locator('#rx-cam-toast').innerText(), /Control \+ Option \+ Z/)
+  assert.equal(await mac.evaluate(() => document.activeElement.id), 'kbd')
+  await mac.keyboard.press('a')
+  await mac.evaluate(() => {
+    for (const [key, code] of [[' ', 'Space'], ['q', 'KeyQ']]) {
+      window.__reflexNativeKey('keydown', key, code, {meta: true})
+      window.__reflexNativeKey('keyup', key, code, {meta: true})
+    }
+  })
+  assert.deepEqual(await mac.evaluate(() => remoteKeys), ['KeyA', 'Space', 'KeyQ'])
+  await mac.evaluate(() => document.querySelector('#tools').classList.add('read-only'))
+  assert.equal(await mac.evaluate(() => window.__reflexNativeCanCapture(.5, .4)), false)
+  assert.equal(await mac.evaluate(() => messages.at(-1).action), 'releaseCapture')
+  await mac.evaluate(() => window.__reflexNativeCapture('released'))
+  assert.equal(await mac.evaluate(() => window.blurs), 1)
+  await mac.keyboard.press('b')
+  assert.deepEqual(await mac.evaluate(() => remoteKeys), ['KeyA', 'Space', 'KeyQ'])
+  await mac.evaluate(() => window.__reflexNativeCapture('unavailable'))
+  assert.match(await mac.locator('#rx-cam-toast').innerText(), /Accessibility/)
+  await mac.close()
+
   // Exercise the same touch targets used to select a Codex suggestion.
   const terminal = await browser.newPage({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true})
   terminal.setDefaultTimeout(3500)

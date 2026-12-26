@@ -1,3 +1,5 @@
+import {parseAskDirectives} from './askModel'
+import {agentModel} from './agentModel'
 import * as commentTime from './comment-time.generated'
 import DOMPurify from 'dompurify'
 import {navigation} from './Navigation'
@@ -47,6 +49,8 @@ window.addEventListener('message', (event) => {
 })
 
 const ui = {
+  agentModel,
+  parseAskDirectives,
   nativeVideo,
   commentTime,
   toast: notification.set,
@@ -59,10 +63,11 @@ const ui = {
   page: page.set,
   preferences: sheet.set,
   createKeyboard(options: Options, scale: Scale) {
+    const feedback = options.onHaptic
     options = {
       ...options,
       onHaptic() {
-        if (!keyFeedback) return false
+        if (!keyFeedback) return feedback?.() ?? false
         keyFeedback.postMessage('press')
         return true
       },

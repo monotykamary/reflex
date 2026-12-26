@@ -1,23 +1,13 @@
 package dev.reflex.phone
 
-import androidx.compose.ui.graphics.Color
-import dev.reflex.phone.ui.AnsiCellColor
-import dev.reflex.phone.ui.DefaultReflexCoreBridge
-import dev.reflex.phone.ui.MarkdownBlock
+import dev.reflex.phone.ui.terminalThemeNames
+import dev.reflex.phone.ui.WebRoute
 import dev.reflex.phone.ui.MeniscusThemeMode
-import dev.reflex.phone.ui.ProfileWindowModel
-import dev.reflex.phone.ui.ReflexMarkdownParser
 import dev.reflex.phone.ui.ReflexNativeCore
-import dev.reflex.phone.ui.TerminalThemes
-import dev.reflex.phone.ui.appendDesktopQueryParam
-import dev.reflex.phone.ui.groupProfileLimits
-import dev.reflex.phone.ui.profileText
 import dev.reflex.phone.ui.profileSpec
-import dev.reflex.phone.ui.profileTint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.reflex_client.TerminalSessionHandle
@@ -25,113 +15,22 @@ import uniffi.reflex_client.TerminalSessionHandle
 class FeatureParityTest {
 
     @Test
-    fun onlyProfileBracketsAndNameGetHarnessTint() {
-        for (dark in listOf(true, false)) {
-            val text = profileText("Start agy[tom] session", dark)
-            val span = text.spanStyles.single()
-            assertEquals("[tom]", text.text.substring(span.start, span.end))
-            assertEquals(profileTint("agy", dark), span.item.color)
-            assertTrue(profileText("agy", dark).spanStyles.isEmpty())
-            assertEquals("agy[tom]", profileSpec("agy", "tom"))
-            assertEquals("agy[tom]", profileSpec("agy[tom]", "tom"))
-        }
+    fun profileSpecKeepsOnlyOneProfileTag() {
+        assertEquals("agy[tom]", profileSpec("agy", "tom"))
+        assertEquals("agy[tom]", profileSpec("agy[tom]", "tom"))
     }
 
     @Test
-    fun allEightTerminalThemesAndAutoResolveCleanly() {
-        assertEquals(8, TerminalThemes.namedThemes.size)
-        assertEquals(9, TerminalThemes.allOptionNames.size)
-        assertEquals("Auto", TerminalThemes.allOptionNames.first())
-
-        assertEquals("Tokyo Night", TerminalThemes.resolve("Auto", isDark = true).name)
-        assertEquals("Tokyo Night Day", TerminalThemes.resolve("Auto", isDark = false).name)
-
-        TerminalThemes.namedThemes.forEach { theme ->
-            assertEquals(16, theme.ansi16.size)
-            assertEquals(theme.name, TerminalThemes.resolve(theme.name, isDark = true).name)
-            // Indexed 0..15 maps to theme ANSI-16
-            assertEquals(theme.ansi16[4], theme.resolveColor(AnsiCellColor.Indexed(4), isBg = false))
-            // RGB passes through unchanged
-            val rgb = Color(0xFF123456)
-            assertEquals(rgb, theme.resolveColor(AnsiCellColor.Rgb(rgb), isBg = false))
-            assertNull(theme.resolveColor(AnsiCellColor.Default, isBg = false))
-        }
-        assertTrue(TerminalThemes.githubLight.isLight)
-        assertFalse(TerminalThemes.dracula.isLight)
+    fun mobileTerminalThemeChoicesStartWithAuto() {
+        assertEquals(9, terminalThemeNames.distinct().size)
+        assertEquals("Auto", terminalThemeNames.first())
     }
 
     @Test
-    fun markdownParserHandlesHeadingsListsQuotesCodeBlocksAndInlineFormatting() {
-        val sample = """
-            # Release Summary
-            Built **zero-tofu** terminal with *Geist Mono* and `echoOverlay`.
-            - Verified [docs](https://reflex.local/docs) and https://example.com
-            1. First check
-            > Always verify live on Android 14.
-            ```kotlin
-            val ok = true
-            ```
-        """.trimIndent()
-
-        val blocks = ReflexMarkdownParser.parseBlocks(sample)
-        assertTrue(blocks[0] is MarkdownBlock.Heading)
-        assertEquals(1, (blocks[0] as MarkdownBlock.Heading).level)
-        assertEquals("Release Summary", (blocks[0] as MarkdownBlock.Heading).text)
-
-        assertTrue(blocks[1] is MarkdownBlock.Paragraph)
-        assertTrue(blocks[2] is MarkdownBlock.BulletItem)
-        assertEquals("•", (blocks[2] as MarkdownBlock.BulletItem).marker)
-        assertTrue(blocks[3] is MarkdownBlock.BulletItem)
-        assertEquals("1.", (blocks[3] as MarkdownBlock.BulletItem).marker)
-        assertTrue(blocks[4] is MarkdownBlock.BlockQuote)
-        assertTrue(blocks[5] is MarkdownBlock.CodeBlock)
-        assertEquals("kotlin", (blocks[5] as MarkdownBlock.CodeBlock).language)
-        assertEquals("val ok = true", (blocks[5] as MarkdownBlock.CodeBlock).code)
-
-        val inline = ReflexMarkdownParser.buildInlineAnnotated(
-            text = "Run `git status` in **bold** and visit https://example.com.",
-            codeBg = Color.DarkGray,
-            codeFg = Color.White,
-            linkColor = Color.Blue,
-        )
-        assertTrue(inline.text.contains("git status"))
-        assertTrue(inline.text.contains("bold"))
-        assertTrue(inline.text.contains("https://example.com"))
-    }
-
-    @Test
-    fun profileLimitsGroupMatchesFrontendProfilesTsx() {
-        val windows = listOf(
-            ProfileWindowModel("5 hours", 32, 1_700_000_000_000L),
-            ProfileWindowModel("Week", 61, 1_700_500_000_000L),
-            ProfileWindowModel("Sonnet · 5h", 14, null),
-            ProfileWindowModel("Sonnet · Week", 48, null),
-            ProfileWindowModel("Opus · Week", 85, null),
-        )
-        val grouped = groupProfileLimits(windows)
-        assertEquals(3, grouped.size)
-        assertEquals("All models", grouped[0].group)
-        assertEquals(listOf("5h", "Week"), grouped[0].entries.map { it.first })
-        assertEquals("Sonnet", grouped[1].group)
-        assertEquals(listOf("5h", "Week"), grouped[1].entries.map { it.first })
-        assertEquals("Opus", grouped[2].group)
-        assertEquals(listOf("Week"), grouped[2].entries.map { it.first })
-    }
-
-    @Test
-    fun desktopCanvasQueryParamPreservesExistingQueryAndFragment() {
-        assertEquals(
-            "https://mac.ts.net/desktop/this-mac/?present=canvas",
-            appendDesktopQueryParam("https://mac.ts.net/desktop/this-mac/", "present", "canvas"),
-        )
-        assertEquals(
-            "https://mac.ts.net/desktop/mini/?g=abc123&present=canvas#top",
-            appendDesktopQueryParam("https://mac.ts.net/desktop/mini/?g=abc123#top", "present", "canvas"),
-        )
-        assertEquals(
-            "https://mac.ts.net/desktop/mini/?g=abc123&present=canvas",
-            appendDesktopQueryParam("https://mac.ts.net/desktop/mini/?g=abc123&present=video", "present", "canvas"),
-        )
+    fun selectsEmbeddedHostRoutes() {
+        assertEquals("&reflexHost=feed#feed", WebRoute("feed").location())
+        assertEquals("&reflexHost=desktops#desktops", WebRoute("desktops").location())
+        assertEquals("&reflexHost=new", WebRoute("new").location())
     }
 
     @Test

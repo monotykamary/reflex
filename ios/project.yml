@@ -17,8 +17,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.11.1"
-    CURRENT_PROJECT_VERSION: "1079"
+    MARKETING_VERSION: "0.11.2"
+    CURRENT_PROJECT_VERSION: "1080"
     IPHONEOS_DEPLOYMENT_TARGET: "26.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: NO
@@ -52,11 +52,23 @@ targets:
     type: application
     platform: iOS
     sources:
+      - path: ReactHost
       - path: ReflexiOS
         excludes:
           - "**/*.md"
           - "Resources/Info.plist"
           - "Generated/**"
+    postBuildScripts:
+      - name: Bundle React Native
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          . "$SRCROOT/.xcode.env"
+          if [ -f "$SRCROOT/.xcode.env.local" ]; then . "$SRCROOT/.xcode.env.local"; fi
+          export PATH="$(dirname "$NODE_BINARY"):$PATH"
+          cd "$SRCROOT/../mobile"
+          resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+          npm run bundle -- --platform ios --bundle-output "$resources/main.jsbundle" --assets-dest "$resources"
     info:
       path: ReflexiOS/Resources/Info.plist
       properties:
@@ -103,6 +115,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.reflex.mobile
         PRODUCT_NAME: Reflex
+        SWIFT_OBJC_BRIDGING_HEADER: ReactHost/ReflexHost.h
         INFOPLIST_FILE: ReflexiOS/Resources/Info.plist
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"

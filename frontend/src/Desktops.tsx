@@ -22,6 +22,8 @@ interface Machine {
 }
 export interface DesktopState {
   kind: 'desktops'
+  embedded?: boolean
+  sharePhone?: boolean
   isSecure: boolean
   loading: boolean
   machines: Machine[]
@@ -186,9 +188,16 @@ export function Desktops({screen: s}: {screen: DesktopState}) {
           </div>
         </div>
       )}
-      <div className="section">
-        <a className="btn" href="/phone.html" target="_blank" rel="noopener">View Android phone</a>
-      </div>
+      {s.embedded ? (
+        <div className="section dcard-actions">
+          <button type="button" className="btn" data-refresh-desktops="">Refresh Macs</button>
+          {s.sharePhone && <a className="btn" href="reflex-app://phone">Share this phone</a>}
+        </div>
+      ) : (
+        <div className="section">
+          <a className="btn" href="/phone.html" target="_blank" rel="noopener">View Android phone</a>
+        </div>
+      )}
       {s.machines.length === 0 ? (
         <div className="section">
           <div className="group">
@@ -335,7 +344,7 @@ function StreamQuality({
         <div className="pref-row">
           <div>
             <b>Match Viewer Resolution</b>
-            <span>Use the closest available display mode. Portrait requires a portrait mode on the Mac.</span>
+            <span>Match the viewer’s shape and size using available display modes. Restart the stream to apply.</span>
           </div>
           <button type="button" className={`btn sm${s.enableResize ? ' primary' : ''}`} data-ds-toggle="enableResize">
             {s.enableResize ? 'On' : 'Off'}
