@@ -6940,10 +6940,22 @@ button.reel-opt:hover {
     height: 100%;
     border-radius: 0;
   }
-  .feed-stage:not(.hud-hidden) .has-media:not(.comments-open) .feed-carousel {
+  .feed-stage:not(.hud-hidden) .has-media:not(.comments-open) .feed-slide:not([data-slide-kind="image"]) {
     padding-block: calc(var(--header-top) + 64px) 24px;
   }
-  .feed-stage .portrait-fill { object-fit: contain; object-position: center; }
+  .feed-stage .feed-video.portrait-fill { object-fit: contain; object-position: center; }
+
+  /* Fit photos to the full height. Clip wide edges inside each snap point
+     so a panorama cannot spill onto its neighbours or widen the carousel. */
+  .feed-stage .feed-slide[data-slide-kind="image"] {
+    overflow: hidden;
+  }
+  .feed-stage .feed-img {
+    flex: none;
+    width: auto;
+    max-width: none;
+    object-position: center;
+  }
   .feed-stage:not(.hud-hidden) .reel-vbar {
     right: calc(var(--discussion) + var(--control-inset));
     height: 32px;

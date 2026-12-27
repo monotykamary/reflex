@@ -12,6 +12,7 @@ export async function verifyNativeSurfaces(browser) {
     inbox: [], receipts: [], feed: {rev: 1}}
   const posts = ['first', 'second'].map(id => ({id, title: id, body: 'Review', kind: 'review', status: 'open',
     authorName: 'Demo', authorPane: 'demo', at: Date.now(), media: [], options: [], replies: []}))
+  posts[0].media = ['wide', 'tall'].map(name => ({kind: 'image', path: '/' + name + '.png'}))
   await page.context().addCookies([{name: 'reflex_session', value: 'test-cookie', url: origin, httpOnly: true}])
   await page.addInitScript(() => {
     window.events = []
@@ -26,6 +27,11 @@ export async function verifyNativeSurfaces(browser) {
   await page.route(origin + '/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
+    if (path === '/api/media') {
+      const width = request.url().includes('wide') ? 1800 : 450
+      return route.fulfill({contentType: 'image/svg+xml', body:
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="900"><rect width="100%" height="100%" fill="red"/></svg>`})
+    }
     if (path === '/ws/term') return route.fulfill({status: 204})
     if (path === '/desktop/mini/') {
       return route.fulfill({contentType: 'text/html', body: `<div id="surface" tabindex="0"><canvas id="screen"></canvas></div>
@@ -84,6 +90,21 @@ export async function verifyNativeSurfaces(browser) {
       for (const pointerType of ['mouse', 'touch']) {
         await page.evaluate(type => document.dispatchEvent(new PointerEvent('pointermove', {pointerType: type})), pointerType)
         await page.waitForFunction(() => document.documentElement.classList.contains('split-feed'))
+        await page.waitForFunction(() => {
+          const images = document.querySelectorAll('[data-reel-id="first"] .feed-img')
+          return images.length === 2 && [...images].every(img => img.complete && img.naturalWidth > 0)
+        })
+        assert.deepEqual(await page.locator('[data-reel-id="first"] .feed-carousel').evaluate(carousel => {
+          const rect = carousel.getBoundingClientRect()
+          // The discussion column can leave a fractional width during rotation.
+          return [Math.abs(carousel.scrollWidth - rect.width * 2) <= 1, ...[...carousel.querySelectorAll('img')].map(img => {
+            const box = img.getBoundingClientRect()
+            const slide = img.parentElement.getBoundingClientRect()
+            return box.top === rect.top && box.bottom === rect.bottom &&
+              Math.abs(box.width / box.height - img.naturalWidth / img.naturalHeight) < 0.01 &&
+              Math.abs(box.left + box.right - slide.left - slide.right) < 1
+          })]
+        }), [true, true, true])
         assert.deepEqual(await page.locator('#feedStage').evaluate(stage => {
           const r = stage.getBoundingClientRect()
           return [r.left, r.right, getComputedStyle(stage).boxShadow, document.querySelector('.feed-desk-nav').offsetWidth]
