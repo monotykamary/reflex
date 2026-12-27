@@ -11,6 +11,10 @@ public struct MainShellView: View {
     public var initialOpenTerminal: Bool
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appearsActive) private var appearsActive
+    @ObservedObject private var keyboard = HardwareKeyboardPresence.shared
+    @AppStorage(PaletteShortcut.preference) private var shortcut = PaletteShortcut.doubleOption
+    @State private var showingPalette = false
     @State private var returnTab: MobileTab = .agents
     @State private var openTerminalAgent: AgentInfo?
     @State private var previewClosed = false
@@ -62,8 +66,12 @@ public struct MainShellView: View {
                 #endif
             } else if let agent = openTerminalAgent, !usesSplit || store.selectedTab == .feed {
                 terminal(agent, split: false)
+                    .disabled(showingPalette)
+                    .accessibilityHidden(showingPalette)
             } else {
                 workspace
+                    .disabled(showingPalette)
+                    .accessibilityHidden(showingPalette)
             }
             if showPostureDebugPill {
                 VStack {
@@ -76,7 +84,34 @@ public struct MainShellView: View {
                     Spacer()
                 }
             }
+            if showingPalette && paletteAvailable {
+                PairedWebScreen(route: .palette, store: store, keyDeck: keyDeck,
+                                onExit: { showingPalette = false }, onPane: created)
+                    .accessibilityAddTraits(.isModal)
+            }
         }
+        .background {
+            if paletteAvailable && !showingPalette && shortcut != .doubleOption {
+                Button("Command Bar", action: openPalette)
+                    .keyboardShortcut(shortcut == .commandK ? "k" : "p",
+                                      modifiers: shortcut == .commandK ? .command : [.command, .shift])
+                    .hidden()
+            }
+        }
+        .onReceive(keyboard.doubleOption) {
+            if !showingPalette && shortcut == .doubleOption { openPalette() }
+        }
+        .onChange(of: paletteAvailable) { _, available in
+            if !available { showingPalette = false }
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("--e2e-palette") {
+                try? await Task.sleep(for: .milliseconds(750))
+                keyboard.simulateDoubleOption()
+            }
+        }
+        #endif
         // Use the bottom edge on every tab and terminal. Only fullscreen streaming
         // also extends under the status bar and cutouts. Keep keyboard avoidance.
         .ignoresSafeArea(.container, edges: desktopPresentation == .fullscreen ? .all : .bottom)
@@ -129,6 +164,16 @@ public struct MainShellView: View {
         }
     }
 
+    private var paletteAvailable: Bool {
+        !store.needsPairing && !store.isDemoMode && !store.showPairingSheet && !showingNew &&
+            !showRemoteSettingsSheet && desktopPresentation == .closed
+    }
+
+    private func openPalette() {
+        guard paletteAvailable, appearsActive else { return }
+        showingPalette = true
+    }
+
     private func selectAgent(_ agent: AgentInfo) {
         previewClosed = false
         store.selectedAgentPane = agent.pane
@@ -138,6 +183,12 @@ public struct MainShellView: View {
 
     private func created(_ pane: String) {
         showingNew = false
+        showingPalette = false
+        if let agent = store.state.railAgents.first(where: { $0.pane == pane }) {
+            store.selectedTab = .agents
+            selectAgent(agent)
+            return
+        }
         Task {
             await store.refreshAll()
             guard let agent = store.state.railAgents.first(where: { $0.pane == pane }) else { return }
@@ -220,7 +271,11 @@ public struct MainShellView: View {
         case .agents:
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    AgentsScreen(store: store, onSelectAgent: selectAgent, onNew: {
+                    AgentsScreen(store: store, onSelectAgent: selectAgent,
+                                 hideSearch: postureEngine.geometry.hidesAgentSearch(
+                                    keyboard: keyboard.attached && !store.isDemoMode,
+                                    isPad: UIDevice.current.userInterfaceIdiom == .pad
+                                 ), onNew: {
                         newProfile = nil
                         showingNew = true
                     })

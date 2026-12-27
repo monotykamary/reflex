@@ -57,7 +57,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   const terminalPrefix = '#terminal/'
   const params = new URLSearchParams(location.search)
   const route = params.get('reflexHost')
-  const host = route === 'feed' || route === 'desktops' || route === 'new' ? route : null
+  const host = route === 'feed' || route === 'desktops' || route === 'new' || route === 'palette' ? route : null
   const terminalOnly = !host && location.hash.startsWith(terminalPrefix)
   const embedded = Boolean(host || terminalOnly)
   if (host) document.documentElement.dataset.reflexHost = host
@@ -454,7 +454,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   // Main Reflex computer config (default harness/profile, signed-in choices, default machine)
   const DEFAULT_HARNESS_CHOICES = harnessCapabilities.profiles
+  let commandPalette: ReturnType<typeof mountReflexPalette> | undefined
   let serverConfig = {
+    canCreateFolder: false, newFolderParent: '', newKeyword: '',
     decisionImages: false,
     harness: '',
     defaultMachine: '',
@@ -498,6 +500,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       void api('/api/profiles', {machine}).then(result => {
         if (!result.ok || !Array.isArray(result.names)) return
         next.names = result.names
+        commandPalette?.configure()
         next.refreshAt = Date.now() + 30000
         if (askPickerMode === 'harness' || askAcTrigger?.type === 'harness') renderAskAutocomplete()
         if (selectedNewMachine === machine && !$('newSheet').hidden && newSheetTab === 'spawn') renderNewSheet()
@@ -1019,6 +1022,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         lastConfigRefreshAt = Date.now()
         const visionChanged = serverConfig.decisionImages !== (res.decisionImages === true)
         serverConfig = {
+          newKeyword: typeof res.newKeyword === 'string' ? res.newKeyword.trim().toLowerCase() : '',
+          canCreateFolder: res.canCreateFolder === true, newFolderParent: res.newFolderParent || '',
           decisionImages: res.decisionImages === true,
           harness: typeof res.harness === 'string' && res.harness.trim() ? res.harness.trim() : serverConfig.harness,
           defaultMachine: typeof res.defaultMachine === 'string' ? res.defaultMachine.trim() : '',
@@ -4335,6 +4340,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function render(force = false) {
+    if (host === 'palette') return commandPalette?.refresh()
     if (host === 'new') return checkHostReceipt()
     if (terminalOnly || (host && (!authed || activeTab !== host))) return
     syncNavChrome()
@@ -4631,6 +4637,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   let streamFrame: HTMLIFrameElement | null = null
   window.reflexSetHardwareKeyboard = connected => {
     window.reflexHardwareKeyboard = connected
+    commandPalette?.keyboard()
     streamFrame?.contentWindow?.reflexSetHardwareKeyboard?.(connected)
     if (!openPane) return
     if (connected && oskOpen) setOskOpen(false)
@@ -4682,6 +4689,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function hostBack() {
     if (!host || exited) return
+    if (commandPalette) return commandPalette.escape()
     if (!$('kbdSheet').hidden) return closeKbdSheet()
     if (docReaderOpen) return closeDocReader()
     if (!$('mediaLightbox').hidden) return closeMediaLightbox()
@@ -6829,7 +6837,15 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (authed) {
       connectStateWs()
       if (host) {
-        if (host === 'new') void openNewSheet()
+        if (host === 'palette') {
+          commandPalette = mountReflexPalette({
+            api, esc, leaf, normSession, machineOf, pathMachine, harnessLogoTile, splitHarnessSpec,
+            machines: knownMachines, choices: harnessChoicesOn, config: () => serverConfig,
+            agents: () => state?.agents || [], receipts: () => state?.receipts || [],
+            uploadImageFile, askPreview, refreshState, hostEvent,
+          })
+          void refreshConfig().then(() => commandPalette?.configure(effectiveDefaultMachineScope()))
+        } else if (host === 'new') void openNewSheet()
         else switchTab(host)
         hostEvent('ready')
       } else if (!terminalOnly) {

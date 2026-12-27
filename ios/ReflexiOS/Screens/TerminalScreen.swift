@@ -1,30 +1,10 @@
 import Combine
-import GameController
 import ReflexShared
 import SwiftUI
 import WebKit
 
-/// Tracks keyboards across reconnects and app suspension without changing the WebView URL.
-@MainActor
-final class HardwareKeyboardPresence: ObservableObject {
-    static let shared = HardwareKeyboardPresence()
-    @Published private(set) var attached = GCKeyboard.coalesced != nil
-    private var notifications: AnyCancellable?
-
-    private init() {
-        let center = NotificationCenter.default
-        notifications = center.publisher(for: .GCKeyboardDidConnect)
-            .merge(with: center.publisher(for: .GCKeyboardDidDisconnect),
-                   center.publisher(for: UIApplication.didBecomeActiveNotification))
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.attached = GCKeyboard.coalesced != nil
-            }
-    }
-}
-
 enum PairedRoute: Equatable {
-    case feed, desktops, terminal(String), new(String?)
+    case feed, desktops, terminal(String), new(String?), palette
 
     var surface: String {
         switch self {
@@ -32,6 +12,7 @@ enum PairedRoute: Equatable {
         case .desktops: return "desktops"
         case .terminal: return "terminal"
         case .new: return "new"
+        case .palette: return "palette"
         }
     }
 
@@ -40,7 +21,7 @@ enum PairedRoute: Equatable {
               parts.scheme == "http" || parts.scheme == "https", parts.user == nil, parts.password == nil,
               let data = try? JSONSerialization.data(withJSONObject: preferences, options: .sortedKeys) else { return nil }
         parts.path = "/"
-        parts.fragment = self == .feed || self == .desktops ? surface : nil
+        parts.fragment = self == .feed || self == .desktops || self == .palette ? surface : nil
         parts.query = nil
         guard !classic else { return parts.url }
         var query = [URLQueryItem(name: "terminalPrefs", value: String(decoding: data, as: UTF8.self))]
@@ -100,11 +81,12 @@ struct PairedWebScreen: View {
                     Text("Check your connection or update Reflex on your Mac.")
                 } actions: {
                     Button("Retry") { failed = false; classic = false }
-                    if !classic, url != nil {
+                    if !classic, url != nil, route != .palette {
                         Button("Open classic web") { failed = false; classic = true }
-                        Button("Back", action: onExit)
                     }
+                    if !classic { Button("Back", action: onExit) }
                 }
+                .background(.regularMaterial)
             } else if let url {
                 PairedWebView(url: url, route: route, dataStore: store.webDataStore,
                               token: store.serverToken, classic: classic, scheme: scheme,
@@ -156,7 +138,7 @@ private struct PairedWebView: UIViewRepresentable {
         config.userContentController.add(coordinator, name: "reflexTerminal")
         if desktop { config.userContentController.add(coordinator, name: "reflexNative") }
         let web = WKWebView(frame: .zero, configuration: config)
-        web.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+        applyAppearance(to: web)
         web.navigationDelegate = coordinator
         web.uiDelegate = coordinator
         web.scrollView.contentInsetAdjustmentBehavior = .never
@@ -167,7 +149,20 @@ private struct PairedWebView: UIViewRepresentable {
 
     func updateUIView(_ web: WKWebView, context: Context) {
         context.coordinator.parent = self
+        applyAppearance(to: web)
+    }
+
+    // Match the web canvas while WebKit is starting or replacing a page.
+    private func applyAppearance(to web: WKWebView) {
         web.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+        let canvas: UIColor = scheme == .dark
+            ? UIColor(red: 11/255, green: 11/255, blue: 13/255, alpha: 1)
+            : UIColor(red: 244/255, green: 244/255, blue: 246/255, alpha: 1)
+        let background: UIColor = route.surface == "palette" && !classic ? .clear : canvas
+        web.isOpaque = false
+        web.backgroundColor = background
+        web.scrollView.backgroundColor = background
+        web.underPageBackgroundColor = background
     }
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
@@ -187,6 +182,7 @@ private struct PairedWebView: UIViewRepresentable {
         private var timeout: Task<Void, Never>?
         private var stopped = false
         private var keyboardSubscription: AnyCancellable?
+        private var paletteDismissal: AnyCancellable?
         private var presentation = DesktopPresentation.closed
         init(_ parent: PairedWebView) { self.parent = parent }
 
@@ -196,6 +192,16 @@ private struct PairedWebView: UIViewRepresentable {
         }
 
         func start(_ web: WKWebView) {
+            if parent.route == .palette {
+                // iPadOS may consume Escape before the web editor sees keydown.
+                // Use the palette's own back action so nested states unwind first.
+                let keyboard = HardwareKeyboardPresence.shared
+                paletteDismissal = keyboard.escape.merge(with: keyboard.doubleOption)
+                    .sink { [weak web] in
+                        guard let web, web.window?.isKeyWindow == true else { return }
+                        web.evaluateJavaScript("document.querySelector('#paletteOverlay [data-exit]')?.click()")
+                    }
+            }
             // The initial value must be available before the page mounts its keyboard.
             // Keep it current for subsequent navigations as well as the loaded page.
             keyboardSubscription = HardwareKeyboardPresence.shared.$attached.sink { [weak self, weak web] attached in
@@ -231,6 +237,7 @@ private struct PairedWebView: UIViewRepresentable {
         func stop() {
             stopped = true
             keyboardSubscription?.cancel()
+            paletteDismissal?.cancel()
             timeout?.cancel()
         }
 
@@ -336,13 +343,21 @@ private struct PairedWebView: UIViewRepresentable {
             switch payload["event"] as? String {
             case "ready", "state":
                 timeout?.cancel()
+                if parent.route == .palette, payload["event"] as? String == "ready",
+                   let web = message.webView {
+                    web.becomeFirstResponder()
+                    web.evaluateJavaScript("document.getElementById('paletteQuery')?.focus({preventScroll:true})")
+                }
                 if parent.route == .desktops {
                     presentation.setStreaming(payload["streaming"] as? Bool == true)
                     parent.onPresentation(presentation)
                 }
             case "exit": parent.onExit()
             case "created":
-                if case .new = parent.route { parent.onPane(payload["pane"] as? String ?? "") }
+                switch parent.route {
+                case .new, .palette: parent.onPane(payload["pane"] as? String ?? "")
+                default: break
+                }
             default: break
             }
         }

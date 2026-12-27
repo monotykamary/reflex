@@ -37,10 +37,16 @@ export async function verifyNativeSurfaces(browser) {
       if (path === '/api/state') result = state
       if (path === '/api/feed') Object.assign(result, {posts, rev: 1})
       if (path === '/api/desktops') result.desktops = [{id: 'mini', name: 'Mini', online: true}]
-      if (path === '/api/config') Object.assign(result, {harness: 'claude', choices: ['claude', 'codex[work]']})
+      if (path === '/api/config') Object.assign(result, {canCreateFolder: true, newKeyword: 'fresh setup', newFolderParent: '/projects', machines: ['mini','mini2'], harness: 'claude', choices: ['claude', 'codex[work]']})
       if (path === '/api/folders') result.folders = [{path: '/demo'}]
       if (path === '/api/sessions') result.sessions = [{session: 'session-1', kind: 'codex', cwd: '/demo'}]
-      if (path === '/api/spawn' || path === '/api/resume') {
+      if (path === '/api/profiles') result.names = ['codex[work]']
+      if (path === '/api/candidates') {
+        const action = {type: 'prompt', pane: 'demo'}
+        result.ranked = [{action, bp: 9000}]
+        result.decision = {decision: 'go', action}
+      }
+      if (path === '/api/send' || path === '/api/spawn' || path === '/api/resume') {
         result.id = state.receipts.length + 1
         state.receipts.push({id: result.id, ok: true, detail: 'created-' + result.id})
       }
@@ -49,6 +55,10 @@ export async function verifyNativeSurfaces(browser) {
     const asset = path === '/' ? 'index.html' : path.slice(1)
     const types = {html: 'text/html', js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', png: 'image/png'}
     const body = await readFile(new URL('../../web/' + asset, import.meta.url)).catch(() => null)
+    if (asset === 'index.html') {
+      const probe = '<script>window.firstCanvas = getComputedStyle(document.documentElement).backgroundColor</script>'
+      return route.fulfill({body: body.toString().replace('<link rel="manifest"', probe + '<link rel="manifest"'), contentType: 'text/html'})
+    }
     // Android WebView 124 reports a positive visualViewport but resolves dvh to zero.
     if (asset === 'styles.css' && body) {
       return route.fulfill({body: body.toString().replace(/\b\d+dvh\b/g, '0px'), contentType: 'text/css'})
@@ -57,8 +67,9 @@ export async function verifyNativeSurfaces(browser) {
   })
   const back = () => page.evaluate(() => window.reflexHostBack())
   const events = () => page.evaluate(() => window.events)
+  let visit = 0
   const enter = async (surface, extra = '') => {
-    await page.goto(origin + '/?reflexHost=' + surface + extra + '#' + surface)
+    await page.goto(origin + '/?reflexHost=' + surface + extra + '&visit=' + (++visit) + '#' + surface)
     await page.waitForFunction(() => window.events[0]?.event === 'ready')
     assert.equal((await events())[0].surface, surface)
     assert.equal(await page.locator('#tabbar:visible, .desktop-tabs:visible, #dock:visible, .top:visible').count(), 0)
@@ -119,8 +130,15 @@ export async function verifyNativeSurfaces(browser) {
   assert.equal((await events()).at(-1).event, 'exit')
   assert.deepEqual(await page.evaluate(() => window.iosEvents), await events())
   await page.setViewportSize({width: 1132, height: 800})
-  await enter('desktops')
+  await enter('desktops', '&terminalPrefs=' + encodeURIComponent(JSON.stringify({appearance: 'dark'})))
   await page.waitForSelector('[data-stream="mini"]')
+  assert.deepEqual(await page.evaluate(() => [window.firstCanvas, getComputedStyle(document.body).backgroundColor]),
+    ['rgb(11, 11, 13)', 'rgb(11, 11, 13)'])
+  const widths = await page.evaluate(() => ['mouse', 'touch', 'mouse'].map(pointerType => {
+    document.dispatchEvent(new PointerEvent('pointerdown', {pointerType, bubbles: true}))
+    return document.getElementById('shell').getBoundingClientRect().width
+  }))
+  assert.deepEqual(widths, [920, 920, 920])
   assert.equal(await page.getByText('Share this phone').getAttribute('href'), 'reflex-app://phone')
   await page.evaluate(() => window.reflexSetHardwareKeyboard(true))
   await page.locator('[data-stream="mini"]').click()
@@ -165,10 +183,94 @@ export async function verifyNativeSurfaces(browser) {
   await page.reload()
   await page.locator('#newSheetClose').click()
   assert.equal((await events()).at(-1).event, 'exit')
+  const query = page.locator('#paletteQuery')
+  const row = key => page.locator('[data-palette-row="' + key + '"]')
+  const created = () => page.waitForFunction(() => window.events.at(-1)?.event === 'created')
+  await page.setViewportSize({width: 1133, height: 744})
+  await enter('palette')
+  await page.waitForFunction(() => document.activeElement.id === 'paletteQuery')
+  await page.evaluate(() => window.reflexSetHardwareKeyboard(true))
+  assert.equal(await query.getAttribute('inputmode'), 'none')
+  await query.fill('Demo')
+  await row('s:demo').waitFor()
+  await query.press('Enter')
+  await created()
+  assert.equal((await events()).at(-1).pane, 'demo')
+  assert.ok(!requests.some(r => r.path === '/api/send'))
+  await enter('palette')
+  await query.fill('@')
+  await row('@mini2').waitFor()
+  await query.press('ArrowDown')
+  await query.press('Enter')
+  assert.match(await page.locator('#paletteTokens').innerText(), /@mini/)
+  await query.fill('/')
+  await row('/codex[work]').waitFor()
+  await query.fill('/codex[work] ')
+  assert.match(await page.locator('#paletteTokens').innerText(), /codex\[work\]/)
+  await query.press('Backspace')
+  await query.press('Backspace')
+  await query.fill('/resume ')
+  await page.getByRole('option').first().waitFor()
+  await query.press('Enter')
+  await created()
+  assert.equal(JSON.parse(requests.filter(r => r.path === '/api/resume').at(-1).body).session, 'session-1')
+  await enter('palette')
+  await query.fill('/folder ')
+  await row('f:/demo').click()
+  await query.press('Enter')
+  await created()
+  assert.equal(JSON.parse(requests.filter(r => r.path === '/api/spawn').at(-1).body).cwd, '/demo')
+  await enter('palette')
+  await query.fill('/new ')
+  await row('new').waitFor()
+  await query.press('Enter')
+  await query.fill('test-project')
+  await query.press('Enter')
+  await created()
+  assert.equal(JSON.parse(requests.filter(r => r.path === '/api/spawn').at(-1).body).newFolder, 'test-project')
+  await enter('palette')
+  await query.fill('/')
+  await row('/new').waitFor()
+  await query.fill('fresh setup for tablet UI')
+  await query.press('Enter')
+  assert.equal(await query.inputValue(), 'tablet-ui')
+  await query.fill('../bad')
+  await query.press('Enter')
+  assert.match(await page.locator('.pal-foot').innerText(), /single folder/)
+  await back()
+  assert.equal(await query.inputValue(), 'fresh setup for tablet UI')
+  await query.fill('Demo')
+  await row('s:demo').waitFor()
+  await query.evaluate(el => el.dispatchEvent(new InputEvent('beforeinput', {inputType: 'insertLineBreak', cancelable: true})))
+  await created()
+  await enter('palette')
+  await query.fill('fix the layout')
+  await query.press('Meta+Enter')
+  await created()
+  assert.equal((await events()).at(-1).pane, 'demo')
+  assert.deepEqual(requests.filter(r => r.path === '/api/send').map(r => JSON.parse(r.body).text), ['fix the layout'])
+  await enter('palette')
+  await row('s:demo').waitFor()
+  await query.press('Meta+Backspace')
+  assert.equal(requests.filter(r => r.path === '/api/close').length, 0)
+  await query.press('Meta+Backspace')
+  await page.waitForFunction(() => !document.querySelector('#paletteQuery').readOnly)
+  assert.equal(requests.filter(r => r.path === '/api/close').length, 1)
+  await query.press('Escape')
+  assert.equal((await events()).at(-1).event, 'exit')
+  await enter('palette')
+  await query.fill('fix the header')
+  await query.press('Escape')
+  await enter('palette')
+  await query.press('Meta+z')
+  assert.equal(await query.inputValue(), 'fix the header')
+  await query.fill('Demo')
+  await query.press('Meta+1')
+  await created()
   assert.ok(requests.every(({headers}) => !headers.authorization && headers.cookie?.includes('reflex_session=test-cookie')))
   assert.ok(!requests.some(({path}) => ['/api/desktops/launch', '/api/auth/cookie'].includes(path)))
   assert.ok(sockets.every(url => !new URL(url).searchParams.has('t')))
   assert.deepEqual(errors, [])
   await page.close()
-  console.log('Cookie-only Feed, Desktops, New and Resume surfaces passed')
+  console.log('Cookie-only Feed, Desktops, New, Resume and keyboard palette surfaces passed')
 }

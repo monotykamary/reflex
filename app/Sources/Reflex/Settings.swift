@@ -15,12 +15,22 @@ final class Settings: ObservableObject {
     static let profileKey: String? = profile.map { "profile" + $0.replacingOccurrences(of: "/", with: ".") }
     private let d = Settings.profileKey.flatMap { UserDefaults(suiteName: "dev.reflex." + $0) } ?? .standard
 
-    @Published var roots: String { didSet { d.set(roots, forKey: "roots") } }
+    @Published var roots: String {
+        didSet {
+            d.set(roots, forKey: "roots")
+            writeProjectSettings()
+        }
+    }
     @Published var harness: String { didSet { d.set(harness, forKey: "harness"); Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine) } }
     /// Saying this asks for a new project folder (rare by design; see the Ask bar).
-    @Published var newKeyword: String { didSet { d.set(newKeyword, forKey: "newKeyword") } }
+    @Published var newKeyword: String { didSet { d.set(newKeyword, forKey: "newKeyword"); writeProjectSettings() } }
     /// Where new project folders are made. Empty: the first project root.
-    @Published var newRoot: String { didSet { d.set(newRoot, forKey: "newRoot") } }
+    @Published var newRoot: String {
+        didSet {
+            d.set(newRoot, forKey: "newRoot")
+            writeProjectSettings()
+        }
+    }
     /// Single folders added from the Ask bar that sit outside the roots.
     @Published var extraFolders: [String] { didSet { d.set(extraFolders, forKey: "extraFolders"); Settings.writeFolders(extraFolders) } }
     @Published var port: Int { didSet { d.set(port, forKey: "port") } }
@@ -159,7 +169,12 @@ final class Settings: ObservableObject {
         gateShadow = d.bool(forKey: "gateShadow")
         optimisticTyping = d.object(forKey: "optimisticTyping") as? Bool ?? true
         Settings.writeFolders(extraFolders)
-        Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine, decisionImages: decisionImages)
+        writeProjectSettings()
+    }
+
+    private func writeProjectSettings() {
+        Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine,
+                                     decisionImages: decisionImages, newFolderParent: newFolderParent, newKeyword: newKeyword)
     }
 
     /// Light, dark, or whatever macOS is using. (Agent terminals keep their
@@ -204,7 +219,7 @@ final class Settings: ObservableObject {
 
     /// Persists the Mac's default harness/profile, target machine, and signed-in
     /// harness choices for reflexd and the remote web UI.
-    static func writeDaemonSettings(harness: String, defaultMachine: String, choices: [String]? = nil, decisionImages: Bool? = nil) {
+    static func writeDaemonSettings(harness: String, defaultMachine: String, choices: [String]? = nil, decisionImages: Bool? = nil, newFolderParent: String? = nil, newKeyword: String? = nil) {
         var payload: [String: Any] = [:]
         if let existing = try? Data(contentsOf: daemonSettingsFile),
            let obj = try? JSONSerialization.jsonObject(with: existing) as? [String: Any] {
@@ -213,6 +228,8 @@ final class Settings: ObservableObject {
         payload["harness"] = harness
         payload["defaultMachine"] = defaultMachine
         if let decisionImages { payload["decisionImages"] = decisionImages }
+        if let newKeyword { payload["newKeyword"] = newKeyword }
+        if let newFolderParent { payload["newFolderParent"] = newFolderParent }
         if let choices { payload["choices"] = choices }
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
             try? data.write(to: daemonSettingsFile, options: .atomic)

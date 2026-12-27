@@ -66,6 +66,7 @@ public enum AgentTreeBuilder {
 public struct AgentsScreen: View {
     @ObservedObject public var store: ReflexMobileStore
     public var onSelectAgent: (AgentInfo) -> Void
+    let hideSearch: Bool
 
     @Environment(\.colorScheme) private var scheme
     @State private var refreshing = false
@@ -103,6 +104,7 @@ public struct AgentsScreen: View {
             ["id": String($0.id), "title": $0.label.bare, "detail": $0.detail]
         }
         return ["screen": "agents", "dark": scheme == .dark, "connected": store.connected,
+                "hideSearch": hideSearch,
                 "loading": refreshing || store.connecting,
                 "agents": agents, "composer": store.askDraft.snapshot(store: store),
                 "prompts": store.livePrompts.map(item), "updates": store.passiveUpdates.map(item),

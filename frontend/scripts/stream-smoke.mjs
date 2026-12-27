@@ -39,6 +39,7 @@ try {
   assert.equal(await mac.evaluate(() => window.__reflexNativeCanCapture(.5, .9)), false)
   await mac.evaluate(() => window.__reflexNativeCapture('captured'))
   assert.match(await mac.locator('#rx-cam-toast').innerText(), /Control \+ Option \+ Z/)
+  assert.ok((await mac.locator('#rx-cam-toast').boundingBox()).height < 60)
   assert.equal(await mac.evaluate(() => document.activeElement.id), 'kbd')
   await mac.keyboard.press('a')
   await mac.evaluate(() => {
@@ -139,7 +140,15 @@ try {
     const bar = page.locator('#rx-hotbar')
     await bar.waitFor()
     if (tablet) {
+      await page.locator('[data-hb=settings]').tap()
+      await page.getByText('Mac Keyboard Mode', {exact: false}).tap()
+      const toast = page.locator('#rx-cam-toast.show')
+      const touchToast = await toast.boundingBox()
+      assert.ok(touchToast.height < 60 && touchToast.y > height / 2)
       await page.mouse.move(width / 2, height / 2)
+      const pointerToast = await toast.boundingBox()
+      assert.equal(pointerToast.height, touchToast.height, 'mouse movement must not stretch a visible toast')
+      if (width >= 760) assert.ok(pointerToast.y < height / 2)
       await page.mouse.click(width / 2, height / 2, {button: 'right'})
       assert.equal(await page.locator('#kbd').isDisabled(), true)
       assert.equal(await bar.isVisible(), true)
@@ -154,6 +163,8 @@ try {
     await page.locator('[data-hb=mic]').tap()
     await page.locator('[data-hb=mic][aria-pressed=true]').waitFor()
     await page.locator('[data-hb=layout]').tap()
+    const trackpadHint = page.getByText('Tap to click · hold to drag', {exact: true})
+    assert.equal(await trackpadHint.evaluate(el => getComputedStyle(el).textAlign), 'right')
     await page.getByText('Dedicated Trackpad deck', {exact: true}).tap()
     await bar.waitFor({state: 'hidden'})
     async function checkFit(selector) {

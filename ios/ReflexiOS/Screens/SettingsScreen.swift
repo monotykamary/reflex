@@ -11,6 +11,7 @@ public struct SettingsScreen: View {
     public var onLaunchRemoteDemo: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @AppStorage(PaletteShortcut.preference) private var shortcut = PaletteShortcut.doubleOption
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
 
     public init(
@@ -140,6 +141,12 @@ public struct SettingsScreen: View {
             connection.append(button("unpair", "Unpair / Sign Out") { store.unpair() })
         }
         var result: [Section] = [
+            ("Hardware Keyboard", [
+                select(PaletteShortcut.preference, "Command bar shortcut", shortcut.rawValue,
+                       PaletteShortcut.allCases.map { ($0.rawValue, $0.title) }) {
+                    if let value = PaletteShortcut(rawValue: $0) { shortcut = value }
+                },
+            ]),
             ("Ask", [
                 toggle("images", "Use images for routing", $store.useAskImages,
                        store.decisionImagesAvailable ? "Send up to four previews to the decision model." : "Text only. Check routing settings on your Mac.",

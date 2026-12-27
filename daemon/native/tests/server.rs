@@ -143,6 +143,23 @@ async fn identity_grants_state_and_phone() -> Result<()> {
         .send()
         .await?
         .error_for_status()?;
+    let project = post("spawn")
+        .json(&json!({"newFolder":"Cancelled project","kind":"claude"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    assert_eq!(
+        post("cancel")
+            .json(&json!({"id":project["id"]}))
+            .send()
+            .await?
+            .json::<Value>()
+            .await?["cancelled"],
+        true
+    );
+    assert!(!root.join("Cancelled project").exists());
     let pending = post("send")
         .json(&json!({"pane":"t55","text":"hello"}))
         .send()

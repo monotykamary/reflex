@@ -623,8 +623,9 @@
       50% { opacity: 0.55; transform: scale(0.9); }
     }
 
+    /* A mouse switches the toast to a top anchor, even on a touch tablet. */
     body.reflex-nimvo-active:not(.reflex-hotbar-collapsed):not(.reflex-keydeck-open)
-      :is(#rx-popover, #rx-peek-sheet, #rx-cam-toast) {
+      :is(#rx-popover, #rx-peek-sheet, .reflex-touch #rx-cam-toast) {
       bottom: calc(6px + var(--rx-toolbar-clearance, 72px));
     }
     #rx-hotbar.rx-idle:not(:active):not(:has(:focus-visible)) { opacity: 0.82; }
@@ -758,7 +759,7 @@
     }
     .rx-pop-row:hover { background: rgba(255, 255, 255, 0.08); }
     .rx-pop-row.active { background: rgba(92, 140, 255, 0.2); color: #a8c4ff; }
-    .rx-pop-row small { color: rgba(244, 245, 248, 0.52); font-size: 11px; }
+    .rx-pop-row small { color: rgba(244, 245, 248, 0.52); font-size: 11px; text-align: right; }
     .rx-peek-card {
       padding: 10px 12px;
       border-radius: 14px;

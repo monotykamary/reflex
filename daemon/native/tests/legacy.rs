@@ -93,6 +93,51 @@ async fn legacy_launch_and_bind_diagnostic() -> Result<()> {
             assert_eq!(msg["params"]["text"], "hello");
         }
     }
+    let parent = dir.path().join("projects");
+    std::fs::create_dir(&parent)?;
+    std::fs::write(
+        dir.path().join("settings.json"),
+        json!({"newFolderParent":parent}).to_string(),
+    )?;
+    let client = reqwest::Client::new();
+    let api = |path: &str| {
+        client
+            .post(format!("http://127.0.0.1:{port}/api/{path}"))
+            .bearer_auth("fixture")
+    };
+    let config: Value = api("config").json(&json!({})).send().await?.json().await?;
+    assert_eq!(config["newFolderParent"], json!(parent));
+    assert_eq!(config["canCreateFolder"], true);
+    std::os::unix::fs::symlink("missing", parent.join("link"))?;
+    for name in [
+        "",
+        ".",
+        "..",
+        "../bad",
+        "/tmp",
+        "a/b",
+        "a\\b",
+        "box:bad",
+        "link",
+        "bad\tname",
+    ] {
+        let res = api("spawn").json(&json!({"newFolder":name})).send().await?;
+        assert_eq!(res.status(), 400, "{name:?}");
+    }
+    let project = json!({"newFolder":"New project","kind":"pi"});
+    api("spawn")
+        .json(&project)
+        .send()
+        .await?
+        .error_for_status()?;
+    let msg = timeout(Duration::from_secs(5), messages.recv())
+        .await?
+        .unwrap();
+    assert_eq!(msg["method"], "workspace.create");
+    let child_dir = parent.join("New project");
+    assert_eq!(msg["params"]["cwd"], json!(child_dir));
+    assert!(child_dir.is_dir());
+    assert_eq!(api("spawn").json(&project).send().await?.status(), 400);
     serve.abort();
     child.kill().await?;
     Ok(())

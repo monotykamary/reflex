@@ -15,7 +15,7 @@ interface Document {
   webkitFullscreenElement?: Element
 }
 type NativeSurfaceEvent = {event: 'haptic'} | {pane: string} | {
-  surface: 'feed' | 'desktops' | 'new'
+  surface: 'feed' | 'desktops' | 'new' | 'palette'
   event: 'ready' | 'state' | 'exit' | 'created'
   streaming: boolean
   terminal: boolean
@@ -157,6 +157,7 @@ interface EchoOptions {
   clearTimer?(id: number): void
 }
 interface EchoController {
+  readonly anchor?: {wasFakeCursor: boolean} | null
   reset(): void
   configure(options: EchoOptions): void
   needsReconcile(): boolean

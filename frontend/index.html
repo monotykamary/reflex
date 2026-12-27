@@ -6,6 +6,30 @@
 <meta name="theme-color" id="themeColorLight" content="#f4f4f6" media="(prefers-color-scheme: light)">
 <meta name="theme-color" id="themeColor" content="#0b0b0d" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
+<style>
+  html { background: #f4f4f6; }
+  @media (prefers-color-scheme: dark) { html { background: #0b0b0d; } }
+  html:where([data-theme="dark"]) { background: #0b0b0d; color-scheme: dark; }
+  html:where([data-theme="light"]) { background: #f4f4f6; color-scheme: light; }
+  html:where([data-reflex-host="palette"]) { background: transparent; }
+</style>
+<script>
+  // Resolve the first canvas before blocking stylesheets and hydration.
+  try {
+    const query = new URLSearchParams(location.search)
+    const host = query.get('reflexHost')
+    if (host === 'palette') document.documentElement.dataset.reflexHost = host
+    const appearance = host || location.hash.startsWith('#terminal/')
+      ? JSON.parse(query.get('terminalPrefs') || '{}').appearance
+      : localStorage.getItem('reflex.appearance')
+    if (appearance === 'dark' || appearance === 'light') {
+      document.documentElement.dataset.theme = appearance
+      for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+        meta.content = appearance === 'dark' ? '#0b0b0d' : '#f4f4f6'
+      }
+    }
+  } catch {}
+</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">

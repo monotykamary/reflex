@@ -1,6 +1,77 @@
 import XCTest
 
 final class Mobile: XCTestCase {
+  private func keyboardFixture() throws -> XCUIApplication {
+    guard let token = ProcessInfo.processInfo.environment["REFLEX_SIM_FIXTURE_TOKEN"], !token.isEmpty else {
+      throw XCTSkip("Requires the loopback web fixture on port 19645")
+    }
+    let app = XCUIApplication()
+    app.launchArguments = ["--server-url=http://127.0.0.1:19645", "--server-token=" + token,
+                           "--screen=agents", "--e2e-hardware-keyboard"]
+    return app
+  }
+
+  func testHardwareAgentSearch() throws {
+    let app = try keyboardFixture()
+    let previous = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = previous }
+    XCUIDevice.shared.orientation = .portrait
+    app.launch()
+    let search = app.textFields["Search agents"]
+    XCTAssertTrue(search.waitForExistence(timeout: 15))
+    XCUIDevice.shared.orientation = .landscapeLeft
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+      XCUIDevice.shared.orientation = .portrait
+      XCTAssertTrue(search.waitForExistence(timeout: 5))
+    } else {
+      XCTAssertTrue(search.exists)
+      app.launchArguments.append("--posture=unfolded")
+      app.launch()
+      XCTAssertTrue(app.buttons["+ New / Resume"].waitForExistence(timeout: 15))
+      XCTAssertFalse(search.exists)
+    }
+  }
+
+  func testAccessoryCommandBar() throws {
+    let app = try keyboardFixture()
+    let previous = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = previous }
+    XCUIDevice.shared.orientation = .landscapeLeft
+    app.launch()
+    let settings = app.buttons["Settings"].firstMatch
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    settings.tap()
+    let option = app.buttons["Option twice"]
+    XCTAssertTrue(option.waitForExistence(timeout: 8))
+    let field = app.webViews.textViews.matching(NSPredicate(format: "label CONTAINS %@", "Search sessions or ask")).firstMatch
+    app.buttons["⌘K"].tap()
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    app.typeKey("r", modifierFlags: [])
+    XCTAssertEqual(field.value as? String, "r")
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "palette"
+    shot.lifetime = .keepAlways
+    add(shot)
+    app.buttons["Close command palette"].firstMatch.tap()
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    app.buttons["⌘⇧P"].tap()
+    app.typeKey("p", modifierFlags: [.command, .shift])
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    app.buttons["Close command palette"].firstMatch.tap()
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    option.tap()
+    app.terminate()
+    app.launchArguments.append("--e2e-palette")
+    app.launch()
+    XCTAssertTrue(field.waitForExistence(timeout: 15))
+    app.typeKey("m", modifierFlags: [])
+    XCTAssertEqual(field.value as? String, "m")
+    app.typeText("\n")
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+  }
+
   func testSharedWorkspace() throws {
     let app = XCUIApplication()
     app.launchArguments = ["--demo", "--demo-posture=portrait"]

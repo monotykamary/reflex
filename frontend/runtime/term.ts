@@ -439,6 +439,7 @@
     declare webglAddon: import('@xterm/addon-webgl').WebglAddon
     declare term: import('@xterm/xterm').Terminal & {
       _core?: {
+        coreService?: {decPrivateModes?: {cursorStyle?: 'block' | 'bar' | 'underline'}}
         _oscLinkService?: {getLinkData(id: number): {uri: string} | undefined}
         _charSizeService?: {measure(): void}
         _renderService?: {dimensions: {css: {cell: {width: number; height: number}}}}
@@ -594,7 +595,7 @@
         linkHandler: {activate: (_event, uri) => this._openNamedLink(uri)},
         cursorBlink: true,
         cursorStyle: 'bar',
-        cursorInactiveStyle: 'outline',
+        cursorInactiveStyle: window.reflexHardwareKeyboard ? 'bar' : 'outline',
         fontFamily: TERM_FONT_FAMILY,
         fontSize: this.fontSize,
         lineHeight: this.lineHeight,
@@ -811,7 +812,8 @@
       // the DOM overlay at fractional scales. Only switch on visibility changes
       // since changing an xterm option redraws the terminal.
       const visible = !!(state && (state.text.length > 0 || state.clearCols > 0))
-      if (el.hidden === visible) this.term.options.cursorInactiveStyle = visible ? 'none' : 'outline'
+      const inactive = window.reflexHardwareKeyboard ? 'bar' : 'outline'
+      if (el.hidden === visible) this.term.options.cursorInactiveStyle = visible ? 'none' : inactive
       if (!visible) {
         el.hidden = true
         el.innerHTML = ''
@@ -852,7 +854,14 @@
         html += `<span class="term-echo-ch" style="width:${cw}">${escCh}</span>`
       }
       if (state.showCaret) {
-        html += `<span class="term-echo-caret" style="width:${cw};background:${theme.cursor || theme.foreground || '#c0caf5'}"></span>`
+        // Match xterm's active DECSCUSR shape during the optimistic handoff.
+        // Editors that draw their own inverse cell still need a full block.
+        const options = this.term.options
+        const shape = this._echo?.anchor?.wasFakeCursor ? 'block'
+          : this.term.textarea && this.term.textarea !== document.activeElement ? inactive
+          : this.term._core?.coreService?.decPrivateModes?.cursorStyle ?? options.cursorStyle ?? 'bar'
+        const width = shape === 'bar' ? `${options.cursorWidth || 1}px` : cw
+        html += `<span class="term-echo-caret" data-shape="${shape}" style="width:${width};color:${theme.cursor || theme.foreground || '#c0caf5'}"></span>`
       }
       el.innerHTML = html
       el.hidden = false

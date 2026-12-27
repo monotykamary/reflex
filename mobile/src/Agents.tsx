@@ -1,5 +1,5 @@
-import {useContext, useEffect, useState} from 'react'
-import {Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native'
+import {useContext, useEffect, useRef, useState, type ReactNode} from 'react'
+import {Image, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native'
 import {agentModel, initialSelection, statusWords} from '../../frontend/src/agentModel'
 import type {Item, Snapshot} from './contract'
 import {Button, Card, Palette, s, useSend} from './ui'
@@ -51,6 +51,43 @@ function Inbox({title, items, resume, clear}: {title: string; items?: Item[]; re
   )
 }
 
+// Match the web filters. Only fade a side that has more pills to reveal.
+function FilterStrip({children}: {children: ReactNode}) {
+  const {bg} = useContext(Palette)
+  const bounds = useRef({x: 0, width: 0, content: 0})
+  const [edges, setEdges] = useState(0)
+  function update(metrics: Partial<typeof bounds.current>) {
+    const b = Object.assign(bounds.current, metrics)
+    setEdges((b.x > 1 ? 1 : 0) | (b.width && b.content - b.width - b.x > 1 ? 2 : 0))
+  }
+  return (
+    <View>
+      <ScrollView
+        horizontal
+        keyboardShouldPersistTaps="handled"
+        showsHorizontalScrollIndicator={false}
+        onLayout={e => update({width: e.nativeEvent.layout.width})}
+        onContentSizeChange={content => update({content})}
+        scrollEventThrottle={16}
+        onScroll={e => update({x: e.nativeEvent.contentOffset.x})}
+        contentContainerStyle={{gap: 6}}>
+        {children}
+      </ScrollView>
+      {(['left', 'right'] as const).map((side, i) => (edges & (1 << i)) !== 0 && (
+        <View key={side} pointerEvents="none" style={{
+          position: 'absolute', top: 0, bottom: 0, [side]: 0, width: 22,
+          flexDirection: side === 'left' ? 'row' : 'row-reverse',
+        }}>
+          {/* The iOS legacy renderer ignores experimental_backgroundImage. */}
+          {Array.from({length: 22}, (_, step) => (
+            <View key={step} style={{width: 1, backgroundColor: bg, opacity: (1 + Math.cos(step * Math.PI / 21)) / 2}} />
+          ))}
+        </View>
+      ))}
+    </View>
+  )
+}
+
 export function Agents({data}: {data: Snapshot}) {
   const send = useSend()
   const c = useContext(Palette)
@@ -71,7 +108,8 @@ export function Agents({data}: {data: Snapshot}) {
       search: [a.title, a.label, harness + suffix, a.machine, a.machine && '@' + a.machine].join(' '),
     }
   })
-  const model = agentModel(source, selection)
+  // A query from portrait must not invisibly filter the keyboard workspace.
+  const model = agentModel(source, data.hideSearch ? {...selection, query: ''} : selection)
   const filter = (key: 'machine' | 'harness' | 'status', value: string, label: string) => {
     const active = (key === 'status' ? selection.status : model[key]) === value
     return (
@@ -131,39 +169,38 @@ export function Agents({data}: {data: Snapshot}) {
       <Inbox title="Needs you" items={data.prompts} />
       {source.length > 0 && (
         <>
-          <View style={[styles.search, {backgroundColor: c.card, borderColor: c.line}]}>
-            <TextInput
-              style={{color: c.ink, flex: 1, fontSize: 15, paddingVertical: 10}}
-              accessibilityLabel="Search agents"
-              placeholder="Search agents, harnesses, folders, or Macs…"
-              placeholderTextColor={c.dim}
-              value={selection.query}
-              autoCapitalize="none"
-              autoCorrect={false}
-              onChangeText={(query) => {
-                arm('')
-                select({...selection, query})
-              }}
-            />
-            {model.active && (
-              <>
-                <Text style={{color: c.dim}}>
-                  {model.rows.length}/{source.length}
-                </Text>
-                <Button
-                  label="×"
-                  accessibilityLabel="Clear search and filters"
-                  onPress={() => select(initialSelection)}
-                />
-              </>
-            )}
-          </View>
-          <ScrollView
-            horizontal
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{gap: 6}}
-          >
+          {!data.hideSearch ? (
+            <View style={[styles.search, {backgroundColor: c.card, borderColor: c.line}]}>
+              <TextInput
+                style={{color: c.ink, flex: 1, fontSize: 15, paddingVertical: 10}}
+                accessibilityLabel="Search agents"
+                placeholder="Search agents, harnesses, folders, or Macs…"
+                placeholderTextColor={c.dim}
+                value={selection.query}
+                autoCapitalize="none"
+                autoCorrect={false}
+                onChangeText={(query) => {
+                  arm('')
+                  select({...selection, query})
+                }}
+              />
+              {model.active && (
+                <>
+                  <Text style={{color: c.dim}}>
+                    {model.rows.length}/{source.length}
+                  </Text>
+                  <Button
+                    label="×"
+                    accessibilityLabel="Clear search and filters"
+                    onPress={() => select(initialSelection)}
+                  />
+                </>
+              )}
+            </View>
+          ) : (
+            <View style={{marginTop: 12}} />
+          )}
+          <FilterStrip>
             {model.harnesses.length > 1 &&
               ['all', ...model.harnesses].map((h) => filter('harness', h, h === 'all' ? 'All' : h))}
             {model.machines.length > 0 &&
@@ -172,12 +209,19 @@ export function Agents({data}: {data: Snapshot}) {
               )}
             {source.length > 2 &&
               (['working', 'blocked', 'done'] as const).map((k) => filter('status', k, statusWords[k]))}
-          </ScrollView>
+          </FilterStrip>
         </>
       )}
       <View style={styles.bar}>
         <Text style={[s.section, {color: c.dim}]}>Agents {model.rows.length || ''}</Text>
-        <Button label="+ New / Resume" onPress={() => send({type: 'new'})} />
+        {Platform.OS === 'ios' && Platform.isPad ? (
+          <Pressable accessibilityRole="button" hitSlop={8} onPress={() => send({type: 'new'})}
+            style={({pressed}) => ({minHeight: 44, justifyContent: 'center', opacity: pressed ? 0.55 : 1})}>
+            <Text style={[s.label, {color: c.blue}]}>+ New / Resume</Text>
+          </Pressable>
+        ) : (
+          <Button label="+ New / Resume" onPress={() => send({type: 'new'})} />
+        )}
       </View>
       <Card>
         {model.rows.length === 0 && (

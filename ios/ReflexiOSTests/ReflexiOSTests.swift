@@ -1,9 +1,60 @@
 import ReflexShared
+import GameController
 import UIKit
 import XCTest
 @testable import Reflex
 
 final class ReflexiOSTests: XCTestCase {
+    func testDoubleOptionRequiresTwoCleanReleases() {
+        var keys = DoubleOptionGesture()
+        func press(_ key: GCKeyCode, _ time: TimeInterval) {
+            XCTAssertFalse(keys.update(key, pressed: true, at: time))
+        }
+        func release(_ key: GCKeyCode, _ time: TimeInterval, fires: Bool = false) {
+            XCTAssertEqual(keys.update(key, pressed: false, at: time), fires)
+        }
+        press(.leftAlt, 0)
+        press(.leftAlt, 0.02)
+        release(.leftAlt, 0.06)
+        press(.rightAlt, 0.1)
+        release(.rightAlt, 0.2, fires: true)
+        press(.leftAlt, 0.25)
+        release(.leftAlt, 0.3)
+        press(.leftAlt, 0.8)
+        release(.leftAlt, 0.9)
+        press(.leftAlt, 1)
+        press(.keyK, 1.01)
+        release(.keyK, 1.02)
+        release(.leftAlt, 1.03)
+        press(.rightAlt, 1.05)
+        release(.rightAlt, 1.06)
+        press(.leftShift, 1.07)
+        press(.rightAlt, 1.08)
+        release(.leftShift, 1.09)
+        release(.rightAlt, 1.1)
+        press(.leftAlt, 1.2)
+        release(.leftAlt, 1.25)
+    }
+
+    func testSearchRequiresKeyboardAndWidePosture() {
+        let landscape = PostureGeometry(posture: .unfoldedFlat, containerSize: CGSize(width: 1158, height: 756))
+        let portrait = PostureGeometry(posture: .unfoldedFlat, containerSize: CGSize(width: 756, height: 1158))
+        XCTAssertFalse(landscape.hidesAgentSearch(keyboard: false, isPad: true))
+        XCTAssertTrue(landscape.hidesAgentSearch(keyboard: true, isPad: true))
+        XCTAssertFalse(portrait.hidesAgentSearch(keyboard: true, isPad: true))
+        XCTAssertTrue(portrait.hidesAgentSearch(keyboard: true, isPad: false))
+        XCTAssertFalse(portrait.hidesAgentSearch(keyboard: false, isPad: false))
+        for posture in [DevicePosture.foldedCover, .regularPortrait, .clamshell, .landscapeSlab] {
+            let phone = PostureGeometry(posture: posture, containerSize: CGSize(width: 850, height: 390))
+            XCTAssertFalse(phone.hidesAgentSearch(keyboard: true, isPad: false))
+        }
+    }
+
+    func testPaletteRoute() throws {
+        let url = try XCTUnwrap(PairedRoute.palette.url(base: "https://mac.example:8443", preferences: [:]))
+        XCTAssertEqual(url.fragment, "palette")
+        XCTAssertTrue(url.query?.contains("reflexHost=palette") == true)
+    }
 
     func testStreamPreservesManualFullscreenChoiceUntilClosed() {
         var state = DesktopPresentation.closed

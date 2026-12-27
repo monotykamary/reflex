@@ -368,6 +368,38 @@ try {
   await promptNotice.click()
   await page.getByText('Command · 7 lines hidden. Open terminal to review.', {exact: true}).waitFor()
   assert.equal(await page.locator('.reel-live [data-dismiss],.reel-live [data-item]').count(), 0)
+  // The prediction layer must match xterm's active cursor, even after a
+  // shell changes shape with DECSCUSR. Keep simulated TUI cursors as blocks.
+  const cursors = await page.evaluate(async () => {
+    const term = new window.Terminal({cursorStyle: 'bar', cursorWidth: 2, theme: {cursor: '#123456'}})
+    const mountEl = document.body.appendChild(document.createElement('div'))
+    const el = mountEl.appendChild(document.createElement('div'))
+    el.className = 'term-echo-overlay'
+    el.hidden = true
+    const view = Object.assign(Object.create(window.ReflexTerminalController.prototype), {
+      term, mountEl, _echoEl: el, getCellSize: () => ({w: 9, h: 18}), fontSize: 13,
+    })
+    const draw = () => {
+      view._renderEchoOverlay({text: 'a', row: 0, col: 0, clearCols: 2, showCaret: true})
+      const caret = el.querySelector('.term-echo-caret')
+      const result = [caret.offsetWidth, caret.offsetHeight, getComputedStyle(caret).backgroundColor]
+      view._renderEchoOverlay(null)
+      return result
+    }
+    try {
+      const result = [draw()]
+      for (const style of [2, 4, 6]) {
+        await new Promise(resolve => term.write('\x1b[' + style + ' q', resolve))
+        result.push(draw())
+      }
+      view._echo = {anchor: {wasFakeCursor: true}}
+      return [...result, draw()]
+    } finally {
+      mountEl.remove()
+      term.dispose()
+    }
+  })
+  assert.deepEqual(cursors, [[2,18], [9,18], [9,1], [2,18], [9,18]].map(size => [...size, 'rgb(18, 52, 86)']))
   // Real xterm cells include wide glyphs, wrapped links and named OSC 8 links.
   const terminalLinks = await page.evaluate(async () => {
     const term = new window.Terminal({cols: 20, rows: 6, allowProposedApi: true})

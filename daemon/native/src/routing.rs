@@ -236,6 +236,49 @@ fn previews(images: &Value) -> Vec<Value> {
         .enumerate().map(|(i,data)|json!({"ref":format!("attachment-{}",i+1),"mimeType":"image/jpeg","data":data})).collect()
 }
 
+fn project_parent(cfg: &Config, settings: &Value) -> String {
+    let configured = text(settings, "newFolderParent");
+    if !configured.is_empty() {
+        return configured.to_owned();
+    }
+    env("REFLEX_ROOTS", "")
+        .split(':')
+        .find(|path| !path.is_empty())
+        .unwrap_or(&cfg.home)
+        .to_owned()
+}
+
+pub async fn new_project(cfg: &Config, request: &Value) -> Result<String> {
+    let name = text(request, "newFolder");
+    ensure!(
+        !name.is_empty()
+            && name.trim() == name
+            && name.len() <= 255
+            && !matches!(name, "." | "..")
+            && !name.contains(['/', '\\', ':'])
+            && !name.chars().any(char::is_control),
+        "enter a single project folder name"
+    );
+    ensure!(
+        text(request, "cwd").is_empty() && text(request, "machine").is_empty(),
+        "new projects use the local project root"
+    );
+    let settings: Value = match fs::read(cfg.data.join("settings.json")).await {
+        Ok(data) => serde_json::from_slice(&data)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Null,
+        Err(e) => return Err(e.into()),
+    };
+    let root = PathBuf::from(project_parent(cfg, &settings));
+    ensure!(root.is_absolute(), "invalid project root");
+    let child = root.join(name);
+    match fs::symlink_metadata(&child).await {
+        Ok(_) => anyhow::bail!("project folder already exists"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(child.to_string_lossy().into_owned())
+}
+
 pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
     let cfg = &app.cfg;
     if path == "/api/reindex" {
@@ -308,7 +351,7 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
             profiles.insert(0, harness.into())
         }
         return Ok(
-            json!({"ok":true,"harness":harness,"choices":profiles,"defaults":defaults,"decisionImages":images_enabled,"machines":machines,"machineStates":states,"defaultMachine":settings["defaultMachine"].as_str().unwrap_or(&env("REFLEX_DEFAULT_MACHINE",""))}),
+            json!({"ok":true,"canCreateFolder":true,"newKeyword":settings["newKeyword"].as_str().unwrap_or("new project"),"newFolderParent":project_parent(cfg, &settings),"harness":harness,"choices":profiles,"defaults":defaults,"decisionImages":images_enabled,"machines":machines,"machineStates":states,"defaultMachine":settings["defaultMachine"].as_str().unwrap_or(&env("REFLEX_DEFAULT_MACHINE",""))}),
         );
     }
     let q = if path == "/api/folders" {

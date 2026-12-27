@@ -337,7 +337,7 @@ pub async fn stream(app: Shared, alerts: bool, mut ws: WebSocket) {
         }
     }
 }
-async fn execute(app: &App, d: &Value) -> Result<String> {
+async fn execute(app: &Shared, d: &Value) -> Result<String> {
     let a = &d["action"];
     let path = match text(a, "type") {
         "prompt" => "/api/send",
@@ -371,6 +371,13 @@ async fn execute(app: &App, d: &Value) -> Result<String> {
         }
         _ => bail!("unknown action"),
     };
+    // Wait out the undo window before touching the filesystem. create_dir
+    // atomically rejects a file, directory or symlink created since enqueue.
+    if path == "/api/spawn" && a["createFolder"] == true {
+        tokio::fs::create_dir(text(a, "cwd")).await?;
+        let app = app.clone();
+        tokio::spawn(async move { routing::index(&app, true).await });
+    }
     let r = if path == "/api/resume" {
         app.feed.resume_action(a).await?
     } else {
@@ -511,6 +518,12 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
         return Ok(snapshot(app, false).await);
     }
     let pane = text(b, "pane");
+    let project = if b.get("newFolder").is_some() {
+        ensure!(path == "/api/spawn", "new folders require spawn");
+        Some(routing::new_project(&app.cfg, b).await?)
+    } else {
+        None
+    };
     let item = b["item"].as_u64().unwrap_or_default();
     let mut s = app.state.lock().await;
     s.changed.notify_one();
@@ -588,6 +601,10 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
                 }
             }
             action["type"] = json!(kind);
+            if let Some(cwd) = project {
+                action["cwd"] = json!(cwd);
+                action["createFolder"] = json!(true);
+            }
             if kind == "prompt" {
                 ensure!(!pane.is_empty(), "missing pane");
                 drop(s);
@@ -596,20 +613,24 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
                 s = app.state.lock().await
             } else if text(b, "kind").is_empty() {
                 // A remote host resolves its own default profile.
-                let harness = if text(b, "cwd").starts_with('/') {
+                let harness = if text(&action, "cwd").starts_with('/') {
                     app.cfg.harness.as_str()
                 } else {
                     app.cfg.harness.split('[').next().unwrap_or_default()
                 };
                 action["kind"] = json!(harness)
             }
+            if action["createFolder"] == true {
+                terminal::launch_params(&action, false)?;
+            }
+            let cwd = text(&action, "cwd").to_owned();
             Ok(s.enqueue(
                 action,
                 format!(
                     "{} {}",
                     kind,
                     if pane.is_empty() {
-                        text(b, "cwd")
+                        &cwd
                     } else {
                         b["label"]
                             .as_str()
