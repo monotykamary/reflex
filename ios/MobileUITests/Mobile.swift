@@ -331,7 +331,12 @@ final class Mobile: XCTestCase {
     let closeStream = app.buttons["Close stream"].firstMatch
     XCTAssertTrue(closeStream.waitForExistence(timeout: 15))
     XCTAssertFalse(feed.exists)
-    let viewer = app.webViews.firstMatch
+    // WebKit may also expose an empty, window-sized accessibility container.
+    // Measure the innermost web view containing the stream controls.
+    let viewers = app.webViews.containing(.button, identifier: "Close stream")
+    guard let viewer = viewers.allElementsBoundByIndex.last else {
+      return XCTFail("Missing stream viewer")
+    }
     let fillsWindow = NSPredicate { object, _ in
       guard let web = object as? XCUIElement else { return false }
       return abs(web.frame.height - app.frame.height) < 2
