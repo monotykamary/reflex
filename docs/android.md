@@ -15,6 +15,8 @@ Tap an alert to open the feed. To test, put the phone app in the background and 
 
 ## Code Keys
 
+With Android 2.3.8 and Mac 0.1.359 or newer, connecting a Bluetooth or USB keyboard closes Code Keys and the desktop stream keyboard. Disconnect the keyboard to use touch typing again in the same session.
+
 With Reflex for Android 1.1.8 and Mac 0.1.277 or newer, Code Keys uses Android’s keyboard tap feedback. Enable **Haptic feedback** in Reflex settings and touch feedback in Android settings. The phone must support haptics. Quick taps highlight the key immediately. Hold or swipe to see the magnified preview.
 
 ## Connect

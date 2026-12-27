@@ -87,6 +87,62 @@ final class Mobile: XCTestCase {
     XCTAssertTrue(search.exists)
   }
 
+  func testTabletWorkspaceEdges() throws {
+    guard UIDevice.current.userInterfaceIdiom == .pad,
+          let token = ProcessInfo.processInfo.environment["REFLEX_SIM_FIXTURE_TOKEN"], !token.isEmpty else {
+      throw XCTSkip("Requires an iPad and the loopback web fixture on port 19645")
+    }
+    let original = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = original }
+    let app = XCUIApplication()
+    app.launchArguments = ["--server-url=http://127.0.0.1:19645", "--server-token=" + token, "--screen=agents"]
+    func capture(_ name: String) {
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = name
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+      XCUIDevice.shared.orientation = orientation
+      app.launch()
+      let feed = app.buttons["Feed"].firstMatch
+      XCTAssertTrue(feed.waitForExistence(timeout: 15))
+      let web = app.webViews.firstMatch
+      let name = orientation.isPortrait ? "portrait" : "landscape"
+      if orientation.isLandscape {
+        XCTAssertTrue(web.waitForExistence(timeout: 10))
+        sleep(2)
+        XCTAssertEqual(web.frame.maxY, app.frame.maxY, accuracy: 1)
+      }
+      XCTAssertGreaterThanOrEqual(feed.frame.height, 44)
+      XCTAssertTrue(feed.isHittable)
+      capture("workspace-" + name)
+      feed.tap()
+      XCTAssertTrue(app.buttons["Comments"].firstMatch.waitForExistence(timeout: 15))
+      XCTContext.runActivity(named: "Feed geometry \(web.frame) in \(app.frame)") { _ in
+        XCTAssertEqual(web.frame.maxY, app.frame.maxY, accuracy: 1)
+        capture("feed-" + name)
+      }
+      app.buttons["Back"].firstMatch.tap()
+      let desktops = app.buttons["Desktops"].firstMatch
+      XCTAssertTrue(desktops.waitForExistence(timeout: 10))
+      desktops.tap()
+      XCTAssertTrue(app.buttons["Refresh Macs"].firstMatch.waitForExistence(timeout: 10))
+      XCTAssertEqual(desktops.frame.midX, app.frame.midX, accuracy: 2)
+      capture("desktops-" + name)
+      app.buttons["Agents"].firstMatch.tap()
+      let ask = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Ask your agents")).firstMatch
+      XCTAssertTrue(ask.waitForExistence(timeout: 10))
+      ask.tap()
+      let keyboard = app.keyboards.firstMatch
+      if keyboard.waitForExistence(timeout: 3) {
+        XCTAssertLessThanOrEqual(ask.frame.maxY, keyboard.frame.minY)
+        capture("keyboard-" + name)
+      }
+      app.terminate()
+    }
+  }
+
   func testPairedWebSurfaces() throws {
     guard let token = ProcessInfo.processInfo.environment["REFLEX_SIM_FIXTURE_TOKEN"], !token.isEmpty else {
       throw XCTSkip("Requires the loopback web fixture on port 19645")

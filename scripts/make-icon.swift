@@ -2,7 +2,10 @@
 // squircle, tilted, its face turned up and to the right — two horizontal slit
 // eyes (- -), the near one larger and lower, the far one smaller and higher,
 // along a gentle roll. Usage: swift scripts/make-icon.swift <out.png> (1024×1024).
+// Pass --ios after the path for the opaque, system-masked iPhone and iPad icon.
 import AppKit
+
+let ios = CommandLine.arguments.dropFirst(2).contains("--ios")
 
 let size: CGFloat = 1024
 let out = CommandLine.arguments.dropFirst().first ?? "AppIcon.png"
@@ -31,7 +34,14 @@ NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
 
 // The squircle (macOS icon grid: 824 pt body, 100 pt inset), graphite.
 let body = NSRect(x: 100, y: 100, width: 824, height: 824)
-let squircle = NSBezierPath(roundedRect: body, xRadius: 185, yRadius: 185)
+// iOS masks the full canvas. Fit the same artwork to the visible tile.
+if ios {
+    let fit = NSAffineTransform()
+    fit.scale(by: size / body.width)
+    fit.translateX(by: -body.minX, yBy: -body.minY)
+    fit.concat()
+}
+let squircle = ios ? NSBezierPath(rect: body) : NSBezierPath(roundedRect: body, xRadius: 185, yRadius: 185)
 NSGraphicsContext.saveGraphicsState()
 NSGradient(starting: color(0x23252b), ending: color(0x0b0c0f))!.draw(in: squircle, angle: -90)
 squircle.addClip()
@@ -77,9 +87,20 @@ slit(far, 126, 45, roll)
 
 NSGraphicsContext.restoreGraphicsState()
 // The hairline every macOS icon has.
-color(0xffffff, 0.08).setStroke()
-squircle.lineWidth = 4
-squircle.stroke()
+if !ios {
+    color(0xffffff, 0.08).setStroke()
+    squircle.lineWidth = 4
+    squircle.stroke()
+}
 
 NSGraphicsContext.restoreGraphicsState()
-try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
+// App Store icons must be encoded without an alpha channel.
+var output = rep
+if ios {
+    let rgb = CGContext(data: nil, width: Int(size), height: Int(size), bitsPerComponent: 8,
+                        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    rgb.draw(rep.cgImage!, in: CGRect(x: 0, y: 0, width: size, height: size))
+    output = NSBitmapImageRep(cgImage: rgb.makeImage()!)
+}
+try! output.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))

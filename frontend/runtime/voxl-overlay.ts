@@ -1114,7 +1114,7 @@
   }
 
   function hasRecentPhysicalKey() {
-    return lastPhysicalKeyAt > 0 && performance.now() - lastPhysicalKeyAt < 60000
+    return window.reflexHardwareKeyboard || lastPhysicalKeyAt > 0 && performance.now() - lastPhysicalKeyAt < 60000
   }
 
   function applyCursorIsText(isText) {
@@ -1257,6 +1257,10 @@
   }
 
   function setTouchSoftKeyboard(open, manual = false) {
+    if (open && window.reflexHardwareKeyboard) {
+      if (manual) showCamToast('Hardware keyboard connected')
+      return
+    }
     if (open && usesDeck()) {
       // A delayed cursor update must never replace the deck. An explicit
       // keyboard button press switches input methods instead of stacking them.
@@ -2747,6 +2751,11 @@
   }
 
   function openKeyDeck(startDictationAfter = false) {
+    if (window.reflexHardwareKeyboard) {
+      showCamToast(startDictationAfter ? 'Disconnect the hardware keyboard to use KeyDeck dictation' : 'Hardware keyboard connected')
+      focusVoxlInput()
+      return
+    }
     closeRemotePopovers()
     holdBarOpen = true
     pendingTextTapUntil = 0
@@ -4144,6 +4153,16 @@
   document.getElementById('rx-toolbar-pending')?.remove()
 
   // Initial sync once voxl finishes setting up #tools, #pointer, and #kbd
+  window.reflexSetHardwareKeyboard = connected => {
+    window.reflexHardwareKeyboard = connected
+    // Forget the last keypress on detach so touch input works immediately.
+    lastPhysicalKeyAt = 0
+    pendingTextTapUntil = 0
+    if (connected) {
+      if (holdBarOpen) setHoldBar(false)
+      setTouchSoftKeyboard(false)
+    }
+  }
   installMobileKeyboardGuard()
   installExternalKeyboardBridge()
   syncCursorWatcher()

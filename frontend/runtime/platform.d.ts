@@ -22,6 +22,8 @@ type NativeSurfaceEvent = {event: 'haptic'} | {pane: string} | {
   pane?: string
 }
 interface Window {
+  reflexHardwareKeyboard?: boolean
+  reflexSetHardwareKeyboard?: (connected: boolean) => void
   reflexHostBack?: () => void
   reflexStreamBack?: () => boolean
   Terminal: typeof import('@xterm/xterm').Terminal

@@ -50,6 +50,8 @@ data class NativeHostActions(
     val onPickImageForUpload: (onPicked: (name: String, dataUrl: String, preview: String) -> Unit) -> Unit = {},
     val onSwitchToLegacyWebView: () -> Unit,
     val webChromeClient: () -> WebChromeClient,
+    val hasHardwareKeyboard: () -> Boolean,
+    val onPageCreated: (WebView, String) -> Unit,
     val onPageReady: (WebView) -> Unit,
     val onPageClosed: (WebView) -> Unit,
     val onPhoneMenu: () -> Unit,

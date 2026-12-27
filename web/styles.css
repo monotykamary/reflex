@@ -3996,7 +3996,7 @@ html.feed-mode #feedTop {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 0;
   flex: none;
 }
 
@@ -4038,12 +4038,12 @@ html.feed-mode #feedTop {
 .reel-pos [data-feed-top] {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  margin-left: -8px;
+  width: 44px;
+  height: 44px;
+  margin-inline: -14px -6px;
   overflow: hidden;
   border-radius: 50%;
-  transition: width .2s var(--out), margin-left .2s var(--out), opacity .2s var(--out);
+  transition: width .2s var(--out), margin-inline .2s var(--out), opacity .2s var(--out);
 }
 
 .reel-pos [data-feed-top] svg {
@@ -4052,7 +4052,7 @@ html.feed-mode #feedTop {
 
 .reel-pos [data-feed-top]:disabled {
   width: 0;
-  margin-left: 0;
+  margin-inline: 0;
   opacity: 0;
   pointer-events: none;
 }
@@ -4060,30 +4060,40 @@ html.feed-mode #feedTop {
 .reel-pos [data-feed-top]:disabled svg { scale: 0; }
 
 .reel-player-slot {
-  width: 34px;
-  transition: width .2s var(--out), margin-right .2s var(--out);
+  width: 44px;
+  transition: width .2s var(--out);
 }
 
 .feed-stage.hud-hidden .reel-player-slot,
 .feed-stage.comments-open .reel-player-slot,
 .reel-player-slot:has([hidden]) {
   width: 0;
-  margin-right: -6px;
 }
 
+/* Keep the glass at 34px in either orientation, inside a full touch target. */
 .reel-top-btn {
-  width: 34px;
-  height: 34px;
+  position: relative;
+  isolation: isolate;
+  width: 44px;
+  height: 44px;
   flex: none;
   border-radius: 99px;
   display: grid;
   place-items: center;
+  color: var(--ink);
+  transition: color 0.22s var(--out), opacity 0.22s var(--out), transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.reel-top-btn::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  z-index: -1;
+  border-radius: inherit;
   background: color-mix(in srgb, var(--surface) 78%, transparent);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--line);
-  color: var(--ink);
-  transition: background 0.22s var(--out), border-color 0.22s var(--out), color 0.22s var(--out), opacity 0.22s var(--out), transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background 0.22s var(--out), border-color 0.22s var(--out);
 }
 
 .feed-review {
@@ -4766,14 +4776,18 @@ html.feed-mode #feedTop {
 
 .feed-stage.hud-hidden .reel-hud-btn {
   transform: translateX(var(--story-gap));
-  background: rgba(10, 10, 16, 0.48);
-  border-color: rgba(255, 255, 255, 0.24);
   color: #ffffff;
   opacity: 0.56;
+}
+.feed-stage.hud-hidden .reel-hud-btn::before {
+  background: rgba(10, 10, 16, 0.48);
+  border-color: rgba(255, 255, 255, 0.24);
 }
 
 .feed-stage.hud-hidden .reel-hud-btn:hover {
   opacity: 0.96;
+}
+.feed-stage.hud-hidden .reel-hud-btn:hover::before {
   background: rgba(10, 10, 16, 0.78);
 }
 
@@ -6899,7 +6913,7 @@ button.reel-opt:hover {
 
 /* Short landscape screens need width for the discussion, not a taller stack
    of buttons over the video. Keep the same reel and player across rotation. */
-@media (orientation: landscape) and (min-width: 568px) and (max-height: 740px) {
+@media (orientation: landscape) and (min-width: 568px) and (max-height: 740px), (orientation: landscape) and (min-width: 900px) and (max-height: 820px) and (any-pointer: coarse) {
   :root.feed-mode .feed-desk-wrap {
     padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   }
@@ -6913,7 +6927,6 @@ button.reel-opt:hover {
     right: var(--discussion);
     padding-bottom: 0;
   }
-  .feed-stage .reel-top-btn,
   .feed-stage .reel-mtool,
   .feed-stage .reel-rbtn,
   .feed-stage .reel-reply-attach,
@@ -6923,14 +6936,6 @@ button.reel-opt:hover {
     min-width: 44px;
     min-height: 44px;
   }
-  .feed-stage .reel-player-slot:not(:has([hidden])) { width: 44px; }
-  .feed-stage .reel-pos,
-  .feed-stage .reel-new { height: 44px; }
-  .feed-stage .reel-pos [data-feed-top] { height: 42px; }
-  .feed-stage .reel-pos [data-feed-top]:enabled { width: 42px; }
-  .feed-stage .reel-top-btn svg { width: 20px; height: 20px; }
-  .feed-stage .reel-top-actions { gap: 8px; }
-  .feed-stage .reel-player-slot:has([hidden]) { margin-right: -8px; }
   .feed-stage .reel-top-left { gap: 4px; }
   .feed-stage .reel-new { min-width: 0; padding-inline: 6px; }
 
@@ -7100,6 +7105,13 @@ button.reel-opt:hover {
 :root[data-reflex-host] #shell > .top,
 :root[data-reflex-host] #shell > #feedTop {
   display: none;
+}
+:root[data-reflex-host="feed"].feed-mode .feed-desk-wrap {
+  padding-block: 0;
+}
+:root[data-reflex-host="feed"].feed-mode .feed-stage {
+  max-height: none;
+  border-radius: 0;
 }
 :root[data-reflex-host="feed"].feed-mode .feed-stage .reel-back-btn {
   display: grid;

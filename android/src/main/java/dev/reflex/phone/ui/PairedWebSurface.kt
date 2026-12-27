@@ -7,6 +7,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.ui.unit.dp
 import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -90,6 +92,12 @@ internal fun PairedWebSurface(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
                 object : WebView(context) {
+                    // Android can request its IME even for inputmode=none when
+                    // "Show virtual keyboard" is enabled for a Bluetooth keyboard.
+                    // Hardware input below goes directly to the terminal.
+                    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
+                        if (terminal && host.hasHardwareKeyboard()) null else super.onCreateInputConnection(outAttrs)
+
                     // Chromium consumes hardware keys before the standard View key
                     // listener. Keep KeyDeck modifiers, deferring text fields to Chromium.
                     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -113,6 +121,7 @@ internal fun PairedWebSurface(
                         userAgentString += " ReflexAndroid"
                     }
                     active = this
+                    host.onPageCreated(this, origin)
                     webChromeClient = host.webChromeClient()
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

@@ -166,9 +166,13 @@ public struct MainShellView: View {
         }
     }
 
+    private var isTabletWorkspace: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && !postureEngine.geometry.isSimulatedOverride
+    }
+
     private var useBottomLeftNavigation: Bool {
         let geometry = postureEngine.geometry
-        return usesSplit && UIDevice.current.userInterfaceIdiom == .pad && !geometry.isSimulatedOverride &&
+        return usesSplit && isTabletWorkspace &&
             geometry.containerSize.width > geometry.containerSize.height
     }
 
@@ -186,8 +190,6 @@ public struct MainShellView: View {
                 tabContent.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if showNavigation && !vertical && !(useBottomLeftNavigation && store.selectedTab == .agents) {
                     navigation(vertical: false)
-                        .frame(width: useBottomLeftNavigation ? agentsWidth : nil)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if showNavigation && vertical && !leading { navigation(vertical: true) }
@@ -207,7 +209,15 @@ public struct MainShellView: View {
             MeniscusHaptics.shared.keyTap()
             store.selectedTab = tab
         }
-        .frame(width: vertical ? 64 : nil, height: vertical ? nil : 66)
+        // The shared bar uses 6pt padding on each side plus a hairline above 44pt targets.
+        .frame(width: vertical ? 64 : nil, height: vertical ? nil : (isTabletWorkspace ? 57 : 66))
+        .background {
+            if isTabletWorkspace {
+                // Continue the shared card below the controls through the home gesture inset.
+                (scheme == .dark ? Color(hex: 0x151518) : .white)
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
+        }
     }
 
     @ViewBuilder
@@ -232,6 +242,9 @@ public struct MainShellView: View {
                     }
                 }
             }
+            // The left bar clears the centered home gesture. Give the terminal
+            // the full window height while retaining keyboard avoidance.
+            .ignoresSafeArea(.container, edges: useBottomLeftNavigation ? .bottom : [])
         case .feed:
             if store.isDemoMode {
                 #if DEBUG
@@ -242,6 +255,7 @@ public struct MainShellView: View {
             } else {
                 PairedWebScreen(route: .feed, store: store, keyDeck: keyDeck,
                                 onExit: { store.selectedTab = returnTab })
+                    .ignoresSafeArea(.container, edges: isTabletWorkspace ? .bottom : [])
             }
         case .desktops:
             if store.isDemoMode {

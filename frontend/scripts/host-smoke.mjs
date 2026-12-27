@@ -66,6 +66,25 @@ export async function verifyNativeSurfaces(browser) {
   await enter('feed')
   await page.waitForSelector('[data-reel-id="second"]')
   assert.equal(await page.locator('#feedStage').evaluate(node => node.clientHeight), 844)
+  for (const [width, height] of [[756, 1158], [1158, 756], [390, 844]]) {
+    await page.setViewportSize({width, height})
+    await page.waitForFunction(h => document.querySelector('#feedStage').clientHeight === h, height)
+    const layout = await page.locator('[data-feed-back]').evaluate(button => {
+      const rect = button.getBoundingClientRect()
+      const glass = getComputedStyle(button, '::before')
+      const stage = button.closest('.feed-stage')
+      return {
+        height: rect.height, width: rect.width,
+        glass: rect.height - parseFloat(glass.top) - parseFloat(glass.bottom),
+        counter: stage.querySelector('.reel-pos').getBoundingClientRect().height,
+        split: !!getComputedStyle(stage).getPropertyValue('--discussion'),
+        bottom: stage.getBoundingClientRect().bottom,
+        tappable: button.contains(document.elementFromPoint(rect.x + 22, rect.y + 2))
+      }
+    })
+    assert.deepEqual(layout, {height: 44, width: 44, glass: 34, counter: 34,
+      split: width > height, bottom: height, tappable: true})
+  }
   await page.keyboard.press('ArrowDown')
   await page.waitForFunction(() => document.querySelector('#feedPos')?.textContent === '2/2')
   const second = page.locator('[data-reel-id="second"]')
@@ -81,6 +100,16 @@ export async function verifyNativeSurfaces(browser) {
   await second.locator('[data-feed-open]').click()
   await page.waitForSelector('#session.on .xterm')
   assert.equal((await events()).at(-1).terminal, true)
+  await page.locator('#sKbdBtn').click()
+  await page.locator('#sdock').waitFor()
+  await page.evaluate(() => window.reflexSetHardwareKeyboard(true))
+  assert.equal(await page.locator('#sdock').isVisible(), false)
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('#termMount textarea')), true)
+  assert.equal(await page.locator('#termMount textarea').getAttribute('inputmode'), 'none')
+  await page.evaluate(() => window.reflexSetHardwareKeyboard(false))
+  await page.locator('#sKbdBtn').click()
+  await page.locator('#sdock').waitFor()
+  await back()
   await back()
   assert.equal((await events()).at(-1).terminal, false)
   assert.equal(await draft.inputValue(), 'Keep this draft')
@@ -91,10 +120,17 @@ export async function verifyNativeSurfaces(browser) {
   await enter('desktops')
   await page.waitForSelector('[data-stream="mini"]')
   assert.equal(await page.getByText('Share this phone').getAttribute('href'), 'reflex-app://phone')
+  await page.evaluate(() => window.reflexSetHardwareKeyboard(true))
   await page.locator('[data-stream="mini"]').click()
   const overlay = page.frameLocator('#desktopViewer')
   await overlay.locator('#rx-hotbar').waitFor()
   assert.equal((await events()).at(-1).streaming, true)
+  const surface = overlay.locator('#surface')
+  await surface.evaluate(() => window.__reflexOverlayApi.openKeyDeck())
+  assert.equal(await surface.evaluate(() => window.__reflexOverlayApi.getState().keyDeckOpen), false)
+  assert.equal(await overlay.locator('#rx-cam-toast').textContent(), 'Hardware keyboard connected')
+  await page.evaluate(() => window.reflexSetHardwareKeyboard(false))
+  assert.equal(await surface.evaluate(() => window.reflexHardwareKeyboard), false)
   await overlay.locator('[data-hb=settings]').click()
   await back()
   await overlay.locator('#rx-popover.open').waitFor({state: 'detached'})

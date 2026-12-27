@@ -1,8 +1,8 @@
 # iPad desktop controls
 
-The universal Reflex app supports iPad and iPad mini. Tap or click the streamed desktop to return keyboard focus to it after using a local control. The keyboard button opens KeyDeck manually, including when a physical keyboard is connected.
+The universal Reflex app supports iPad and iPad mini. Tap or click the streamed desktop to return keyboard focus to it after using a local control. When a Bluetooth, USB or Magic Keyboard connects, Reflex closes the on-screen keyboard in the terminal and desktop stream. Disconnect it to use Code Keys or KeyDeck again. You can keep the same session open.
 
-On a landscape iPad mini, the workspace tabs sit below the agent list. Feed and streams hide the tabs. Use Back to return. The iPhone Duo keeps its right-side navigation.
+On a landscape iPad mini, the workspace tabs sit below the agent list. Desktops, Profiles and Settings use a full-width bottom bar. Feed and streams hide the tabs. Use Back to return. The iPhone Duo keeps its right-side navigation.
 
 A stream fills the Reflex window. The bottom toolbar contains Back and the display menu, including **Toggle Fullscreen**. If iPadOS has placed Reflex in a smaller window, use the [iPad window controls](https://support.apple.com/en-la/125309) to make it full screen. For a portrait desktop that keeps your Mac windows visible, enable [Match viewer resolution](viewer-resolution.md) before connecting.
 
@@ -26,7 +26,7 @@ Run the ReflexiOS scheme tests on both tablet simulators. `StreamInputTests` cov
 Use a live stream and a disposable document for these checks. Simulator input cannot reproduce the physical trackpad firmware or system gesture arbitration.
 
 1. Click text, type, hold Shift and click again. Verify selection and a single copy of each character. Use Command-A and the arrow keys. Confirm modifier release by typing a lowercase letter.
-2. Secondary-click, then drag across the desktop boundary. Release outside the picture and move back. Verify there is no held button. Repeat after zooming and after opening KeyDeck.
+2. Secondary-click, then drag across the desktop boundary. Release outside the picture and move back. Verify there is no held button. Repeat after zooming and after disconnecting the keyboard and opening KeyDeck.
 3. Scroll vertically and horizontally with two fingers on the hardware trackpad. Alternate between mouse and finger input without changing touch mode. Check for duplicate scrolling and unexpected keyboard presentation.
 4. Change windows while holding Shift or dragging. Return, click the stream and verify normal typing and pointer movement. Repeat after disconnecting the accessory.
-5. Resize the iPad window, then rotate and toggle KeyDeck. Check the desktop corners, the trackpad deck and the local controls. Verify that typing into a local field never affects the remote document.
+5. Resize the iPad window, then rotate. With KeyDeck open, attach the keyboard and verify that the deck closes. Disconnect and reopen it. Check the desktop corners, the trackpad deck and the local controls. Verify that typing into a local field never affects the remote document.

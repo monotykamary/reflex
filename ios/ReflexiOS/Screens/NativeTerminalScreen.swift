@@ -426,6 +426,7 @@ public struct NativeTerminalScreen: View {
 
     @StateObject private var controller = MobileTerminalController()
     @FocusState private var terminalFocused: Bool
+    @ObservedObject private var keyboard = HardwareKeyboardPresence.shared
     @State private var showKeyDeck = false
     @State private var showSwitcher = false
     @State private var toastText: String? = nil
@@ -541,6 +542,9 @@ public struct NativeTerminalScreen: View {
             keyDeck.frontmostApp = .claudeTerminal
             controller.attach(pane: agent.pane, store: store)
         }
+        .onChange(of: keyboard.attached) { _, attached in
+            if attached { showKeyDeck = false }
+        }
         .onChange(of: agent.pane) { _, newPane in
             showKeyDeck = false
             controller.attach(pane: newPane, store: store)
@@ -606,23 +610,25 @@ public struct NativeTerminalScreen: View {
             }
             .buttonStyle(.plain)
 
-            Button {
-                MeniscusHaptics.shared.keyTap()
-                withAnimation(Motion.pick(Motion.swap, reduce: reduce)) {
-                    showKeyDeck.toggle()
+            if !keyboard.attached {
+                Button {
+                    MeniscusHaptics.shared.keyTap()
+                    withAnimation(Motion.pick(Motion.swap, reduce: reduce)) {
+                        showKeyDeck.toggle()
+                    }
+                } label: {
+                    Image(systemName: showKeyDeck ? "keyboard.chevron.compact.down" : "keyboard")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(showKeyDeck ? Tone.working : fg.opacity(0.84))
+                        .frame(width: 36, height: 44)
+                        .background(
+                            (showKeyDeck ? Tone.working.opacity(0.16) : SwiftUI.Color.clear),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
                 }
-            } label: {
-                Image(systemName: showKeyDeck ? "keyboard.chevron.compact.down" : "keyboard")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(showKeyDeck ? Tone.working : fg.opacity(0.84))
-                    .frame(width: 36, height: 44)
-                    .background(
-                        (showKeyDeck ? Tone.working.opacity(0.16) : SwiftUI.Color.clear),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
+                .buttonStyle(Pressable())
+                .accessibilityLabel(showKeyDeck ? "Hide KeyDeck" : "Show KeyDeck")
             }
-            .buttonStyle(Pressable())
-            .accessibilityLabel(showKeyDeck ? "Hide KeyDeck" : "Show KeyDeck")
 
             Menu {
                 Menu("Theme") {
@@ -840,7 +846,7 @@ public struct NativeTerminalScreen: View {
             if let url = controller.urlAt(point: location) {
                 MeniscusHaptics.shared.keyTap()
                 UIApplication.shared.open(url)
-            } else if !showKeyDeck && controller.isEditor(at: location) {
+            } else if !keyboard.attached && !showKeyDeck && controller.isEditor(at: location) {
                 withAnimation(Motion.pick(Motion.enter, reduce: reduce)) { showKeyDeck = true }
             }
         }

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.Typeface
+import android.hardware.input.InputManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.*
@@ -43,6 +44,7 @@ class MainActivity : FragmentActivity() {
     private val prefs by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
     private val origin get() = prefs.getString("origin", null)
     private var keyFeedback: WebMessagePort? = null
+    private val keyboards by lazy { HardwareKeyboard(getSystemService(InputManager::class.java)) }
     private var hostedPage: WebView? = null
     private lateinit var web: WebView
     private lateinit var composeView: ComposeView
@@ -123,6 +125,7 @@ class MainActivity : FragmentActivity() {
         }
         root.addView(web, MATCH_PARENT, MATCH_PARENT)
         setupWebView()
+        keyboards.start()
 
         composeView = ComposeView(this).apply {
             setContent {
@@ -153,14 +156,18 @@ class MainActivity : FragmentActivity() {
                         onPickImageForUpload = { callback -> launchImageUploadPicker(callback) },
                         onSwitchToLegacyWebView = { setLegacyWebView(true) },
                         webChromeClient = { createDesktopWebChromeClient() },
+                        hasHardwareKeyboard = { keyboards.attached },
+                        onPageCreated = keyboards::bind,
                         onPageReady = { page ->
                             if (trusted(Uri.parse(page.url.orEmpty()))) {
+                                keyboards.pageReady(page)
                                 hostedPage = page
                                 connectKeyFeedback(page)
                                 origin?.let { feedPlayer.connect(page, it) }
                             }
                         },
                         onPageClosed = { page ->
+                            keyboards.unbind(page)
                             if (hostedPage === page) {
                                 hostedPage = null
                                 closeKeyFeedback()
@@ -423,6 +430,7 @@ class MainActivity : FragmentActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 if (!trusted(Uri.parse(url))) return
                 CookieManager.getInstance().flush()
+                keyboards.pageReady(view)
                 view.evaluateJavascript(phoneSettings, null)
                 connectKeyFeedback(view)
                 origin?.let { feedPlayer.connect(view, it) }
@@ -531,6 +539,7 @@ class MainActivity : FragmentActivity() {
         welcome?.let { root.removeView(it) }
         welcome = null
         web.visibility = View.VISIBLE
+        keyboards.bind(web, host)
         web.loadUrl(if (intent.action == AlertService.OPEN_FEED) "$host/#feed" else "$host/")
         intent.action = null
         if (prefs.getBoolean("alerts", false) && getSystemService(NotificationManager::class.java).areNotificationsEnabled())
@@ -932,9 +941,14 @@ class MainActivity : FragmentActivity() {
         if (hasFocus && ::fullscreen.isInitialized) fullscreen.restoreImmersive()
     }
 
-    override fun onResume() { super.onResume(); refresh.run() }
+    override fun onResume() {
+        super.onResume()
+        keyboards.refresh()
+        refresh.run()
+    }
     override fun onPause() { feedPlayer.pause(); handler.removeCallbacks(refresh); super.onPause() }
     override fun onDestroy() {
+        keyboards.stop()
         coreBridge.close()
         feedPlayer.disconnect()
         fullscreen.exit()

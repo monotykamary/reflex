@@ -92,7 +92,7 @@ public struct RemoteHotbarView: View {
                         VStack(spacing: 6) {
                             HStack(spacing: 6) {
                                 capsuleOneSystemDisplay
-                                capsuleThreeInputReflex
+                                if !remote.hardwareKeyboardAttached { capsuleThreeInputReflex }
                             }
                             capsuleTwoScrollableActions
                         }
@@ -100,7 +100,7 @@ public struct RemoteHotbarView: View {
                         HStack(spacing: MeniscusMetrics.capsuleGapDuo) {
                             capsuleOneSystemDisplay
                             capsuleTwoScrollableActions
-                            capsuleThreeInputReflex
+                            if !remote.hardwareKeyboardAttached { capsuleThreeInputReflex }
                         }
                     }
                 }

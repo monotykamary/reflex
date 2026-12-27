@@ -1,6 +1,27 @@
+import Combine
+import GameController
 import ReflexShared
 import SwiftUI
 import WebKit
+
+/// Tracks keyboards across reconnects and app suspension without changing the WebView URL.
+@MainActor
+final class HardwareKeyboardPresence: ObservableObject {
+    static let shared = HardwareKeyboardPresence()
+    @Published private(set) var attached = GCKeyboard.coalesced != nil
+    private var notifications: AnyCancellable?
+
+    private init() {
+        let center = NotificationCenter.default
+        notifications = center.publisher(for: .GCKeyboardDidConnect)
+            .merge(with: center.publisher(for: .GCKeyboardDidDisconnect),
+                   center.publisher(for: UIApplication.didBecomeActiveNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.attached = GCKeyboard.coalesced != nil
+            }
+    }
+}
 
 enum PairedRoute: Equatable {
     case feed, desktops, terminal(String), new(String?)
@@ -165,10 +186,27 @@ private struct PairedWebView: UIViewRepresentable {
         var parent: PairedWebView
         private var timeout: Task<Void, Never>?
         private var stopped = false
+        private var keyboardSubscription: AnyCancellable?
         private var presentation = DesktopPresentation.closed
         init(_ parent: PairedWebView) { self.parent = parent }
 
+        private func syncKeyboard(_ web: WKWebView, attached: Bool) {
+            guard !stopped, paired(web.url) else { return }
+            web.evaluateJavaScript("window.reflexHardwareKeyboard = \(attached); window.reflexSetHardwareKeyboard?.(\(attached))")
+        }
+
         func start(_ web: WKWebView) {
+            // The initial value must be available before the page mounts its keyboard.
+            // Keep it current for subsequent navigations as well as the loaded page.
+            keyboardSubscription = HardwareKeyboardPresence.shared.$attached.sink { [weak self, weak web] attached in
+                guard let self, let web else { return }
+                let scripts = web.configuration.userContentController
+                scripts.removeAllUserScripts()
+                scripts.addUserScript(WKUserScript(
+                    source: "window.reflexHardwareKeyboard = \(attached)",
+                    injectionTime: .atDocumentStart, forMainFrameOnly: true))
+                self.syncKeyboard(web, attached: attached)
+            }
             timeout = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
                 self?.fail()
@@ -192,6 +230,7 @@ private struct PairedWebView: UIViewRepresentable {
 
         func stop() {
             stopped = true
+            keyboardSubscription?.cancel()
             timeout?.cancel()
         }
 
@@ -259,6 +298,7 @@ private struct PairedWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            syncKeyboard(webView, attached: HardwareKeyboardPresence.shared.attached)
             if parent.classic { timeout?.cancel() }
         }
 

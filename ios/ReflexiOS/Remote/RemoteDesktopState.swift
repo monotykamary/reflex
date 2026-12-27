@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import LocalAuthentication
 import ReflexShared
@@ -70,7 +71,12 @@ public final class RemoteDesktopState: ObservableObject {
     @Published public var leftHandedControls: Bool = false
     @Published public var overlayControls: Bool = false
 
-    @Published public var showKeyboard: Bool = false
+    @Published private(set) var hardwareKeyboardAttached = false
+    @Published private var keyDeckVisible = false
+    public var showKeyboard: Bool {
+        get { keyDeckVisible && !hardwareKeyboardAttached }
+        set { keyDeckVisible = newValue && !hardwareKeyboardAttached }
+    }
     @Published public var isHotbarCollapsed: Bool = false
     @Published public var isDragLocked: Bool = false
     @Published public var zoomScale: CGFloat = 1.0
@@ -113,10 +119,15 @@ public final class RemoteDesktopState: ObservableObject {
     public var jsEvaluator: ((String) -> Void)?
 
     private var toastTask: Task<Void, Never>?
+    private var keyboardSubscription: AnyCancellable?
 
     public init(desktop: DesktopInfo, streamURL: URL? = nil) {
         self.desktop = desktop
         self.streamURL = streamURL
+        keyboardSubscription = HardwareKeyboardPresence.shared.$attached.sink { [weak self] attached in
+            self?.hardwareKeyboardAttached = attached
+            if attached { self?.showKeyboard = false }
+        }
     }
 
     public func showToast(_ message: String) {

@@ -287,7 +287,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   const finePointerMq = matchMedia('(pointer: fine) and (hover: hover)')
   // Match the side-by-side Feed layout. Keep video chrome dark, but theme
   // discussion content whenever it has its own opaque column.
-  const splitFeed = matchMedia('(orientation: landscape) and (min-width: 568px) and (max-height: 740px)')
+  const splitFeed = matchMedia('(orientation: landscape) and (min-width: 568px) and (max-height: 740px), (orientation: landscape) and (min-width: 900px) and (max-height: 820px) and (any-pointer: coarse)')
   splitFeed.addEventListener('change', () => {
     document.querySelectorAll('.reel.cinema').forEach(reel => reel.classList.toggle('adaptive', splitFeed.matches))
   })
@@ -4488,6 +4488,13 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       .join('')
   }
 
+  function focusHardwareTerminal() {
+    const input = $('termMount')?.querySelector('textarea')
+    if (!input || !openPane || !window.reflexHardwareKeyboard) return
+    input.inputMode = 'none'
+    input.focus({preventScroll: true})
+  }
+
   function renderSessionDock() {
     const dock = $('sdock')
     // Keep xterm editable for physical keyboards but suppress its native IME
@@ -4497,12 +4504,16 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (oskOpen) {
         input.inputMode = 'none'
         if (document.activeElement === input) input.blur()
+      } else if (window.reflexHardwareKeyboard) {
+        input.inputMode = 'none'
       } else if (input.inputMode === 'none') {
         input.removeAttribute('inputmode')
       }
     }
     const barBtn = $('sKbdBtn')
     const menuBtn = $('sKbdToggle')
+    if (barBtn) barBtn.hidden = !!window.reflexHardwareKeyboard
+    if (menuBtn) menuBtn.hidden = !!window.reflexHardwareKeyboard
     oskCtrl?.destroy()
     oskCtrl = null
 
@@ -4550,6 +4561,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function setOskOpen(open, opts: {fromPop?: boolean} = {}) {
+    if (open && window.reflexHardwareKeyboard) return focusHardwareTerminal()
     oskOpen = !!open
     if (!oskOpen) hideDialog($('kbdSheet'))
     renderSessionDock()
@@ -4612,6 +4624,15 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   let streamFrame: HTMLIFrameElement | null = null
+  window.reflexSetHardwareKeyboard = connected => {
+    window.reflexHardwareKeyboard = connected
+    streamFrame?.contentWindow?.reflexSetHardwareKeyboard?.(connected)
+    if (!openPane) return
+    if (connected && oskOpen) setOskOpen(false)
+    else renderSessionDock()
+    if (connected) focusHardwareTerminal()
+    else $('termMount')?.querySelector('textarea')?.blur()
+  }
   let exited = false
   function hostEvent(event: 'ready' | 'state' | 'exit' | 'created', pane?: string) {
     if (!host || exited) return
@@ -4632,6 +4653,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         closeStream()
         toast('Could not load the desktop viewer', {bad: true})
         return
+      }
+      if (typeof window.reflexHardwareKeyboard === 'boolean') {
+        frame.contentWindow?.reflexSetHardwareKeyboard?.(window.reflexHardwareKeyboard)
       }
       // The native host expands the scene before the iframe finishes loading.
       if (window.webkit?.messageHandlers?.reflexNative) frame.contentWindow?.__reflexNativeFullscreen?.(true, false)
@@ -4724,6 +4748,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     syncNavHistory()
     const ctrl = ensureTerminalController()
     ctrl.open(pane)
+    focusHardwareTerminal()
     renderSizePill()
     reportTerminalPane(pane)
     setTimeout(() => ctrl.refit(), 280)

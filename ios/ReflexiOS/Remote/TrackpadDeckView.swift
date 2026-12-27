@@ -75,7 +75,7 @@ public struct TrackpadDeckView: View {
             ZStack {
                 HStack(spacing: 8) {
                     HStack(spacing: 4) {
-                        dockCircle("keyboard", action: onShowKeyboard)
+                        if !remote.hardwareKeyboardAttached { dockCircle("keyboard", action: onShowKeyboard) }
                         dockCircle("gearshape", action: onOpenSettings)
                         Button(action: onOpenPeekAgent) {
                             AgentBead(status: blockedAgentCount > 0 ? "blocked" : "working", size: 9)
@@ -139,7 +139,7 @@ public struct TrackpadDeckView: View {
             ZStack {
                 HStack {
                     HStack(spacing: 6) {
-                        dockCircle("keyboard", action: onShowKeyboard)
+                        if !remote.hardwareKeyboardAttached { dockCircle("keyboard", action: onShowKeyboard) }
                         dockCircle("terminal", action: onOpenPeekAgent)
                         dockCircle("gearshape", action: onOpenSettings)
                     }
@@ -203,9 +203,9 @@ public struct TrackpadDeckView: View {
                 if remote.leftHandedControls {
                     portraitMicCornerButton
                     Spacer()
-                    portraitKeyboardCornerButton
+                    if !remote.hardwareKeyboardAttached { portraitKeyboardCornerButton }
                 } else {
-                    portraitKeyboardCornerButton
+                    if !remote.hardwareKeyboardAttached { portraitKeyboardCornerButton }
                     Spacer()
                     portraitMicCornerButton
                 }
