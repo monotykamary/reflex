@@ -292,10 +292,20 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
     let start = Instant::now();
     if path.ends_with("/ping") {
         let r=gate::decide(json!({"state":"ready","questions":{"ready":{"type":"choice","instructions":"Choose yes","criteria":{"yes":"ready","no":"not ready"}}}})).await?;
+        // jev-fabric can return an error result inside a successful serve frame.
+        // Never expose provider bodies or free-form error text to API clients.
+        if let Some(status) = r["httpStatus"].as_u64().filter(|n| (300..600).contains(n)) {
+            anyhow::bail!("Decision provider returned HTTP {status}.");
+        }
         ensure!(
-            r["answers"]["ready"]["choice"] == "yes",
-            "decision provider unavailable"
+            r["status"] != "error" && r["error"].is_null(),
+            "jev-fabric could not interpret the provider response."
         );
+        match r["answers"]["ready"]["choice"].as_str() {
+            Some("yes") => {}
+            Some("no") => anyhow::bail!("The model answered ‘no’ to the readiness check."),
+            _ => anyhow::bail!("The provider response lacked a valid readiness answer."),
+        }
         return Ok(json!({"ok":true,"ms":start.elapsed().as_millis()}));
     }
     let target = text(b, "machine");

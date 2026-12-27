@@ -253,6 +253,9 @@ final class Onboarding: ObservableObject {
     static func plain(_ error: String?, provider: String = Settings.shared.jevProvider) -> String {
         let name = providerName(provider)
         let e = (error ?? "").lowercased()
+        if e.contains("http 401") || e.contains("http 403") {
+            return "\(error ?? "") Check your \(name) key and model access."
+        }
         if e.contains("missing provider key") || e.contains("credential") || e.contains("api key") || e.contains("api_key") || e.contains("401") || e.contains("403") || e.contains("unauthorized") {
             return "No \(name) key yet — paste your API key below."
         }

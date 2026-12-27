@@ -151,7 +151,7 @@ struct RoutingPane: View {
             refreshKeyFlags()
             syncCmdDraft()
             if hasCredentialCommand { cmdExpanded = true }
-            if onboarding.ping == .idle { onboarding.test() }
+            if !onboarding.ping.isOK && onboarding.ping != .testing { onboarding.test() }
             onboarding.refresh()
             onboarding.askLatest()
             onboarding.refreshGateHooks()
@@ -317,7 +317,7 @@ struct RoutingPane: View {
         case .idle: return currentProvider.name
         case .testing: return "Asking \(currentProvider.name)…"
         case .ok: return "Answering via \(currentProvider.name)"
-        case .failed: return "\(currentProvider.name) isn't answering"
+        case .failed: return "\(currentProvider.name) check failed"
         }
     }
 
@@ -341,7 +341,7 @@ struct RoutingPane: View {
         case .idle: return ("Not tested", nil, .secondary)
         case .testing: return ("Testing…", "sparkle", Tone.route)
         case .ok(let ms): return ("\(ms) ms", "checkmark.circle.fill", Tone.done)
-        case .failed: return ("Offline", "exclamationmark.circle.fill", Tone.blocked)
+        case .failed: return ("Test failed", "exclamationmark.circle.fill", Tone.blocked)
         }
     }
 

@@ -275,6 +275,7 @@ async fn desktop_starts_before_keychain_and_decisions_resume() -> Result<()> {
         r#"#!/bin/sh
 read -r line
 test "$GEMINI_API_KEY" = "fixture-key" || exit 1
+if test -f "$HOME/reply"; then exec cat "$HOME/reply"; fi
 echo '{"id":1,"ok":true,"result":{"answers":{"ready":{"choice":"yes"}}}}'
 "#,
     )?;
@@ -334,6 +335,31 @@ echo '{"id":1,"ok":true,"result":{"answers":{"ready":{"choice":"yes"}}}}'
     for response in [pending.await??, ping().await?] {
         let result: Value = response.json().await?;
         assert_eq!(result["ok"], true, "{result}");
+    }
+    for (reply, expected) in [
+        (
+            json!({"status":"error","httpStatus":429,"error":{"message":"private"},"raw":"private"}),
+            "HTTP 429",
+        ),
+        (
+            json!({"status":"error","httpStatus":200}),
+            "could not interpret",
+        ),
+        (json!({"answers":{}}), "lacked a valid readiness answer"),
+        (
+            json!({"answers":{"ready":{"choice":"no"}}}),
+            "answered ‘no’",
+        ),
+    ] {
+        let frame = json!({"id":1,"ok":true,"result":reply});
+        std::fs::write(root.join("reply"), format!("{frame}\n"))?;
+        let result: Value = ping().await?.json().await?;
+        assert_eq!(result["ok"], false);
+        assert!(
+            result["error"].as_str().unwrap().contains(expected),
+            "{result}"
+        );
+        assert!(!result.to_string().contains("private"));
     }
     Ok(())
 }
