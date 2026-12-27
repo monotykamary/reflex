@@ -56,6 +56,17 @@ final class ReflexiOSTests: XCTestCase {
         XCTAssertTrue(url.query?.contains("reflexHost=palette") == true)
     }
 
+    @MainActor
+    func testDesktopIndicatorsReturnWhenStreamCloses() {
+        let scroll = UIScrollView()
+        for mode in [DesktopPresentation.fullscreen, .inline, .closed] {
+            mode.updateIndicators(on: scroll)
+            XCTAssertEqual(scroll.showsVerticalScrollIndicator, mode == .closed)
+            XCTAssertEqual(scroll.showsHorizontalScrollIndicator, mode == .closed)
+            XCTAssertTrue(scroll.isScrollEnabled)
+        }
+    }
+
     func testStreamPreservesManualFullscreenChoiceUntilClosed() {
         var state = DesktopPresentation.closed
         state.toggleFullscreen()

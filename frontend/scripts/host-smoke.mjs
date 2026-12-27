@@ -141,11 +141,30 @@ export async function verifyNativeSurfaces(browser) {
   assert.deepEqual(widths, [920, 920, 920])
   assert.equal(await page.getByText('Share this phone').getAttribute('href'), 'reflex-app://phone')
   await page.evaluate(() => window.reflexSetHardwareKeyboard(true))
+  // Reproduce a long list of desktops underneath the fixed stream.
+  const oldOverflow = await page.evaluate(() => {
+    document.querySelector('#shell').style.minHeight = '2500px'
+    return getComputedStyle(document.documentElement).overflowY
+  })
   await page.locator('[data-stream="mini"]').click()
   const overlay = page.frameLocator('#desktopViewer')
   await overlay.locator('#rx-hotbar').waitFor()
   assert.equal((await events()).at(-1).streaming, true)
   const surface = overlay.locator('#surface')
+  assert.deepEqual(await page.evaluate(() => {
+    const root = getComputedStyle(document.documentElement)
+    return [root.overflowY, root.scrollbarGutter, root.overscrollBehaviorY]
+  }), ['hidden', 'auto', 'none'])
+  await surface.evaluate(el => {
+    el.style.cssText = 'position:fixed;inset:0'
+    el.addEventListener('wheel', e => { window.remoteWheel = [e.deltaX, e.deltaY] })
+  })
+  await page.mouse.move(500, 300)
+  await page.mouse.wheel(24, 120)
+  await page.waitForFunction(() => document.querySelector('#desktopViewer').contentWindow.remoteWheel)
+  assert.deepEqual(await surface.evaluate(() => [window.remoteWheel, window.scrollY,
+    getComputedStyle(document.documentElement).overscrollBehaviorY]), [[24, 120], 0, 'none'])
+  assert.equal(await page.evaluate(() => scrollY), 0)
   await surface.evaluate(() => window.__reflexOverlayApi.openKeyDeck())
   assert.equal(await surface.evaluate(() => window.__reflexOverlayApi.getState().keyDeckOpen), false)
   assert.equal(await overlay.locator('#rx-cam-toast').textContent(), 'Hardware keyboard connected')
@@ -156,6 +175,8 @@ export async function verifyNativeSurfaces(browser) {
   await overlay.locator('#rx-popover.open').waitFor({state: 'detached'})
   await back()
   assert.equal((await events()).at(-1).streaming, false)
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY), oldOverflow)
+  await page.evaluate(() => { document.querySelector('#shell').style.minHeight = '' })
   // A WebKit-hosted stream starts edge to edge without HTML fullscreen.
   await page.evaluate(() => { window.webkit.messageHandlers.reflexNative = {postMessage() {}} })
   await page.locator('[data-stream-ro="mini"]').click()

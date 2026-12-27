@@ -7120,6 +7120,15 @@ button.reel-opt:hover {
 :root[data-reflex-host="desktops"] #shell {
   padding-bottom: 18px;
 }
+/* A fixed stream covers the list but wheel momentum can still reach its
+   scrollport. Release the lock automatically when the iframe is removed. */
+html:has(> body > #desktopViewer),
+body:has(> #desktopViewer) {
+  overflow: hidden;
+  overscroll-behavior: none;
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
 :root[data-reflex-host="desktops"] #desktopViewer {
   position: fixed;
   inset: 0;

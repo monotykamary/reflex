@@ -64,6 +64,15 @@
   // Inject clean fullscreen & embedded #tools styles.
   const style = document.createElement('style')
   style.textContent = `
+    /* Contain trackpad momentum at the viewer, including the letterbox.
+       Leave remote wheel events and the nested controls' scrolling alone. */
+    html, body {
+      overflow: hidden;
+      overscroll-behavior: none;
+      scrollbar-width: none;
+      scrollbar-gutter: auto;
+    }
+    html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; }
     /* Never leak browser text-selection cursor or text highlight on the remote desktop canvas */
     html, body, #surface, #pad, #screen {
       user-select: none !important;

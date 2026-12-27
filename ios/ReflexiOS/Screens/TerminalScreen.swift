@@ -50,6 +50,14 @@ enum DesktopPresentation: Equatable {
         guard self != .closed else { return }
         self = self == .fullscreen ? .inline : .fullscreen
     }
+
+    @MainActor
+    func updateIndicators(on scrollView: UIScrollView) {
+        // Hide only the host indicators. WebKit still needs its scroll gesture
+        // recognizers to deliver trackpad wheel events to the remote desktop.
+        scrollView.showsHorizontalScrollIndicator = self == .closed
+        scrollView.showsVerticalScrollIndicator = self == .closed
+    }
 }
 
 /// Live surfaces share the paired Mac’s website data and a session-only cookie.
@@ -350,6 +358,9 @@ private struct PairedWebView: UIViewRepresentable {
                 }
                 if parent.route == .desktops {
                     presentation.setStreaming(payload["streaming"] as? Bool == true)
+                    if let web = message.webView {
+                        presentation.updateIndicators(on: web.scrollView)
+                    }
                     parent.onPresentation(presentation)
                 }
             case "exit": parent.onExit()
