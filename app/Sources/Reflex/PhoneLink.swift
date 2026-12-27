@@ -97,7 +97,9 @@ final class PhoneScreens {
             case "type":
                 if let slash = pane.firstIndex(of: "/") { onActivity?(String(pane[..<slash])) }
                 try await v.open(active: true)
-                v.type(p["text"] as? String ?? "")
+                guard v.type(p["text"] as? String ?? "") else {
+                    return ["ok": false, "error": "terminal input channel closed"]
+                }
                 return ["ok": true]
             case "control":
                 let take = (p["take"] as? Bool) == true
@@ -226,13 +228,16 @@ final class PhoneViewer: TerminalDelegate {
     }
 
     private func refreshObserver(cols: Int, rows: Int) {
+        // A resize can race an upgrade to a writable channel. Never let a
+        // late observer replace the stream that the next keystroke uses.
+        guard let previous = stream, opening == nil else { return }
         let pane = pane
         let c = max(20, cols), r = max(5, rows)
         Task { @MainActor [weak self] in
-            guard let self, !self.sized else { return }
+            guard let self, self.stream === previous, self.opening == nil, !self.sized else { return }
             guard let s = try? await CoreLink.shared.attach(pane, cols: c, rows: r, history: 500, observe: true) else { return }
-            guard !self.sized else { return s.close() }
-            self.stream?.close()
+            guard self.stream === previous, self.opening == nil, !self.sized else { return s.close() }
+            previous.close()
             self.term = Terminal(delegate: self, options: TerminalOptions(cols: c, rows: r, scrollback: 2000))
             self.stream = s
             self.active = false
@@ -256,12 +261,14 @@ final class PhoneViewer: TerminalDelegate {
         asked = nil
     }
 
-    func type(_ text: String) {
+    func type(_ text: String) -> Bool {
+        guard active, let stream else { return false }
         if !sized {
             sized = true
             gen += 1
         }
-        stream?.write(Data(text.utf8))
+        stream.write(Data(text.utf8))
+        return true
     }
 
     var cols: Int { term.cols }

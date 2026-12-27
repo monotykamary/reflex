@@ -2,6 +2,7 @@ export type Agent = {
   pane: string
   parent?: string | null
   seq: number
+  createdAtMs?: number
   title: string
   label: string
   harness: string

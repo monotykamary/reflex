@@ -381,7 +381,7 @@ test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (
     drag(pill, 0, -32)
     expect(doc.body.classList.contains('reflex-hotbar-collapsed')).toBe(false)
 
-    // Display presets should change the canvas without adding floating controls.
+    // Zoom the same surface that maps pointer coordinates, including the canvas.
     function chooseDisplayPreset(label: string) {
       api.openPopover('displays')
       const preset = Array.from(doc.querySelectorAll('#rx-popover button')).find(
@@ -390,11 +390,14 @@ test('Desktop Remote Overlay mounts 3-capsule hotbar without fake phone chrome (
       asEl(preset ?? null).click()
     }
     const screen = asEl(doc.getElementById('screen'))
+    const surface = asEl(doc.getElementById('surface'))
     chooseDisplayPreset('Zoom 2.5×')
-    expect(screen.style.transform).toContain('scale(2.500)')
+    expect(surface.style.scale).toBe('2.5')
+    expect(screen.style.transform).toBe('')
     expect(doc.querySelector('#rx-zoom-bar, [role="slider"][aria-label="Zoom level"]')).toBeNull()
     chooseDisplayPreset('Zoom 100% Fit')
-    expect(screen.style.transform).toBe('')
+    expect(surface.style.scale).toBe('')
+    expect(surface.style.translate).toBe('')
 
     // 350ms Long-Press Drag-Lock pill & luminous perimeter outline
     const mouseEvents: string[] = []

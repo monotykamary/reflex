@@ -77,9 +77,19 @@ export async function verifyNativeSurfaces(browser) {
   await enter('feed')
   await page.waitForSelector('[data-reel-id="second"]')
   assert.equal(await page.locator('#feedStage').evaluate(node => node.clientHeight), 844)
-  for (const [width, height] of [[440, 956], [756, 1158], [1158, 756], [390, 844]]) {
+  for (const [width, height] of [[440, 956], [756, 1158], [1158, 756], [1366, 1024], [390, 844]]) {
     await page.setViewportSize({width, height})
     await page.waitForFunction(h => document.querySelector('#feedStage').clientHeight === h, height)
+    if (width > height) {
+      for (const pointerType of ['mouse', 'touch']) {
+        await page.evaluate(type => document.dispatchEvent(new PointerEvent('pointermove', {pointerType: type})), pointerType)
+        await page.waitForFunction(() => document.documentElement.classList.contains('split-feed'))
+        assert.deepEqual(await page.locator('#feedStage').evaluate(stage => {
+          const r = stage.getBoundingClientRect()
+          return [r.left, r.right, getComputedStyle(stage).boxShadow, document.querySelector('.feed-desk-nav').offsetWidth]
+        }), [0, width, 'none', 0])
+      }
+    }
     await page.evaluate(() => document.documentElement.style.setProperty('--vvh', '710px'))
     const layout = await page.locator('[data-feed-back]').evaluate(button => {
       const rect = button.getBoundingClientRect()

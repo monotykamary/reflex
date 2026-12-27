@@ -1708,8 +1708,6 @@
   let trackpadDeckOpen = false
   let macMicLive = false
   let zoomScale = 1.0
-  let zoomPanX = 0
-  let zoomPanY = 0
   let agentState = {
     status: 'idle' as 'working' | 'blocked' | 'done' | 'idle',
     blockedCount: 0,
@@ -1779,28 +1777,11 @@
   })
   document.body.appendChild(micBanner)
 
-  function applyZoomTransform() {
-    const screen = document.getElementById('screen') || document.getElementById('surface')
-    if (screen) {
-      if (zoomScale <= 1.01) {
-        screen.style.transform = ''
-        screen.style.transformOrigin = ''
-      } else {
-        screen.style.transformOrigin = 'center center'
-        screen.style.transform = `translate3d(${zoomPanX}px, ${zoomPanY}px, 0) scale(${zoomScale.toFixed(3)})`
-      }
-    }
-  }
-
   function setZoom(next: number) {
     const clamped = Math.max(1.0, Math.min(4.0, next))
     zoomScale = Number(clamped.toFixed(2))
-    if (zoomScale <= 1.02) {
-      zoomScale = 1.0
-      zoomPanX = 0
-      zoomPanY = 0
-    }
-    applyZoomTransform()
+    if (zoomScale <= 1.02) zoomScale = 1
+    fitDeck()
   }
 
   const popoverEl = document.createElement('div')
@@ -2177,10 +2158,15 @@
     if (!surface) return
     const deck = holdBarOpen ? keydeckHost : trackpadDeckOpen ? trackpadDeck : null
     const available = Math.max(1, window.innerHeight - (deck?.offsetHeight || 0))
-    const scale = Math.min(1, available / Math.max(1, surface.offsetHeight))
-    surface.style.scale = deck ? String(scale) : ''
-    surface.style.translate = deck ? ((1 - scale) * surface.offsetWidth / 2) + 'px ' +
-      ((available - scale * surface.offsetHeight) / 2 - surface.offsetTop) + 'px' : ''
+    // Voxl maps hardware input through the surface rectangle. Scale that same
+    // box, including the video stripes and touch pointer, never just the canvas.
+    const fit = deck ? Math.min(1, available / Math.max(1, surface.offsetHeight)) : 1
+    const scale = fit * zoomScale
+    surface.style.scale = scale === 1 ? '' : String(scale)
+    // Percentage translation uses the fractional CSS box, unlike offsetWidth.
+    const center = (1 - scale) * 50 + '%'
+    const y = deck ? `calc(${available / 2 - surface.offsetTop}px - ${scale * 50}%)` : center
+    surface.style.translate = deck || scale !== 1 ? `${center} ${y}` : ''
   }
   if (typeof ResizeObserver !== 'undefined') {
     const observer = new ResizeObserver(fitDeck)
@@ -2281,6 +2267,13 @@
   // Voxl listens to PointerEvents and maps client coordinates through the rendered surface.
   let cursorX = 0.5
   let cursorY = 0.5
+  function absolutePoint(el: HTMLElement, e: MouseEvent) {
+    const rect = el.getBoundingClientRect()
+    if (!rect.width || !rect.height) return false
+    cursorX = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
+    cursorY = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))
+    return true
+  }
   function cursorPoint(dx = 0, dy = 0) {
     const rect = document.getElementById('surface')!.getBoundingClientRect()
     cursorX = Math.min(1, Math.max(0, cursorX + dx / Math.max(1, rect.width)))
@@ -2545,7 +2538,7 @@
         padHalo.style.left = `${e.clientX - r.left}px`
         padHalo.style.top = `${e.clientY - r.top}px`
       }
-      const moved = accelDelta(rawDx, rawDy, now - rec.t)
+      const elapsed = now - rec.t
       rec.x = e.clientX
       rec.y = e.clientY
       rec.t = now
@@ -2560,7 +2553,14 @@
         }
         return
       }
-      if (isDedicatedPad && padPointers.size === 1) dispatchRemotePointer('pointermove', moved.dx, moved.dy)
+      if (isDedicatedPad && padPointers.size === 1) {
+        if (e.pointerType === 'mouse') {
+          if (absolutePoint(el, e)) dispatchRemotePointer('pointermove')
+        } else {
+          const moved = accelDelta(rawDx, rawDy, elapsed)
+          dispatchRemotePointer('pointermove', moved.dx, moved.dy)
+        }
+      }
     })
 
     const onPadEnd = (e: PointerEvent) => {
@@ -2589,6 +2589,7 @@
           releaseDragLock()
         }
       } else if (isDedicatedPad && dist <= 10 && padPointers.size === 0) {
+        if (e.pointerType === 'mouse' && !absolutePoint(el, e)) return
         dispatchRemotePointer('pointerdown')
         dispatchRemotePointer('pointerup')
       }
@@ -2600,7 +2601,26 @@
 
   if (tpWell) attachDragAndTrackpad(tpWell, true)
   const surfaceForTrackpad = document.getElementById('surface')
-  if (surfaceForTrackpad) attachDragAndTrackpad(surfaceForTrackpad, false)
+  if (surfaceForTrackpad) {
+    attachDragAndTrackpad(surfaceForTrackpad, false)
+    // Voxl already routes mouse events on the image absolutely, even in
+    // trackpad mode. Keep the deck in sync without sending duplicate input.
+    const rememberMouse = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.pointerId !== -2) absolutePoint(surfaceForTrackpad, e)
+    }
+    for (const type of ['pointermove', 'pointerdown', 'pointerup'] as const) {
+      surfaceForTrackpad.addEventListener(type, rememberMouse, {passive: true})
+    }
+    // A fast movement can jump directly from mid-screen into a black bar.
+    // Voxl's #pad only handles fingers. Project mouse hover onto the nearest
+    // desktop edge, leaving presses outside the image and overlay controls alone.
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'mouse' || e.pointerId === -2 || e.buttons) return
+      if (e.target !== document.body && e.target !== document.documentElement &&
+          e.target !== document.getElementById('pad')) return
+      if (absolutePoint(surfaceForTrackpad, e)) dispatchRemotePointer('pointermove')
+    }, {capture: true, passive: true})
+  }
 
   hotbarEl.addEventListener('click', (e) => {
     e.stopPropagation()

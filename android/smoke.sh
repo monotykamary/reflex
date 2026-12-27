@@ -144,8 +144,17 @@ grep -q 'Cannot reach your Mac' captures/agents.xml
 tap settings Dark
 grep -q 'class="android.widget.Switch"' captures/settings.xml
 adb shell run-as dev.reflex.phone cat shared_prefs/phone.xml | grep -q 'name="pref_appearance">dark<'
+# The settings root is replaced by Feed, but the navigation root should
+# survive both the full-screen WebView and the switch back to Settings.
+react_roots() {
+    adb shell dumpsys activity top | sed -n 's/.*ReactRootView{\([[:xdigit:]]*\) .*/\1/p'
+}
+react_roots > captures/settings-roots.txt
 tap dark Feed
+react_roots > captures/feed-roots.txt
 tap feed Back
+react_roots > captures/returned-roots.txt
+grep -Fxf captures/settings-roots.txt captures/feed-roots.txt | grep -Fxf captures/returned-roots.txt
 if grep -Eq '(content-desc|text)="(Agents|Feed|Desktops|Profiles|Settings)"' captures/feed.xml; then
     echo "Bottom tabs remained visible in Feed" >&2
     exit 1

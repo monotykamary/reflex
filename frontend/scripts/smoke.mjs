@@ -194,8 +194,9 @@ try {
     localStorage.setItem('reflex.token', 'stale')
     localStorage.setItem('reflex.fs', '11')
     window.paneEvents = []
-    window.webkit = {messageHandlers: {reflexTerminal: {postMessage: data => window.paneEvents.push(data.pane)}}}
-    window.ReflexTerminal = {postMessage: data => window.paneEvents.push(JSON.parse(data).pane)}
+    window.focusRequests = 0
+    window.webkit = {messageHandlers: {reflexTerminal: {postMessage: data => data.event === 'terminalFocus' ? window.focusRequests++ : window.paneEvents.push(data.pane)}}}
+    window.ReflexTerminal = {postMessage: data => { if ('pane' in JSON.parse(data)) window.paneEvents.push(JSON.parse(data).pane) }}
   })
   const previewPane = 'work/%7 #demo+π'
   const prefs = encodeURIComponent(JSON.stringify({theme: 'GitHub Light', stream: 'bytes', font: 15, observer: false, scale: 'tall', flicks: false, uppercase: false}))
@@ -223,6 +224,43 @@ try {
   await page.locator('#sKbdBtn').click()
   await page.waitForSelector('.rkbd[data-variant="clamshell"] .main:text-is("a")')
   await page.locator('#sKbdBtn').click()
+  // A Mac can own the grid while the tablet takes keyboard input. Guard
+  // the sidebar editor, then recover focus by tapping anywhere on the screen.
+  const hasTerminalFocus = () => document.activeElement === document.querySelector('#termMount textarea')
+  await page.evaluate(() => {
+    document.activeElement.blur()
+    window.reflexTerminalFocusAllowed = false
+    window.reflexSetHardwareKeyboard(true)
+  })
+  assert.equal(await page.evaluate(() => window.reflexFocusHardwareTerminal()), false)
+  const stage = await page.locator('#termStage').boundingBox()
+  await page.mouse.click(stage.x + 40, stage.y + 42)
+  await page.waitForFunction(hasTerminalFocus)
+  assert.ok(await page.evaluate(() => window.focusRequests > 0))
+  await page.keyboard.press('a')
+  await page.locator('#sMore').click()
+  assert.equal(await page.evaluate(() => {
+    window.reflexTerminalFocusAllowed = true
+    return window.reflexFocusHardwareTerminal()
+  }), false)
+  await page.locator('#sMore').click()
+  await page.waitForFunction(hasTerminalFocus)
+  await page.keyboard.press('b')
+  assert.equal(await page.evaluate(() => {
+    let blurs = 0
+    document.activeElement.addEventListener('blur', () => blurs++, {once: true})
+    window.reflexFocusHardwareTerminal()
+    window.reflexFocusHardwareTerminal(true)
+    return blurs
+  }), 1)
+  await page.evaluate(() => {
+    document.activeElement.blur()
+    window.dispatchEvent(new Event('focus'))
+  })
+  await page.waitForFunction(hasTerminalFocus)
+  await page.keyboard.press('ArrowLeft')
+  await page.evaluate(() => window.reflexSetHardwareKeyboard(false))
+  assert.equal(await page.evaluate(hasTerminalFocus), false)
   await page.locator('#sTitleBtn').click()
   await page.locator('[data-switch-pane="demo"]').click()
   assert.equal(await page.evaluate(() => location.hash), '#terminal/demo')
@@ -240,7 +278,7 @@ try {
   assert.deepEqual(previewSockets.filter(url => url.pathname === '/ws/term').map(url => url.searchParams.get('pane')), [previewPane, 'demo', previewPane])
   assert.ok(previewSockets.filter(url => url.pathname === '/ws/term').every(url => url.searchParams.get('stream') === 'v1'))
   assert.ok(!previewMessages.includes('take'))
-  assert.deepEqual(inputs.splice(0), ['\x1b[1;2D'])
+  assert.deepEqual(inputs.splice(0), ['\x1b[1;2D', 'a', 'b', '\x1b[D'])
   assert.equal(await page.evaluate(() => window.reflexTerminalInput('blocked')), false)
   previewActive = false
   page.off('request', trackApi)

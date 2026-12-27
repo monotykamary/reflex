@@ -14,7 +14,7 @@ interface HTMLVideoElement {
 interface Document {
   webkitFullscreenElement?: Element
 }
-type NativeSurfaceEvent = {event: 'haptic'} | {pane: string} | {
+type NativeSurfaceEvent = {event: 'haptic' | 'terminalFocus'} | {pane: string} | {
   surface: 'feed' | 'desktops' | 'new' | 'palette'
   event: 'ready' | 'state' | 'exit' | 'created'
   streaming: boolean
@@ -23,6 +23,8 @@ type NativeSurfaceEvent = {event: 'haptic'} | {pane: string} | {
 }
 interface Window {
   reflexHardwareKeyboard?: boolean
+  reflexTerminalFocusAllowed?: boolean
+  reflexFocusHardwareTerminal?: (reclaim?: boolean) => boolean
   reflexSetHardwareKeyboard?: (connected: boolean) => void
   reflexHostBack?: () => void
   reflexStreamBack?: () => boolean

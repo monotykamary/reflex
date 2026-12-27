@@ -42,6 +42,10 @@ struct DoubleOptionGesture {
 }
 
 extension PostureGeometry {
+    func hidesAgentComposer(keyboard: Bool, isPad: Bool, paletteAvailable: Bool) -> Bool {
+        keyboard && paletteAvailable && ((isPad && !isSimulatedOverride) || posture == .unfoldedFlat)
+    }
+
     func hidesAgentSearch(keyboard: Bool, isPad: Bool) -> Bool {
         guard keyboard else { return false }
         if isPad && !isSimulatedOverride { return containerSize.width > containerSize.height }

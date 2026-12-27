@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 source = Path(sys.argv[1]).read_text()
 start = "final class PhoneViewer: TerminalDelegate {"
-end = "    func type(_ text: String) {"
+end = "    var cols: Int { term.cols }"
 assert source.count(start) == 1 and source.count(end) == 1, "PhoneViewer structure changed; update the lifecycle test extraction"
 viewer = source.split(start, 1)[1].split(end, 1)[0]
 Path(sys.argv[2]).write_text("import Foundation\n@MainActor\n" + start + viewer + "}\n")

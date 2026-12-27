@@ -341,10 +341,17 @@ final class FileAccess: ObservableObject {
     /// Full Disk Access in System Settings, and herdr-core in Finder to drag
     /// into it; checked again for a minute.
     func allow() {
-        if let url = URL(string: Self.pane) { NSWorkspace.shared.open(url) }
-        if let bin = HerdrCore.binary() {
-            let real = URL(fileURLWithPath: bin).resolvingSymlinksInPath()
-            NSWorkspace.shared.activateFileViewerSelecting([real])
+        // Finder's pasteboard security-scope lookup can stall indefinitely.
+        // Isolate it in a time-limited process, independent of permission polling.
+        let pane = Self.pane
+        let env = HerdrCore.environment()
+        Task {
+            await Blocking.run {
+                _ = MachineSetup.run(env, "/usr/bin/open", [pane], timeout: 10)
+                guard let bin = HerdrCore.binary(env) else { return }
+                let real = URL(fileURLWithPath: bin).resolvingSymlinksInPath()
+                _ = MachineSetup.run(env, "/usr/bin/open", ["-R", real.path], timeout: 10)
+            }
         }
         recheck { self.check() }
     }

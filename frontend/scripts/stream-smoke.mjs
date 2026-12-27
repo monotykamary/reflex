@@ -118,17 +118,27 @@ try {
         <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>html,body{overflow:hidden;height:100%;margin:0}body{margin:0;display:flex;align-items:center;justify-content:center;height:100%;background:black}
         #surface{position:relative;transform-origin:0 0;width:min(100vw,160vh);aspect-ratio:1.6;background:#38435b}
+        #pad{position:fixed;inset:0}#screen{pointer-events:none}
         #pointer{display:none;position:absolute;pointer-events:none;width:24px;height:24px;background:white}
         #surface.trackpad #pointer{display:block}
         #tools,#kbd{position:fixed}#kbd{opacity:0;pointer-events:none}</style>
+        <div id="pad" hidden></div>
         <div id="surface" tabindex="0"><canvas id="screen" style="width:100%;height:100%;position:absolute"></canvas><div id="pointer"></div></div>
         <textarea id="kbd"></textarea>
         <div id="tools" class="mic"><button id="kb-btn"></button><button id="mic-btn" onclick="this.classList.toggle('on')"></button>
-        <button id="tp-btn" onclick="surface.classList.toggle('trackpad',this.classList.toggle('on'))"></button></div>
+        <button id="tp-btn" onclick="pad.hidden=!surface.classList.toggle('trackpad',this.classList.toggle('on'))"></button></div>
         <script>
           window.received = []
           for (const type of ['pointermove','pointerdown','pointerup','wheel']) {
-            surface.addEventListener(type, e => received.push(e.type))
+            surface.addEventListener(type, e => {
+              received.push(e.type)
+              if (e.pointerType !== 'mouse') return
+              // Voxl pointer.ts toDesk, with a 2x 1920x1200 Mac desktop.
+              const r = surface.getBoundingClientRect()
+              const pixel = (fraction, size) => Math.max(0, Math.min(size - 1, Math.round(fraction * size)))
+              window.deskPoint = [pixel((e.clientX-r.left)/r.width,3840),pixel((e.clientY-r.top)/r.height,2400)]
+              if (type === 'pointerdown' && e.isTrusted) surface.setPointerCapture(e.pointerId)
+            })
           }
           kbd.addEventListener('compositionend', e => received.push(e.data))
           window.SpeechRecognition = class {
@@ -167,7 +177,25 @@ try {
         await page.evaluate(() => window.__reflexOverlayApi.getState().posture),
         height > width ? 'portrait' : 'landscape',
       )
+      // Jump directly from center to the left bar, with and without Voxl's #pad.
+      await page.locator('#surface').evaluate(el => el.style.width = '50vw')
+      for (const mode of ['direct-touch', 'screen-trackpad']) {
+        await page.evaluate(m => window.__reflexOverlayApi.setPointerMode(m), mode)
+        await page.mouse.move(width / 2, height / 2)
+        assert.deepEqual(await page.evaluate(() => deskPoint), [1920, 1200])
+        await page.mouse.move(0, height / 2)
+        assert.deepEqual(await page.evaluate(() => deskPoint), [0, 1200])
+        await page.mouse.move(width - 1, height / 2)
+        assert.deepEqual(await page.evaluate(() => deskPoint), [3839, 1200])
+        await page.mouse.click(width * 3 / 8, height / 2)
+        assert.deepEqual(await page.evaluate(() => deskPoint), [960, 1200])
+      }
+      await page.evaluate(() => window.__reflexOverlayApi.setZoom(2.5))
+      await page.mouse.move(width * 3 / 8, height / 2)
+      assert.deepEqual(await page.evaluate(() => deskPoint), [1536, 1200])
       await page.evaluate(() => {
+        window.__reflexOverlayApi.setZoom(1)
+        surface.style.width = ''
         received.length = 0
       })
     }
@@ -191,11 +219,14 @@ try {
     await page.locator('#rx-tp-well').tap()
     assert.equal(await touchCursor.isVisible(), true, 'touch-deck synthetic mouse events keep the cursor visible')
     assert.deepEqual(await page.evaluate(() => received), ['pointerdown', 'pointerup'])
+    if (tablet) assert.deepEqual(await page.evaluate(() => deskPoint), [1536, 1200], 'switching to fingers keeps the last pointer position')
     assert.equal(await page.locator('#rx-scroll-wheel').count(), 0)
     const pad = await page.locator('#rx-tp-well').boundingBox()
     await page.mouse.move(pad.x + pad.width / 2, pad.y + pad.height / 3)
     await page.mouse.down()
     await page.mouse.move(pad.x + pad.width / 2, pad.y + pad.height / 3 + 24, {steps: 3})
+    await page.mouse.move(pad.x, pad.y + pad.height / 2)
+    assert.equal(await page.evaluate(() => deskPoint[0]), 0, 'hardware movement on the deck is absolute')
     await page.mouse.up()
     assert.equal(await page.evaluate(() => received.at(-1)), 'pointermove')
     await page.locator('[data-tp-action=kbd]').tap()

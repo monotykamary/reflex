@@ -287,8 +287,14 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   const finePointerMq = matchMedia('(pointer: fine) and (hover: hover)')
   // Match the side-by-side Feed layout. Keep video chrome dark, but theme
   // discussion content whenever it has its own opaque column.
-  const splitFeed = matchMedia('(orientation: landscape) and (min-width: 568px) and (max-height: 740px), (orientation: landscape) and (min-width: 900px) and (max-height: 820px) and (any-pointer: coarse)')
+  // A trackpad can change the primary pointer without changing the available
+  // space. Keep the native landscape layout stable on every tablet size.
+  const splitFeed = matchMedia(host === 'feed'
+    ? '(orientation: landscape) and (min-width: 568px)'
+    : '(orientation: landscape) and (min-width: 568px) and (max-height: 740px), (orientation: landscape) and (min-width: 900px) and (any-pointer: coarse)')
+  document.documentElement.classList.toggle('split-feed', splitFeed.matches)
   splitFeed.addEventListener('change', () => {
+    document.documentElement.classList.toggle('split-feed', splitFeed.matches)
     document.querySelectorAll('.reel.cinema').forEach(reel => reel.classList.toggle('adaptive', splitFeed.matches))
   })
   const wideViewportMq = matchMedia('(min-width: 760px)')
@@ -4505,11 +4511,50 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       .join('')
   }
 
-  function focusHardwareTerminal() {
+  // Focus is independent of who controls the PTY's dimensions. Keep all
+  // hardware input on xterm's normal keyboard and composition path.
+  function focusHardwareTerminal(direct = false, reclaim = false) {
+    if (!window.reflexHardwareKeyboard || (!direct && window.reflexTerminalFocusAllowed === false)) return false
+    if (!terminalAcceptsInput() || document.hidden) return false
     const input = $('termMount')?.querySelector('textarea')
-    if (!input || !openPane || !window.reflexHardwareKeyboard) return
+    if (!input) return false
     input.inputMode = 'none'
-    input.focus({preventScroll: true})
+    // WKWebView can report a stale DOM focus after a different view owned
+    // the keyboard. Reseat only on native handoff, never during composition.
+    if (reclaim && document.activeElement === input) input.blur()
+    if (document.activeElement !== input) input.focus({preventScroll: true})
+    return document.activeElement === input
+  }
+
+  function terminalAcceptsInput() {
+    if (!authed || !openPane || !termCtrl) return false
+    if (document.querySelector('dialog[open]') || !$('sSwitcher').hidden || !$('sMenu').hidden) return false
+    const field = document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')
+    return !field || $('termMount').contains(field)
+  }
+
+  if (terminalOnly || host === 'feed') {
+    window.reflexFocusHardwareTerminal = reclaim => focusHardwareTerminal(false, reclaim)
+    // WebKit can leave the accessory keyboard on a sidebar control even
+    // when the terminal's textarea is still the DOM active element.
+    function requestTerminalFocus() {
+      if (!window.reflexHardwareKeyboard || !terminalAcceptsInput()) return
+      if (terminalOnly && window.webkit?.messageHandlers?.reflexTerminal) postHost({event: 'terminalFocus'})
+      focusHardwareTerminal(true)
+    }
+    $('termStage').addEventListener('pointerdown', e => {
+      if (e.isPrimary && e.button === 0) requestTerminalFocus()
+    }, true)
+    // A click can focus its button after pointerdown. Restore only when
+    // that action has finished and no menu, sheet or other editor is open.
+    $('session').addEventListener('click', () => {
+      requestAnimationFrame(() => {
+        if (!$('sSwitcher').hidden || !$('sMenu').hidden) return
+        if (document.activeElement !== $('termMount')?.querySelector('textarea')) requestTerminalFocus()
+      })
+    }, true)
+    window.addEventListener('focus', () => focusHardwareTerminal())
+    document.addEventListener('visibilitychange', () => focusHardwareTerminal())
   }
 
   function renderSessionDock() {
@@ -4625,10 +4670,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   if (terminalOnly || host === 'feed') {
     // Native hardware keys can arrive while the touch keyboard owns focus.
     window.reflexTerminalInput = (text) => {
-      if (!authed || !openPane || !termCtrl || typeof text !== 'string' || !text) return false
-      if (document.querySelector('dialog[open]') || !$('sSwitcher').hidden || !$('sMenu').hidden) return false
-      const field = document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')
-      if (field && !$('termMount').contains(field)) return false
+      if (!terminalAcceptsInput() || typeof text !== 'string' || !text) return false
       termCtrl.sendInput(text)
       return true
     }
@@ -4703,6 +4745,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (openPane) {
       if (!$('sSwitcher').hidden || !$('sMenu').hidden) {
         $('sSwitcher').hidden = $('sMenu').hidden = true
+        focusHardwareTerminal()
         return
       }
       if (oskOpen) return setOskOpen(false)

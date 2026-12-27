@@ -205,6 +205,7 @@ data class AgentModel(
     val peekQuestion: PeekQuestion? = null,
     val pulse: Int = 0,
     val seq: Int = 0,
+    val createdAtMs: Long? = null,
 ) {
     val displayTitle: String
         get() = title.ifBlank { name.ifBlank { id } }
@@ -635,7 +636,27 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
             }
         }
         val agentsArr = json.optJSONArray("agents") ?: JSONArray()
-        val parsedAgents = buildList {
+        val parsedAgents = parseAgents(agentsArr, promptByPane)
+
+        _workspace.update { current ->
+            val keepPane = current.selectedPaneId?.takeIf { id -> parsedAgents.any { it.id == id } }
+                ?: parsedAgents.firstOrNull()?.id
+            current.copy(
+                connected = true,
+                loading = false,
+                errorMessage = null,
+                agents = parsedAgents,
+                feedOpen = json.optJSONObject("feed")?.optInt("open", -1)?.takeIf { it >= 0 },
+                livePrompts = sortedPrompts,
+                inboxUpdates = sortedUpdates,
+                receipts = receipts,
+                selectedPaneId = keepPane,
+            )
+        }
+    }
+
+    internal fun parseAgents(agentsArr: JSONArray, promptByPane: Map<String, PeekQuestion>): List<AgentModel> {
+        return buildList {
             for (i in 0 until agentsArr.length()) {
                 val a = agentsArr.optJSONObject(i) ?: continue
                 val pane = a.optString("pane").ifBlank { a.optString("id") }
@@ -654,6 +675,7 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                     AgentModel(
                         id = pane,
                         seq = a.optInt("seq", i + 1),
+                        createdAtMs = a.optLong("createdAtMs").takeIf { it > 0 },
                         name = a.optString("name", pane),
                         title = a.optString("title"),
                         harness = rawKind,
@@ -670,23 +692,6 @@ class DefaultReflexCoreBridge : ReflexCoreBridge {
                 )
             }
         }
-
-        _workspace.update { current ->
-            val keepPane = current.selectedPaneId?.takeIf { id -> parsedAgents.any { it.id == id } }
-                ?: parsedAgents.firstOrNull()?.id
-            current.copy(
-                connected = true,
-                loading = false,
-                errorMessage = null,
-                agents = parsedAgents,
-                feedOpen = json.optJSONObject("feed")?.optInt("open", -1)?.takeIf { it >= 0 },
-                livePrompts = sortedPrompts,
-                inboxUpdates = sortedUpdates,
-                receipts = receipts,
-                selectedPaneId = keepPane,
-            )
-        }
-
     }
 
     private fun fetchStoppedHttp(origin: String, cookie: String) {

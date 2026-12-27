@@ -18,18 +18,23 @@ final class Mobile: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
     app.launch()
     let search = app.textFields["Search agents"]
+    let ask = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Ask your agents")).firstMatch
     XCTAssertTrue(search.waitForExistence(timeout: 15))
+    XCTAssertEqual(ask.exists, UIDevice.current.userInterfaceIdiom != .pad)
     XCUIDevice.shared.orientation = .landscapeLeft
     if UIDevice.current.userInterfaceIdiom == .pad {
       XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+      XCTAssertFalse(ask.exists)
       XCUIDevice.shared.orientation = .portrait
       XCTAssertTrue(search.waitForExistence(timeout: 5))
+      XCTAssertFalse(ask.exists)
     } else {
       XCTAssertTrue(search.exists)
       app.launchArguments.append("--posture=unfolded")
       app.launch()
       XCTAssertTrue(app.buttons["+ New / Resume"].waitForExistence(timeout: 15))
       XCTAssertFalse(search.exists)
+      XCTAssertFalse(ask.exists)
     }
   }
 
@@ -70,6 +75,94 @@ final class Mobile: XCTestCase {
     XCTAssertEqual(field.value as? String, "m")
     app.typeText("\n")
     XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+  }
+
+  private func fixtureInput() async throws -> String {
+    let token = try XCTUnwrap(ProcessInfo.processInfo.environment["REFLEX_SIM_FIXTURE_TOKEN"])
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:19645/api/fixture-input")!)
+    request.cachePolicy = .reloadIgnoringLocalCacheData
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    let (data, _) = try await URLSession.shared.data(for: request)
+    return try XCTUnwrap(JSONDecoder().decode([String: String].self, from: data)["input"])
+  }
+
+  @MainActor
+  func testTerminalKeyboardAfterPalette() async throws {
+    let app = try keyboardFixture()
+    let initial = try await fixtureInput()
+    let original = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = original }
+    XCUIDevice.shared.orientation = .landscapeLeft
+    app.launchArguments += ["-paletteShortcut", "commandK", "--open-terminal"]
+    app.launch()
+    let options = app.webViews.buttons["Terminal options"].firstMatch
+    XCTAssertTrue(options.waitForExistence(timeout: 15))
+    // Use the fixture's terminal WebSocket log to check the typed sequence
+    // across initial focus, palette dismissal, direct touch and reselection.
+    app.typeKey("x", modifierFlags: [])
+    app.typeKey("a", modifierFlags: [])
+    let first = try await fixtureInput()
+    XCTAssertEqual(first, String((initial + "xa").suffix(4096)))
+    app.typeKey("k", modifierFlags: .command)
+    let close = app.buttons["Close command palette"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 10))
+    close.tap()
+    XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(options.waitForExistence(timeout: 5))
+    app.typeKey("y", modifierFlags: [])
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.48)).tap()
+    app.typeKey("z", modifierFlags: [])
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Review mobile layout")).firstMatch
+      XCTAssertTrue(row.waitForExistence(timeout: 5))
+      row.tap()
+      app.typeKey("v", modifierFlags: [])
+    }
+    let received = try await fixtureInput()
+    let expected = UIDevice.current.userInterfaceIdiom == .pad ? "xayzv" : "xayz"
+    XCTAssertEqual(received, String((initial + expected).suffix(4096)))
+  }
+
+  func testFeedHardwareKeyboard() throws {
+    let app = try keyboardFixture()
+    let original = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = original }
+    XCUIDevice.shared.orientation = .landscapeLeft
+    app.launch()
+    let feed = app.buttons["tab-feed"]
+    XCTAssertTrue(feed.waitForExistence(timeout: 15))
+    feed.tap()
+    let first = app.webViews.staticTexts["1/2"].firstMatch
+    let second = app.webViews.staticTexts["2/2"].firstMatch
+    XCTAssertTrue(first.waitForExistence(timeout: 12))
+    app.typeKey(.downArrow, modifierFlags: [])
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+    app.typeKey(.upArrow, modifierFlags: [])
+    XCTAssertTrue(first.waitForExistence(timeout: 5))
+    let web = app.webViews.firstMatch
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCTAssertEqual(web.frame.width, app.frame.width, accuracy: 1)
+    }
+    func slide(_ path: String) -> XCUIElement {
+      web.buttons.matching(NSPredicate(format: "label CONTAINS %@", path)).firstMatch
+    }
+    app.typeKey(.rightArrow, modifierFlags: [])
+    XCTAssertTrue(slide("slide.png").waitForExistence(timeout: 5))
+    app.typeKey(.leftArrow, modifierFlags: [])
+    XCTAssertTrue(slide("preview.png").waitForExistence(timeout: 5))
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "feed-hardware"
+    shot.lifetime = .keepAlways
+    add(shot)
+    let field = web.textFields.firstMatch
+    field.tap()
+    app.typeKey("a", modifierFlags: .command)
+    app.typeKey("j", modifierFlags: [])
+    app.typeKey(.leftArrow, modifierFlags: [])
+    app.typeKey("m", modifierFlags: [])
+    // iPadOS can capitalize the first character as it enters the editor.
+    XCTAssertEqual((field.value as? String)?.lowercased(), "mj")
+    XCTAssertTrue(first.exists)
   }
 
   func testSharedWorkspace() throws {

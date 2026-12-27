@@ -11,6 +11,7 @@ import dev.reflex.phone.ui.WorkspaceSnapshot
 import dev.reflex.phone.ui.mobileAgents
 import dev.reflex.phone.ui.resolveAskAction
 import org.junit.Assert.assertNull
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,6 +62,27 @@ class MobileSnapshotTest {
         val prompt = result.getJSONArray("prompts").getJSONObject(0)
         assertEquals("42", prompt.getString("id"))
         assertEquals("y", prompt.getJSONArray("options").getJSONObject(0).getString("key"))
+    }
+
+    @Test
+    fun passesCreationTimeToSharedOrderingIndependentlyOfActivityAndLegacySequence() {
+        val bridge = DefaultReflexCoreBridge()
+        try {
+            val agents = bridge.parseAgents(JSONArray("""[
+                {"pane":"mini/old","seq":99,"status":"working","createdAtMs":1797868000000},
+                {"pane":"mini/new","seq":1,"status":"idle","createdAtMs":1797868000001},
+                {"pane":"legacy","seq":999},
+                {"pane":"unknown","createdAtMs":null}
+            ]"""), emptyMap())
+            val rows = JSONObject(WorkspaceSnapshot(agents = agents).mobileAgents(true)).getJSONArray("agents")
+            val byPane = (0 until rows.length()).map(rows::getJSONObject).associateBy { it.getString("pane") }
+            assertEquals(1797868000000L, byPane.getValue("mini/old").getLong("createdAtMs"))
+            assertEquals(1797868000001L, byPane.getValue("mini/new").getLong("createdAtMs"))
+            assertFalse(byPane.getValue("legacy").has("createdAtMs"))
+            assertFalse(byPane.getValue("unknown").has("createdAtMs"))
+        } finally {
+            bridge.close()
+        }
     }
 
     @Test

@@ -1,7 +1,8 @@
 // Platform adapters supply the same display status and searchable fields.
-// Preserve source order within a status, including when a parent is filtered out.
+// Match the Mac rail even when activity or arrival order changes.
 export type AgentSummary = {
   pane: string
+  createdAtMs?: number | null
   parent?: string | null
   harness: string
   machine: string
@@ -12,7 +13,6 @@ export type AgentSummary = {
 }
 export type Selection = {query: string; harness: string; machine: string; status: string}
 export const initialSelection: Selection = {query: '', harness: 'all', machine: 'all', status: 'all'}
-const rank: Record<string, number> = {blocked: 0, working: 1, done: 2, idle: 3}
 export const statusWords = {working: 'Working', blocked: 'Needs you', done: 'Done', idle: 'Idle'}
 
 export function agentModel<T extends AgentSummary>(source: T[], selection: Selection) {
@@ -32,7 +32,10 @@ export function agentModel<T extends AgentSummary>(source: T[], selection: Selec
       const text = a.search ?? [a.title, a.label, a.harness, a.machine, a.machine && '@' + a.machine].join(' ')
       return !query || text.toLowerCase().includes(query)
     })
-    .sort((a, b) => (rank[a.status] ?? 4) - (rank[b.status] ?? 4))
+    .sort((a, b) => {
+      const newer = (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0)
+      return newer || (a.pane < b.pane ? -1 : a.pane > b.pane ? 1 : 0)
+    })
 
   const children = new Map<string, T[]>()
   const listed = new Set(sorted.map((a) => a.pane))

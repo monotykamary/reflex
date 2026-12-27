@@ -24,7 +24,7 @@ RCT_EXPORT_METHOD(dispatch:(NSString *)action)
     RCTRootView *_root;
 }
 
-- (instancetype)initWithSnapshot:(NSString *)snapshot
+- (instancetype)initWithSnapshot:(NSString *)snapshot animate:(BOOL)animate
 {
     if ((self = [super initWithFrame:CGRectZero])) {
         ReflexHost *host = [ReflexHost new];
@@ -39,9 +39,11 @@ RCT_EXPORT_METHOD(dispatch:(NSString *)action)
         // canvas show through and animate only the first mounted content.
         _root.backgroundColor = UIColor.clearColor;
         _root.opaque = NO;
-        _root.alpha = 0;
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(contentReady:)
-                                                  name:RCTContentDidAppearNotification object:_root];
+        if (animate) {
+            _root.alpha = 0;
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(contentReady:)
+                                                      name:RCTContentDidAppearNotification object:_root];
+        }
         _root.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _root.frame = self.bounds;
         [self addSubview:_root];
@@ -60,6 +62,18 @@ RCT_EXPORT_METHOD(dispatch:(NSString *)action)
 - (void)updateSnapshot:(NSString *)snapshot
 {
     _root.appProperties = @{@"snapshot": snapshot};
+}
+
+// Keep the mounted JS tree and bridge while removing hidden navigation
+// controls from UIKit's accessibility and hit-testing hierarchies.
+- (void)setContentHidden:(BOOL)hidden
+{
+    if (hidden) {
+        [_root removeFromSuperview];
+    } else if (!_root.superview) {
+        _root.frame = self.bounds;
+        [self addSubview:_root];
+    }
 }
 
 - (void)dealloc { [_bridge invalidate]; }

@@ -50,6 +50,19 @@ final class ReflexiOSTests: XCTestCase {
         }
     }
 
+    func testComposerRequiresKeyboardAndAccessiblePalette() {
+        for size in [CGSize(width: 756, height: 1158), CGSize(width: 1158, height: 756)] {
+            let pad = PostureGeometry(posture: .regularPortrait, containerSize: size)
+            XCTAssertTrue(pad.hidesAgentComposer(keyboard: true, isPad: true, paletteAvailable: true))
+            XCTAssertFalse(pad.hidesAgentComposer(keyboard: false, isPad: true, paletteAvailable: true))
+            XCTAssertFalse(pad.hidesAgentComposer(keyboard: true, isPad: true, paletteAvailable: false))
+            XCTAssertFalse(pad.hidesAgentComposer(keyboard: true, isPad: false, paletteAvailable: true))
+            let duo = PostureGeometry(posture: .unfoldedFlat, containerSize: size)
+            XCTAssertTrue(duo.hidesAgentComposer(keyboard: true, isPad: false, paletteAvailable: true))
+            XCTAssertFalse(duo.hidesAgentComposer(keyboard: true, isPad: false, paletteAvailable: false))
+        }
+    }
+
     func testPaletteRoute() throws {
         let url = try XCTUnwrap(PairedRoute.palette.url(base: "https://mac.example:8443", preferences: [:]))
         XCTAssertEqual(url.fragment, "palette")
@@ -465,8 +478,16 @@ final class ReflexiOSTests: XCTestCase {
     func testAgentTreeBuilderHierarchyAndSorting() {
         let nodes = AgentTreeBuilder.build(from: DemoFixtures.agents)
         XCTAssertEqual(nodes.count, DemoFixtures.agents.count)
-        // Blocked agent sorts first
-        XCTAssertEqual(nodes.first?.agent.status, "blocked")
+        var newest = DemoFixtures.agents[0]
+        newest.parent = nil
+        newest.createdAtMs = 200
+        newest.status = "done"
+        var older = DemoFixtures.agents[1]
+        older.parent = nil
+        older.createdAtMs = 100
+        older.status = "blocked"
+        XCTAssertEqual(AgentTreeBuilder.build(from: [older, newest]).first?.agent.pane, newest.pane)
+        XCTAssertEqual(AgentTreeBuilder.build(from: DemoFixtures.agents.reversed()), nodes)
 
         // Child agents appear immediately under their parent with depth 1
         let parentIdx = nodes.firstIndex(where: { $0.agent.pane == "core:pane-ios-duo" })

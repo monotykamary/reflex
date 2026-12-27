@@ -17,6 +17,7 @@ public struct MainShellView: View {
     @State private var showingPalette = false
     @State private var returnTab: MobileTab = .agents
     @State private var openTerminalAgent: AgentInfo?
+    @State private var terminalSelection = 0
     @State private var previewClosed = false
     @State private var showRemoteSettingsSheet = false
 
@@ -64,10 +65,6 @@ public struct MainShellView: View {
                                        onExit: { store.exitDesktop() },
                                        onOpenSettings: { showRemoteSettingsSheet = true })
                 #endif
-            } else if let agent = openTerminalAgent, !usesSplit || store.selectedTab == .feed {
-                terminal(agent, split: false)
-                    .disabled(showingPalette)
-                    .accessibilityHidden(showingPalette)
             } else {
                 workspace
                     .disabled(showingPalette)
@@ -176,6 +173,7 @@ public struct MainShellView: View {
     }
 
     private func selectAgent(_ agent: AgentInfo) {
+        terminalSelection += 1
         previewClosed = false
         store.selectedAgentPane = agent.pane
         openTerminalAgent = agent
@@ -211,6 +209,7 @@ public struct MainShellView: View {
             #endif
         } else {
             PairedWebScreen(route: .terminal(agent.pane), store: store, keyDeck: keyDeck,
+                            terminalSelection: openTerminalAgent?.pane == agent.pane ? terminalSelection : nil,
                             onExit: back, onPane: { pane in
                 if pane != agent.pane, let next = store.state.agents.first(where: { $0.pane == pane }) {
                     selectAgent(next)
@@ -236,35 +235,39 @@ public struct MainShellView: View {
     private var barHeight: CGFloat { isTabletWorkspace ? 57 : 66 }
 
     private var workspace: some View {
-        let showNavigation = store.selectedTab != .feed && desktopPresentation == .closed
+        let fullTerminal = !usesSplit || store.selectedTab == .feed ? openTerminalAgent : nil
+        let showNavigation = fullTerminal == nil && store.selectedTab != .feed && desktopPresentation == .closed
         let vertical = (usesSplit && !useBottomLeftNavigation) || posture == .foldedCover
         let leading = postureEngine.geometry.resolvedVerticalBarEdge == .leading
-        let docked = useBottomLeftNavigation && store.selectedTab == .agents
-        return HStack(spacing: 0) {
-            if showNavigation && vertical && leading { navigation(vertical: true) }
-            // Keep one React navigation root when switching between a docked
-            // sidebar and a full-width page, changing only its available width.
-            tabContent.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.bottom, showNavigation && !vertical && !docked ? barHeight : 0)
-                .overlay(alignment: .bottomLeading) {
-                    if showNavigation && !vertical {
-                        navigation(vertical: false)
-                            .frame(width: docked ? agentsWidth : nil)
-                            .clipped()
-                    }
-                }
-            if showNavigation && vertical && !leading { navigation(vertical: true) }
+        let active = store.selectedTab == .feed ? returnTab : store.selectedTab
+        let docked = useBottomLeftNavigation && active == .agents
+        return ZStack(alignment: vertical ? (leading ? .leading : .trailing) : .bottomLeading) {
+            if let fullTerminal {
+                terminal(fullTerminal, split: false)
+            } else {
+                tabContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(leading ? .leading : .trailing, showNavigation && vertical ? 64 : 0)
+                    .padding(.bottom, showNavigation && !vertical && !docked ? barHeight : 0)
+            }
+            // Keep the React root independent of the changing tab hierarchy.
+            // Feed and streams use the whole window without unloading the menu.
+            navigation(vertical: vertical, active: active, hidden: !showNavigation)
+                .frame(width: docked ? agentsWidth : nil)
+                .clipped()
+                .allowsHitTesting(showNavigation)
+                .accessibilityHidden(!showNavigation)
+                .transaction { $0.animation = nil }
         }
         .id(ObjectIdentifier(store.webDataStore))
     }
 
-    private func navigation(vertical: Bool) -> some View {
+    private func navigation(vertical: Bool, active: MobileTab, hidden: Bool) -> some View {
         MobileSurface(snapshot: [
-            "screen": "navigation", "active": store.selectedTab.rawValue.lowercased(),
+            "screen": "navigation", "active": active.rawValue.lowercased(),
             "dark": scheme == .dark, "connected": store.connected, "vertical": vertical,
             "questions": store.livePrompts.count, "feed": store.feed.open + store.livePrompts.count,
-        ]) { action in
-            guard action["type"] == "tab",
+        ], hidden: hidden) { action in
+            guard !hidden, action["type"] == "tab",
                   let tab = MobileTab.allCases.first(where: { $0.rawValue.lowercased() == action["id"] }) else { return }
             MeniscusHaptics.shared.keyTap()
             store.selectedTab = tab
@@ -283,6 +286,9 @@ public struct MainShellView: View {
                                  hideSearch: postureEngine.geometry.hidesAgentSearch(
                                     keyboard: keyboard.attached && !store.isDemoMode,
                                     isPad: UIDevice.current.userInterfaceIdiom == .pad
+                                 ), hideComposer: postureEngine.geometry.hidesAgentComposer(
+                                    keyboard: keyboard.attached, isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                                    paletteAvailable: paletteAvailable
                                  ), onNew: {
                         newProfile = nil
                         showingNew = true

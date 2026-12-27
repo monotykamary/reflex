@@ -65,11 +65,14 @@ struct PairedWebScreen: View {
     let route: PairedRoute
     @ObservedObject var store: ReflexMobileStore
     @ObservedObject var keyDeck: KeyDeckState
+    var terminalSelection: Int? = nil
     var onExit: () -> Void
     var onPane: (String) -> Void = { _ in }
     var onPresentation: (DesktopPresentation) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.scenePhase) private var phase
     @State private var failed = false
     @State private var classic = false
 
@@ -98,6 +101,8 @@ struct PairedWebScreen: View {
             } else if let url {
                 PairedWebView(url: url, route: route, dataStore: store.webDataStore,
                               token: store.serverToken, classic: classic, scheme: scheme,
+                              foreground: isEnabled && phase == .active,
+                              terminalSelection: terminalSelection,
                               onExit: onExit, onPane: onPane, onPresentation: onPresentation) {
                     failed = true
                     onPresentation(.closed)
@@ -119,6 +124,46 @@ struct PairedWebScreen: View {
     }
 }
 
+private extension UIView {
+    var focusedTextInput: UIView? {
+        if isFirstResponder && self is UITextInput { return self }
+        for child in subviews {
+            if let input = child.focusedTextInput { return input }
+        }
+        return nil
+    }
+}
+
+/// iPadOS can consume arrow keys before a non-editable WKWebView gets keydown.
+/// Return those keys to WebKit while a reply or an embedded terminal is active.
+private final class FeedWebView: WKWebView {
+    private static let arrows = [
+        UIKeyCommand.inputUpArrow: "ArrowUp", UIKeyCommand.inputDownArrow: "ArrowDown",
+        UIKeyCommand.inputLeftArrow: "ArrowLeft", UIKeyCommand.inputRightArrow: "ArrowRight",
+    ]
+    var editing = false { didSet { if editing != oldValue { UIMenuSystem.main.setNeedsRebuild() } } }
+    var terminal = false { didSet { if terminal != oldValue { UIMenuSystem.main.setNeedsRebuild() } } }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard !editing, !terminal else { return super.keyCommands }
+        return Self.arrows.keys.map { input in
+            let command = UIKeyCommand(input: input, modifierFlags: [], action: #selector(navigate(_:)))
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+    }
+
+    @objc private func navigate(_ command: UIKeyCommand) {
+        guard !editing, !terminal, let input = command.input, let key = Self.arrows[input] else { return }
+        evaluateJavaScript("""
+            if (!document.querySelector('dialog[open], #session.on')) {
+                document.activeElement?.dispatchEvent(new KeyboardEvent('keydown',
+                    {key:'\(key)', bubbles:true, cancelable:true}));
+            }
+            """)
+    }
+}
+
 private struct PairedWebView: UIViewRepresentable {
     let url: URL
     let route: PairedRoute
@@ -126,6 +171,8 @@ private struct PairedWebView: UIViewRepresentable {
     let token: String
     let classic: Bool
     let scheme: ColorScheme
+    let foreground: Bool
+    let terminalSelection: Int?
     let onExit: () -> Void
     let onPane: (String) -> Void
     let onPresentation: (DesktopPresentation) -> Void
@@ -145,7 +192,9 @@ private struct PairedWebView: UIViewRepresentable {
         let coordinator = context.coordinator
         config.userContentController.add(coordinator, name: "reflexTerminal")
         if desktop { config.userContentController.add(coordinator, name: "reflexNative") }
-        let web = WKWebView(frame: .zero, configuration: config)
+        let web = route == .feed && !classic
+            ? FeedWebView(frame: .zero, configuration: config)
+            : WKWebView(frame: .zero, configuration: config)
         applyAppearance(to: web)
         // The first document can paint before its theme is applied. Keep the
         // SwiftUI canvas visible until the paired host reports readiness.
@@ -159,7 +208,11 @@ private struct PairedWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
+        let changed = context.coordinator.parent.foreground != foreground
+        let selected = terminalSelection != nil && context.coordinator.parent.terminalSelection != terminalSelection
         context.coordinator.parent = self
+        if changed { context.coordinator.foregroundChanged(web) }
+        if selected { context.coordinator.focusTerminal(web, userInitiated: true) }
         applyAppearance(to: web)
     }
 
@@ -178,6 +231,7 @@ private struct PairedWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.stop()
+        web.endEditing(true)
         web.navigationDelegate = nil
         web.uiDelegate = nil
         web.configuration.userContentController.removeScriptMessageHandler(forName: "reflexTerminal")
@@ -195,11 +249,79 @@ private struct PairedWebView: UIViewRepresentable {
         private var keyboardSubscription: AnyCancellable?
         private var paletteDismissal: AnyCancellable?
         private var presentation = DesktopPresentation.closed
+        private weak var previousEditor: UIView?
+        private var terminalReady = false
+        private var feedReady = false
         init(_ parent: PairedWebView) { self.parent = parent }
+
+        // A palette temporarily moves focus into another WKWebView. Restore a
+        // sidebar editor first, otherwise reclaim the terminal on activation.
+        func foregroundChanged(_ web: WKWebView) {
+            if parent.route == .feed {
+                if parent.foreground { focusFeed(web) }
+                return
+            }
+            guard case .terminal = parent.route, !parent.classic else { return }
+            if !parent.foreground {
+                if let editor = web.window?.focusedTextInput, !editor.isDescendant(of: web) {
+                    previousEditor = editor
+                }
+                if terminalReady {
+                    web.evaluateJavaScript("""
+                        window.reflexTerminalFocusAllowed = false;
+                        if (window.reflexHardwareKeyboard) document.querySelector('#termMount textarea')?.blur();
+                        """)
+                }
+                return
+            }
+            DispatchQueue.main.async { [weak self, weak web] in
+                guard let self, let web, !self.stopped, self.parent.foreground else { return }
+                defer { self.previousEditor = nil }
+                if let editor = self.previousEditor, editor.window != nil, editor.window === web.window {
+                    editor.becomeFirstResponder()
+                } else {
+                    self.focusTerminal(web, restoring: true)
+                }
+            }
+        }
+
+        private func focusFeed(_ web: WKWebView) {
+            guard feedReady, parent.foreground, !stopped, paired(web.url),
+                  HardwareKeyboardPresence.shared.attached, let window = web.window,
+                  window.isKeyWindow, window.focusedTextInput == nil else { return }
+            web.becomeFirstResponder()
+            // A non-editable anchor lets WebKit deliver navigation keys before
+            // the first touch. Never replace an editor or a modal's focus.
+            web.evaluateJavaScript("""
+                if (document.activeElement === document.body && !document.querySelector('dialog[open], #session.on')) {
+                    const stage = document.getElementById('feedStage') || document.getElementById('shell');
+                    if (stage) { stage.tabIndex = -1; stage.focus({preventScroll: true}); }
+                }
+                """)
+        }
+
+        func focusTerminal(_ web: WKWebView, userInitiated: Bool = false, restoring: Bool = false) {
+            guard terminalReady, !stopped, parent.foreground, paired(web.url),
+                  HardwareKeyboardPresence.shared.attached, let window = web.window, window.isKeyWindow else { return }
+            let focused = window.focusedTextInput
+            if userInitiated { previousEditor = nil }
+            if let focused, !focused.isDescendant(of: web), !userInitiated { return }
+            let reclaim = restoring || focused?.isDescendant(of: web) != true
+            if reclaim { web.becomeFirstResponder() }
+            web.evaluateJavaScript("window.reflexTerminalFocusAllowed = true; window.reflexFocusHardwareTerminal?.(\(reclaim))")
+        }
 
         private func syncKeyboard(_ web: WKWebView, attached: Bool) {
             guard !stopped, paired(web.url) else { return }
-            web.evaluateJavaScript("window.reflexHardwareKeyboard = \(attached); window.reflexSetHardwareKeyboard?.(\(attached))")
+            // Defer automatic focus until the native first responder is known.
+            let gate = parent.route.surface == "terminal" ? "window.reflexTerminalFocusAllowed = false;" : ""
+            web.evaluateJavaScript("\(gate) window.reflexHardwareKeyboard = \(attached); window.reflexSetHardwareKeyboard?.(\(attached))")
+            if attached && (terminalReady || feedReady) {
+                DispatchQueue.main.async { [weak self, weak web] in
+                    guard let self, let web else { return }
+                    if self.feedReady { self.focusFeed(web) } else { self.focusTerminal(web) }
+                }
+            }
         }
 
         func start(_ web: WKWebView) {
@@ -219,9 +341,23 @@ private struct PairedWebView: UIViewRepresentable {
                 guard let self, let web else { return }
                 let scripts = web.configuration.userContentController
                 scripts.removeAllUserScripts()
+                let gate = self.parent.route.surface == "terminal" ? "window.reflexTerminalFocusAllowed = false;" : ""
                 scripts.addUserScript(WKUserScript(
-                    source: "window.reflexHardwareKeyboard = \(attached)",
+                    source: "\(gate) window.reflexHardwareKeyboard = \(attached)",
                     injectionTime: .atDocumentStart, forMainFrameOnly: true))
+                if self.parent.route == .feed {
+                    scripts.addUserScript(WKUserScript(source: """
+                        for (const event of ['focusin','focusout']) {
+                            document.addEventListener(event, e => {
+                                if (e.target.closest('input,textarea,select,[contenteditable="true"]')) {
+                                    window.webkit.messageHandlers.reflexTerminal.postMessage({
+                                        surface:'feed', event:'editing', active:event === 'focusin'
+                                    });
+                                }
+                            }, true);
+                        }
+                        """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+                }
                 self.syncKeyboard(web, attached: attached)
             }
             timeout = Task { [weak self] in
@@ -353,17 +489,31 @@ private struct PairedWebView: UIViewRepresentable {
                 MeniscusHaptics.shared.keyTap()
                 return
             }
-            if case .terminal = parent.route, let pane = payload["pane"] as? String {
-                timeout?.cancel()
-                reveal(message.webView)
-                if pane.isEmpty { parent.onExit() } else { parent.onPane(pane) }
+            if case .terminal = parent.route, let web = message.webView {
+                if payload["event"] as? String == "terminalFocus" {
+                    focusTerminal(web, userInitiated: true)
+                } else if let pane = payload["pane"] as? String {
+                    timeout?.cancel()
+                    reveal(web)
+                    guard !pane.isEmpty else { parent.onExit(); return }
+                    terminalReady = true
+                    focusTerminal(web, userInitiated: parent.terminalSelection != nil)
+                    parent.onPane(pane)
+                }
                 return
             }
             guard payload["surface"] as? String == parent.route.surface else { return }
             switch payload["event"] as? String {
+            case "editing":
+                (message.webView as? FeedWebView)?.editing = payload["active"] as? Bool == true
             case "ready", "state":
                 timeout?.cancel()
                 reveal(message.webView)
+                (message.webView as? FeedWebView)?.terminal = payload["terminal"] as? Bool == true
+                if parent.route == .feed, !feedReady, let web = message.webView {
+                    feedReady = true
+                    focusFeed(web)
+                }
                 if parent.route == .palette, payload["event"] as? String == "ready",
                    let web = message.webView {
                     web.becomeFirstResponder()

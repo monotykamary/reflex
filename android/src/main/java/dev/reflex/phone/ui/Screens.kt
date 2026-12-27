@@ -160,24 +160,25 @@ fun ReflexWorkspaceApp(activity: Activity, bridge: ReflexCoreBridge, host: Nativ
                         }
                     }
                     Tab.PROFILES -> ProfilesScreen(ws, bridge, mobile) { openOverlay(WebRoute("new", it)) }
-                    Tab.SETTINGS -> mobile.Screen("settings", host.mobileSettings(ws, dark), Modifier.fillMaxSize(), host::handleSetting)
+                    Tab.SETTINGS -> mobile.Screen("settings", host.mobileSettings(ws, dark), Modifier.fillMaxSize(), dispatch = host::handleSetting)
                     else -> Unit
                 }
             }
-            if (showTabs) {
-                val nav = JSONObject().put("screen", "navigation").put("active", tab.name.lowercase())
-                    .put("connected", ws.connected).put("vertical", vertical).put("dark", dark)
-                    .put("questions", ws.livePrompts.size).put("feed", ws.feedOpen ?: 0)
-                    .put("streaming", ws.desktopRunning)
-                val modifier = if (vertical) Modifier.fillMaxHeight().width(64.dp)
-                    // Paint to the edge. Keep labels above the gesture handle
-                    // and leave at least 48 dp for each tab after RN padding.
-                    else Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(66.dp)
-                        .background(palette.surfaceCard).padding(bottom = 5.dp)
-                mobile.Screen("navigation", nav.toString(), modifier) { action ->
-                    if (action.optString("type") == "tab") {
-                        Tab.entries.find { it.name.lowercase() == action.optString("id") }?.let(::select)
-                    }
+            // Feed owns the full viewport. Preserve the underlying tab and its
+            // mounted icons so Back can reveal the bar on the very first frame.
+            val active = if (tab == Tab.FEED) previous else tab
+            val nav = JSONObject().put("screen", "navigation").put("active", active.name.lowercase())
+                .put("connected", ws.connected).put("vertical", vertical).put("dark", dark)
+                .put("questions", ws.livePrompts.size).put("feed", ws.feedOpen ?: 0)
+                .put("streaming", ws.desktopRunning)
+            val modifier = if (vertical) Modifier.fillMaxHeight().width(64.dp)
+                // Paint to the edge. Keep labels above the gesture handle
+                // and leave at least 48 dp for each tab after RN padding.
+                else Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(66.dp)
+                    .background(palette.surfaceCard).padding(bottom = 5.dp)
+            mobile.Screen("navigation", nav.toString(), modifier, visible = showTabs) { action ->
+                if (action.optString("type") == "tab") {
+                    Tab.entries.find { it.name.lowercase() == action.optString("id") }?.let(::select)
                 }
             }
         }

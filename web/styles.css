@@ -6905,18 +6905,17 @@ button.reel-opt:hover {
 .agent-line .t2 { display: block; }
 .row .agent-line > span { text-overflow: clip; }
 
-/* Short landscape screens need width for the discussion, not a taller stack
-   of buttons over the video. Keep the same reel and player across rotation. */
-@media (orientation: landscape) and (min-width: 568px) and (max-height: 740px), (orientation: landscape) and (min-width: 900px) and (max-height: 820px) and (any-pointer: coarse) {
-  :root.feed-mode .feed-desk-wrap {
-    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
-  }
-  :root.feed-mode .feed-desk-wrap .feed-stage {
-    --discussion: clamp(260px, 42%, 380px);
-    --control-inset: 10px;
-    width: 100%;
-    min-width: 0;
-  }
+/* Keep media and discussion side by side without remounting the player. */
+:root.split-feed.feed-mode .feed-desk-wrap {
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+:root.split-feed.feed-mode .feed-desk-wrap .feed-stage {
+  --discussion: clamp(260px, 42%, 380px);
+  --control-inset: 10px;
+  width: 100%;
+  min-width: 0;
+}
+:where(html.split-feed) {
   .feed-stage:not(.hud-hidden, .is-empty) .reel-header {
     right: var(--discussion);
     padding-bottom: 0;
@@ -7106,6 +7105,18 @@ button.reel-opt:hover {
 :root[data-reflex-host] #shell > .top,
 :root[data-reflex-host] #shell > #feedTop {
   display: none;
+}
+/* Give the paired landscape Feed the whole window. The desktop column,
+   outer frame and stepping controls must not reserve space beside it. */
+:root[data-reflex-host="feed"].feed-mode.split-feed #shell {
+  max-width: none;
+  padding-inline: 0;
+}
+:root[data-reflex-host="feed"].feed-mode.split-feed .feed-desk-nav {
+  display: none;
+}
+:root[data-reflex-host="feed"].feed-mode.split-feed .feed-stage {
+  box-shadow: none;
 }
 :root[data-reflex-host="feed"].feed-mode .feed-desk-wrap {
   padding-block: 0;

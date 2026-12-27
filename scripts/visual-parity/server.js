@@ -9,7 +9,7 @@ const a = {
   session: "reflex",
   profile: "tom",
 };
-const summary = { rev: 1, open: 1, urgent: 0 };
+const summary = { rev: 1, open: 2, urgent: 0 };
 function state() {
   return {
     now: Date.now(),
@@ -24,16 +24,16 @@ function state() {
     version: 1,
   };
 }
+let input = "";
 function feed() {
   let at = Date.now() - 120000;
   return {
     ok: true,
     ...summary,
     projects: [],
-    posts: [
-      {
-        id: "p1",
-        seq: 1,
+    posts: [1, 2].map(seq => ({
+        id: "p" + seq,
+        seq,
         at,
         updatedAt: at,
         source: "agent",
@@ -47,7 +47,10 @@ function feed() {
         machine: "",
         title: "Review mobile layout",
         body: "The latest build is ready. Please check the terminal width and the comment composer on your phone.",
-        media: [],
+        media: [
+          { kind: "image", path: "/preview.png" },
+          { kind: "image", path: "/slide.png" },
+        ],
         options: [],
         mentions: [],
         tags: [],
@@ -56,8 +59,7 @@ function feed() {
         userUrgency: "",
         userReason: "",
         read: true,
-      },
-    ],
+      })),
   };
 }
 const paired = process.env.REFLEX_FIXTURE_TLS
@@ -114,6 +116,9 @@ Bun.serve({
         { headers: { "Content-Type": "text/html" } },
       );
     }
+    if (p === "/api/fixture-input") return Response.json({input});
+    if (p === "/api/media")
+      return new Response(Bun.file(u.search.includes("slide.png") ? "web/icon-maskable-512.png" : "web/icon-512.png"));
     if (p.startsWith("/api/"))
       return Response.json(
         p === "/api/state"
@@ -152,7 +157,8 @@ Bun.serve({
       );
     },
     message(w, m) {
-      console.log(String(m).slice(0, 100));
+      const msg = JSON.parse(String(m));
+      if (msg.type === "input") input = (input + msg.data).slice(-4096);
     },
   },
 });

@@ -36,21 +36,33 @@ final class CoreLink {
     static let shared = CoreLink()
     var attaches = 0
     var modes: [Bool] = []
+    var observeWait: CheckedContinuation<Void, Never>?
+    var holdObserver = false
+    let facts = CoreStream()
+    var latest: CoreStream?
     func attach(_ pane: String, cols: Int, rows: Int, history: Int, observe: Bool) async throws -> CoreStream {
         attaches += 1
         modes.append(observe)
-        return CoreStream()
+        let stream = CoreStream()
+        latest = stream
+        if observe && holdObserver {
+            await withCheckedContinuation { observeWait = $0 }
+        }
+        return stream
     }
     func subscribe(_ pane: String) async throws -> CoreStream {
-        CoreStream()
+        facts
     }
 }
 
 @MainActor
 final class CoreStream {
-    func start(data: @escaping (Data) -> Void, closed: @escaping (String) -> Void) {}
-    func close() {}
-    func write(_ bytes: Data) {}
+    var receive: ((Data) -> Void)?
+    var closed = false
+    var written = Data()
+    func start(data: @escaping (Data) -> Void, closed: @escaping (String) -> Void) { receive = data }
+    func close() { closed = true }
+    func write(_ bytes: Data) { written.append(bytes) }
     func resize(cols: Int, rows: Int) {}
 }
 

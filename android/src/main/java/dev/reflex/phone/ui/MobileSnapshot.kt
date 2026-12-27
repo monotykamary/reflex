@@ -16,7 +16,7 @@ internal fun WorkspaceSnapshot.mobileAgents(dark: Boolean, composer: JSONObject?
         .put("connected", connected).put("loading", loading).put("error", errorMessage)
         .put("agents", JSONArray(agents.map { a ->
             JSONObject().put("pane", a.id).put("parent", a.parent).put("seq", a.seq)
-                .put("title", a.displayTitle)
+                .put("createdAtMs", a.createdAtMs).put("title", a.displayTitle)
                 .put("label", listOf(a.name, a.repo).filter(String::isNotBlank).joinToString(" · "))
                 .put("harness", a.baseHarness).put("profile", a.profile).put("status", a.status)
                 .put("machine", a.remoteHost.orEmpty())

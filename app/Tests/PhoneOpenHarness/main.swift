@@ -51,6 +51,21 @@ func verify() async throws {
     viewer.close()
     try await viewer.open()
     check(CoreLink.shared.attaches == 4, "viewer reopens after close")
+    let core = CoreLink.shared
+    check(!viewer.type("ignored"), "observer cannot acknowledge typed bytes")
+    core.holdObserver = true
+    while core.facts.receive == nil { await Task.yield() }
+    core.facts.receive?(Data("{\"params\":{\"type\":\"size\",\"data\":{\"cols\":100,\"rows\":40}}}\n".utf8))
+    while core.observeWait == nil { await Task.yield() }
+    let stale = core.latest!
+    try await viewer.open(active: true)
+    let writer = core.latest!
+    core.observeWait?.resume()
+    for _ in 0..<20 { await Task.yield() }
+    check(stale.closed && !writer.closed, "late resize cannot displace input")
+    check(viewer.type("a") && writer.written == Data("a".utf8), "first key reaches the writer once")
+    viewer.close()
+    check(!viewer.type("b"), "closed channel does not acknowledge input")
     print("PhoneViewer opening: all checks passed")
     exit(0)
 }

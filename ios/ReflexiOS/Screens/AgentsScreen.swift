@@ -17,21 +17,10 @@ public struct AgentTreeNode: Identifiable, Equatable, Sendable {
 }
 
 public enum AgentTreeBuilder {
-    public static func statusOrder(_ status: String) -> Int {
-        switch status {
-        case "blocked": return 0
-        case "working": return 1
-        case "done": return 2
-        default: return 3
-        }
-    }
-
     public static func build(from agents: [AgentInfo]) -> [AgentTreeNode] {
         let sorted = agents.sorted { lhs, rhs in
-            let lOrder = statusOrder(lhs.status)
-            let rOrder = statusOrder(rhs.status)
-            if lOrder != rOrder { return lOrder < rOrder }
-            return lhs.seq > rhs.seq
+            let left = lhs.createdAtMs ?? 0, right = rhs.createdAtMs ?? 0
+            return left != right ? left > right : lhs.pane < rhs.pane
         }
         let listed = Set(sorted.map(\.pane))
         func parentPane(of a: AgentInfo) -> String? {
@@ -67,15 +56,21 @@ public struct AgentsScreen: View {
     @ObservedObject public var store: ReflexMobileStore
     public var onSelectAgent: (AgentInfo) -> Void
     let hideSearch: Bool
+    let hideComposer: Bool
 
     @Environment(\.colorScheme) private var scheme
     @State private var refreshing = false
     @State private var choosingPhoto = false
     @State private var pickedPhoto: PhotosPickerItem?
+    @State private var editingSearch = false
+    @State private var editingDraft = false
     let onNew: () -> Void
 
     public var body: some View {
-        MobileSurface(snapshot: snapshot, dispatch: handle)
+        MobileSurface(snapshot: snapshot, onEditing: { editor in
+            editingSearch = editor is UITextField
+            editingDraft = editor is UITextView
+        }, dispatch: handle)
             .photosPicker(isPresented: $choosingPhoto, selection: $pickedPhoto, matching: .images)
             .onChange(of: pickedPhoto) { _, item in
                 guard let item else { return }
@@ -92,6 +87,7 @@ public struct AgentsScreen: View {
         let agents: [[String: Any]] = store.state.railAgents.map { a in
             let profile = a.profile ?? ""
             return ["pane": a.pane, "parent": a.parent ?? "", "seq": a.seq, "status": a.status,
+             "createdAtMs": a.createdAtMs ?? 0,
              "title": a.title.isEmpty ? a.name : a.title, "machine": a.machine,
              "profile": profile.isEmpty ? ProfileSpec.split(a.kind).profile : profile,
              "label": [a.name, a.folder].filter { !$0.isEmpty }.joined(separator: " · "),
@@ -103,12 +99,14 @@ public struct AgentsScreen: View {
         let receipts = store.state.receipts.prefix(4).map {
             ["id": String($0.id), "title": $0.label.bare, "detail": $0.detail]
         }
-        return ["screen": "agents", "dark": scheme == .dark, "connected": store.connected,
-                "hideSearch": hideSearch,
+        var payload: [String: Any] = ["screen": "agents", "dark": scheme == .dark, "connected": store.connected,
+                "hideSearch": hideSearch && !editingSearch,
                 "loading": refreshing || store.connecting,
-                "agents": agents, "composer": store.askDraft.snapshot(store: store),
+                "agents": agents,
                 "prompts": store.livePrompts.map(item), "updates": store.passiveUpdates.map(item),
                 "stopped": stopped, "receipts": receipts]
+        if !hideComposer || editingDraft { payload["composer"] = store.askDraft.snapshot(store: store) }
+        return payload
     }
 
     private func handle(_ action: [String: String]) {

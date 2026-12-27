@@ -2,12 +2,14 @@ package dev.reflex.phone.ui
 
 import android.app.Activity
 import android.os.Bundle
+import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -60,24 +62,37 @@ internal class MobileHost(activity: Activity) : ReactPackage {
     override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> = emptyList()
 
     @Composable
-    fun Screen(screen: String, snapshot: String, modifier: Modifier, dispatch: (JSONObject) -> Unit) {
+    fun Screen(
+        screen: String,
+        snapshot: String,
+        modifier: Modifier,
+        visible: Boolean = true,
+        dispatch: (JSONObject) -> Unit,
+    ) {
         val palette = LocalMeniscus.current
         val backdrop = if (screen == "navigation") palette.surfaceCard else palette.canvasBg
         val props = remember(snapshot) { Bundle().apply { putString("snapshot", snapshot) } }
         // Compose can release the previous tab's view after creating the next.
         // Bind actions to the composition lifecycle, independent of view disposal.
         val latest = rememberUpdatedState(dispatch)
+        val shown = rememberUpdatedState(visible)
         DisposableEffect(this, screen) {
-            val active: (JSONObject) -> Unit = { latest.value(it) }
+            val active: (JSONObject) -> Unit = { if (shown.value) latest.value(it) }
             handlers[screen] = active
             onDispose { handlers.remove(screen, active) }
         }
         AndroidView(
-            modifier = modifier,
+            // Keep the React tree measured at its normal size, but never place
+            // a hidden root in the Compose layout or pointer hit-test tree.
+            modifier = if (visible) modifier else Modifier.layout { measurable, constraints ->
+                measurable.measure(constraints)
+                layout(0, 0) {}
+            }.then(modifier),
             factory = { context ->
                 ReactRootView(context).apply { startReactApplication(manager, "ReflexMobile", props) }
             },
             update = { root ->
+                root.visibility = if (visible) View.VISIBLE else View.INVISIBLE
                 // Match Workspace.tsx while Hermes mounts the new tab.
                 root.setBackgroundColor(backdrop.toArgb())
                 if (root.appProperties !== props) root.appProperties = props

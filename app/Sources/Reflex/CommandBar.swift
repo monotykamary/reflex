@@ -1660,7 +1660,7 @@ struct CommandBar: View {
         if i == 0 && c.id == model.pick { return model.unsure ? "\(providerLabel)'s best guess" : "\(providerLabel)'s pick" }
         func group(_ k: Candidate.Kind) -> String {
             switch k {
-            case .session: return model.mode == .search ? "Open a session" : "Sessions"
+            case .session: return model.mode == .search ? "Session" : "Sessions"
             case .ask: return "Ask"
             case .folder: return "Start in a folder"
             case .newFolder, .chooseFolder: return "Other"

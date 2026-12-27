@@ -18,7 +18,7 @@ const agents = [
 ]
 const rows = (list, filters = {}) =>
   agentModel(list, {...initialSelection, ...filters}).rows.map(({agent, depth}) => [agent.pane, depth])
-test('show blocked roots first and keep children next to parents', () => {
+test('order undated roots by pane and keep children next to parents', () => {
   assert.deepEqual(rows(agents), [
     ['other', 0],
     ['parent', 0],
@@ -27,6 +27,14 @@ test('show blocked roots first and keep children next to parents', () => {
   assert.deepEqual(rows(agents, {machine: 'local'}), [['child', 0]])
   assert.deepEqual(rows(agents, {status: 'blocked', harness: 'codex', query: ' @MINI2 '}), [['other', 0]])
   assert.deepEqual(rows(agents, {machine: 'removed', harness: 'removed'}), rows(agents))
+})
+test('creation order survives activity and reconnects across machines', () => {
+  const recent = {...agents[0], createdAtMs: 30, status: 'done'}
+  const older = {...agents[2], createdAtMs: 20, seq: 999}
+  const expected = [['parent', 0], ['child', 1], ['other', 0]]
+  assert.deepEqual(rows([older, recent, agents[1]]), expected)
+  assert.deepEqual(rows([agents[1], recent, {...older, status: 'working'}]), expected)
+  assert.deepEqual(rows(agents.slice().reverse()), rows(agents))
 })
 test('cyclic and deep parent chains never hide or duplicate a session', () => {
   const chain = Array.from({length: 10000}, (_, i) => ({
