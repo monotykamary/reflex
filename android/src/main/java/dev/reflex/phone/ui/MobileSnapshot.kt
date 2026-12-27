@@ -12,13 +12,13 @@ internal val terminalThemeNames = listOf(
 )
 
 internal fun WorkspaceSnapshot.mobileAgents(dark: Boolean, composer: JSONObject? = null): String =
-    JSONObject().put("screen", "agents").put("composer", composer).put("dark", dark).put("selectedPane", selectedPaneId)
+    JSONObject().put("screen", "agents").put("composer", composer).put("dark", dark)
         .put("connected", connected).put("loading", loading).put("error", errorMessage)
         .put("agents", JSONArray(agents.map { a ->
             JSONObject().put("pane", a.id).put("parent", a.parent).put("seq", a.seq)
                 .put("title", a.displayTitle)
-                .put("label", listOfNotNull(a.name, a.profile, a.repo).filter(String::isNotBlank).joinToString(" · "))
-                .put("harness", profileSpec(a.harness, a.profile)).put("status", a.status)
+                .put("label", listOf(a.name, a.repo).filter(String::isNotBlank).joinToString(" · "))
+                .put("harness", a.baseHarness).put("profile", a.profile).put("status", a.status)
                 .put("machine", a.remoteHost.orEmpty())
         }))
         .put("prompts", JSONArray(livePrompts.map { q ->

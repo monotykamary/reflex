@@ -1,5 +1,6 @@
 import {useContext} from 'react'
 import {ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native'
+import {reflexIcon} from './logos'
 import type {Snapshot, Tab} from './contract'
 import {Palette, s, useSend} from './ui'
 
@@ -83,7 +84,7 @@ export function Pairing({data}: {data: Snapshot}) {
   return (
     <ScrollView contentContainerStyle={styles.center}>
       <View style={styles.pair}>
-        <Image source={require('./icons/reflex.png')} style={styles.brand} />
+        <Image source={reflexIcon} style={styles.brand} />
         <Text accessibilityRole="header" style={[s.heading, {color: c.ink, textAlign: 'center'}]}>
           Pair your Mac
         </Text>

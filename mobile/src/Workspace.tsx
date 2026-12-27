@@ -1,6 +1,7 @@
 import {useContext, useMemo} from 'react'
 import {Alert, Pressable, ScrollView, Switch, Text, View} from 'react-native'
 import type {Setting, Snapshot} from './contract'
+import {ThemePicker} from './ThemePicker'
 import {Profiles} from './Profiles'
 import {Agents} from './Agents'
 
@@ -94,7 +95,8 @@ function Preference({row}: {row: Setting}) {
           />
         </>
       )}
-      {row.kind === 'select' && (
+      {row.kind === 'select' && row.id === 'theme' && <ThemePicker row={row} change={change} />}
+      {row.kind === 'select' && row.id !== 'theme' && (
         <View style={s.wrap}>
           {row.options?.map((option) => (
             <Button

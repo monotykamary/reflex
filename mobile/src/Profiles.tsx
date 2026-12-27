@@ -2,8 +2,9 @@ import {useContext} from 'react'
 import {Image, RefreshControl, ScrollView, Text, View} from 'react-native'
 import {groupLimits, tokenLife, type Profile} from '../../frontend/src/profileModel'
 import type {Snapshot} from './contract'
+import {profileColors, profileName} from './appearance'
 import {logos} from './logos'
-import {Button, Card, Palette, s, useSend} from './ui'
+import {Button, Card, dark, Palette, s, useSend} from './ui'
 
 const date = new Intl.DateTimeFormat(undefined, {
   month: 'short',
@@ -16,7 +17,8 @@ function Usage({profile, launch}: {profile: Profile; launch?: boolean}) {
   const send = useSend()
   const c = useContext(Palette)
   const {name, status, usage} = profile
-  const harness = name.split('[')[0]
+  const {harness, suffix} = profileName(name)
+  const colors = profileColors(harness, c === dark)
   const logo = logos.get(harness === 'pi-fabric' ? 'pi' : harness)
   const warning =
     status?.warning ||
@@ -41,7 +43,10 @@ function Usage({profile, launch}: {profile: Profile; launch?: boolean}) {
             />
           )}
           <View style={{flex: 1, gap: 3}}>
-            <Text style={[s.title, {color: c.ink}]}>{name}</Text>
+            <Text style={[s.title, {color: c.ink}]}>
+              {harness}
+              <Text style={{color: colors.text}}>{suffix}</Text>
+            </Text>
             <Text style={[s.detail, {color: warning ? c.blocked : c.dim}]}>
               {subtitle || (warning ? 'Check usage' : 'Signed in')}
             </Text>
@@ -67,7 +72,7 @@ function Usage({profile, launch}: {profile: Profile; launch?: boolean}) {
                             width: `${used}%`,
                             height: 6,
                             borderRadius: 3,
-                            backgroundColor: used > 85 ? c.blocked : c.blue,
+                            backgroundColor: colors.tint,
                           }}
                         />
                       </View>

@@ -36,6 +36,20 @@ enum PairedRoute: Equatable {
     }
 }
 
+enum DesktopPresentation: Equatable {
+    case closed, inline, fullscreen
+
+    mutating func setStreaming(_ streaming: Bool) {
+        if !streaming { self = .closed }
+        else if self == .closed { self = .fullscreen }
+    }
+
+    mutating func toggleFullscreen() {
+        guard self != .closed else { return }
+        self = self == .fullscreen ? .inline : .fullscreen
+    }
+}
+
 /// Live surfaces share the paired Mac’s website data and a session-only cookie.
 struct PairedWebScreen: View {
     let route: PairedRoute
@@ -43,8 +57,9 @@ struct PairedWebScreen: View {
     @ObservedObject var keyDeck: KeyDeckState
     var onExit: () -> Void
     var onPane: (String) -> Void = { _ in }
-    var onImmersive: (Bool) -> Void = { _ in }
+    var onPresentation: (DesktopPresentation) -> Void = { _ in }
 
+    @Environment(\.colorScheme) private var scheme
     @State private var failed = false
     @State private var classic = false
 
@@ -71,10 +86,10 @@ struct PairedWebScreen: View {
                 }
             } else if let url {
                 PairedWebView(url: url, route: route, dataStore: store.webDataStore,
-                              token: store.serverToken, classic: classic,
-                              onExit: onExit, onPane: onPane, onImmersive: onImmersive) {
+                              token: store.serverToken, classic: classic, scheme: scheme,
+                              onExit: onExit, onPane: onPane, onPresentation: onPresentation) {
                     failed = true
-                    onImmersive(false)
+                    onPresentation(.closed)
                 }
                 .id(url)
             }
@@ -99,9 +114,10 @@ private struct PairedWebView: UIViewRepresentable {
     let dataStore: WKWebsiteDataStore
     let token: String
     let classic: Bool
+    let scheme: ColorScheme
     let onExit: () -> Void
     let onPane: (String) -> Void
-    let onImmersive: (Bool) -> Void
+    let onPresentation: (DesktopPresentation) -> Void
     let onFailure: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -111,10 +127,15 @@ private struct PairedWebView: UIViewRepresentable {
         config.websiteDataStore = dataStore
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        config.preferences.isElementFullscreenEnabled = true
+        // HTML fullscreen adds a WebKit close button above the remote menu
+        // bar. Only the embedded desktop uses the native fullscreen bridge.
+        let desktop = route == .desktops && !classic
+        config.preferences.isElementFullscreenEnabled = !desktop
         let coordinator = context.coordinator
         config.userContentController.add(coordinator, name: "reflexTerminal")
+        if desktop { config.userContentController.add(coordinator, name: "reflexNative") }
         let web = WKWebView(frame: .zero, configuration: config)
+        web.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
         web.navigationDelegate = coordinator
         web.uiDelegate = coordinator
         web.scrollView.contentInsetAdjustmentBehavior = .never
@@ -123,13 +144,17 @@ private struct PairedWebView: UIViewRepresentable {
         return web
     }
 
-    func updateUIView(_ web: WKWebView, context: Context) { context.coordinator.parent = self }
+    func updateUIView(_ web: WKWebView, context: Context) {
+        context.coordinator.parent = self
+        web.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+    }
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         coordinator.stop()
         web.navigationDelegate = nil
         web.uiDelegate = nil
         web.configuration.userContentController.removeScriptMessageHandler(forName: "reflexTerminal")
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "reflexNative")
         web.stopLoading()
         web.pauseAllMediaPlayback()
         web.closeAllMediaPresentations(completionHandler: nil)
@@ -140,6 +165,7 @@ private struct PairedWebView: UIViewRepresentable {
         var parent: PairedWebView
         private var timeout: Task<Void, Never>?
         private var stopped = false
+        private var presentation = DesktopPresentation.closed
         init(_ parent: PairedWebView) { self.parent = parent }
 
         func start(_ web: WKWebView) {
@@ -244,8 +270,19 @@ private struct PairedWebView: UIViewRepresentable {
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail() }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard !stopped, !parent.classic, message.frameInfo.isMainFrame, paired(message.frameInfo.request.url),
+            guard !stopped, !parent.classic, let url = message.frameInfo.request.url, paired(url),
                   let payload = message.body as? [String: Any] else { return }
+            if message.name == "reflexNative" {
+                guard parent.route == .desktops, presentation != .closed,
+                      !message.frameInfo.isMainFrame, url.path.hasPrefix("/desktop/"),
+                      payload["action"] as? String == "toggleFullscreen" else { return }
+                presentation.toggleFullscreen()
+                parent.onPresentation(presentation)
+                let enabled = presentation == .fullscreen
+                message.webView?.evaluateJavaScript("window.__reflexNativeFullscreen?.(\(enabled), false)")
+                return
+            }
+            guard message.frameInfo.isMainFrame else { return }
             if payload["event"] as? String == "haptic" {
                 MeniscusHaptics.shared.keyTap()
                 return
@@ -259,7 +296,10 @@ private struct PairedWebView: UIViewRepresentable {
             switch payload["event"] as? String {
             case "ready", "state":
                 timeout?.cancel()
-                parent.onImmersive(payload["streaming"] as? Bool == true || payload["terminal"] as? Bool == true)
+                if parent.route == .desktops {
+                    presentation.setStreaming(payload["streaming"] as? Bool == true)
+                    parent.onPresentation(presentation)
+                }
             case "exit": parent.onExit()
             case "created":
                 if case .new = parent.route { parent.onPane(payload["pane"] as? String ?? "") }

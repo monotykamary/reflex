@@ -1,13 +1,14 @@
 import Foundation
-// Stubs: an agent, and the rail's order (waiting, working, done, idle).
-struct AgentInfo: Equatable { var pane: String; var status: String; var cwd: String; var parent: String? = nil }
-enum Rail {
-    @MainActor static func ordered(_ a: [AgentInfo]) -> [AgentInfo] {
-        let r = ["blocked": 0, "working": 1, "done": 2]
-        return a.enumerated().sorted { (r[$0.element.status] ?? 3, $0.offset) < (r[$1.element.status] ?? 3, $1.offset) }.map(\.element)
-    }
+struct AgentInfo: Equatable {
+    var pane: String
+    var status: String
+    var cwd: String
+    var parent: String? = nil
+    var createdAtMs: Int? = nil
 }
-func a(_ p: String, _ s: String, _ c: String, from: String? = nil) -> AgentInfo { AgentInfo(pane: p, status: s, cwd: c, parent: from) }
+func a(_ p: String, _ s: String, _ c: String, from: String? = nil) -> AgentInfo {
+    AgentInfo(pane: p, status: s, cwd: c, parent: from, createdAtMs: Int(p))
+}
 let folder: (AgentInfo) -> String = { ($0.cwd as NSString).lastPathComponent }
 nonisolated(unsafe) var fails = 0
 func check(_ ok: Bool, _ what: String) { print((ok ? "PASS " : "FAIL ") + what); if !ok { fails += 1 } }
@@ -20,7 +21,7 @@ MainActor.assumeIsolated {
     s.update([a("1", "idle", "/p/x"), a("2", "working", "/p/x"), a("3", "idle", "/p/y"), a("4", "blocked", "/p/z")], folder: folder, now: t0)
     let opened = flat(s)
     check(s.groups.first?.folder == "x" && s.groups.last?.folder == nil, "opens sorted: the group, then the one-agent ones")
-    check(opened == ["2", "1", "4", "3"], "opens sorted by state within each part (\(opened))")
+    check(opened == ["2", "1", "4", "3"], "opens sorted by creation within each part (\(opened))")
     // States change: nothing moves, the rows update.
     s.update([a("1", "blocked", "/p/x"), a("2", "idle", "/p/x"), a("3", "working", "/p/y"), a("4", "idle", "/p/z")], folder: folder, now: t0 + 1)
     check(flat(s) == opened, "a change of state moves no row")
@@ -41,11 +42,25 @@ MainActor.assumeIsolated {
     again.update([a("1", "idle", "/p/x"), a("2", "blocked", "/p/x")], folder: folder, now: t0)
     check(flat(again) == ["2", "1"], "a list opened again sorts afresh")
 
+    var machines = SteadyRows()
+    var older = AgentInfo(pane: "mini/t5", status: "blocked", cwd: "/x", createdAtMs: 100)
+    let newer = AgentInfo(pane: "mini2/t1", status: "idle", cwd: "/x", createdAtMs: 200)
+    machines.update([older, newer], folder: folder)
+    check(flat(machines) == [newer.pane, older.pane], "creation outranks activity across machines")
+    older.status = "working"
+    machines = SteadyRows()
+    machines.update([newer, older], folder: folder)
+    check(flat(machines) == [newer.pane, older.pane], "reopening preserves order across state changes")
+    older.createdAtMs = 200
+    machines = SteadyRows()
+    machines.update([newer, older], folder: folder)
+    check(flat(machines) == [older.pane, newer.pane], "equal timestamps use full pane address")
+
     // Started by another agent: under it, whatever its own state or folder.
     var n = SteadyRows()
     n.update([a("p", "idle", "/p/x"), a("c", "blocked", "/p/x", from: "p"), a("q", "working", "/p/y"),
               a("g", "working", "/p/z", from: "c"), a("o", "done", "/p/w", from: "gone")], folder: folder, now: t0)
-    check(flat(n) == ["q", "o", "p", "c", "g"], "children open under their starter, theirs under them (\(flat(n)))")
+    check(flat(n) == ["o", "p", "c", "g", "q"], "children open under their starter, theirs under them (\(flat(n)))")
     check(n.groups.allSatisfy { $0.folder == nil }, "its children don't make a starter's folder a group")
     let shown = Set(flat(n))
     check([n.depth("p", among: shown), n.depth("c", among: shown), n.depth("g", among: shown), n.depth("o", among: shown)] == [0, 1, 2, 0],
@@ -56,13 +71,13 @@ MainActor.assumeIsolated {
     n.update([a("p", "idle", "/p/x"), a("c", "blocked", "/p/x", from: "p"), a("q", "working", "/p/y"),
               a("g", "working", "/p/z", from: "c"), a("o", "done", "/p/w", from: "gone"),
               a("c2", "blocked", "/p/x", from: "p"), a("r2", "idle", "/p/v", from: "r"), a("r", "idle", "/p/v")], folder: folder, now: t0 + 1)
-    check(flat(n) == ["q", "o", "p", "c", "g", "c2", "r", "r2"], "new children join under their starter (\(flat(n)))")
+    check(flat(n) == ["o", "p", "c", "g", "c2", "q", "r", "r2"], "new children join under their starter (\(flat(n)))")
     // The starter goes: its children stay where they are, no longer indented.
     let left = [a("c", "blocked", "/p/x", from: "p"), a("q", "working", "/p/y"), a("g", "working", "/p/z", from: "c"),
                 a("o", "done", "/p/w", from: "gone"), a("c2", "blocked", "/p/x", from: "p"), a("r2", "idle", "/p/v", from: "r"), a("r", "idle", "/p/v")]
     n.update(left, folder: folder, now: t0 + 2)
     n.update(left, folder: folder, now: t0 + 3 + SteadyRows.grace)
-    check(flat(n) == ["q", "o", "c", "g", "c2", "r", "r2"] && n.depth("c", among: Set(flat(n))) == 0 && n.depth("g", among: Set(flat(n))) == 1,
+    check(flat(n) == ["o", "c", "g", "c2", "q", "r", "r2"] && n.depth("c", among: Set(flat(n))) == 0 && n.depth("g", among: Set(flat(n))) == 1,
           "a starter gone: its children stay put, a level up (\(flat(n)))")
     var moved = SteadyRows()
     let lead = a("lead", "idle", "/p/x"), worker = a("worker", "working", "/p/y")

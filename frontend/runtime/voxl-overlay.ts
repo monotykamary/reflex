@@ -69,6 +69,9 @@
       user-select: none !important;
       -webkit-user-select: none !important;
     }
+    /* The remote canvas is focused programmatically. Leave keyboard
+       focus rings on the actual controls. */
+    #surface:focus { outline: none; }
     #kbd {
       cursor: default !important;
       caret-color: transparent !important;
@@ -353,10 +356,39 @@
     }
 
     body.reflex-nimvo-active #tools {
+      visibility: hidden !important;
       opacity: 0 !important;
       pointer-events: none !important;
     }
 
+    /* Voxl owns the monitor list inside its toolbar. Keep that menu usable
+       without exposing the legacy buttons or their hit targets. */
+    body.reflex-nimvo-active #tools:has(#display-menu:not([hidden])) {
+      position: fixed;
+      width: max-content;
+      opacity: 1 !important;
+      background: none;
+      box-shadow: none;
+      border: 0;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      top: auto;
+      bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+      right: auto;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+    }
+    body.reflex-nimvo-active #tools:has(#display-menu:not([hidden])) > :not(#display-picker),
+    body.reflex-nimvo-active #tools #display-btn { display: none; }
+    body.reflex-nimvo-active #tools #display-menu:not([hidden]) {
+      position: static;
+      visibility: visible !important;
+      pointer-events: auto !important;
+      max-height: 65vh;
+      overflow: auto;
+    }
+    body:has(#tools.read-only) #rx-hotbar :is(#rx-cap-2, #rx-cap-3, [data-hb=layout]) { display: none; }
     body.reflex-trackpad-deck-open :is(#rx-hotbar, #rx-hotbar-pill),
     body.reflex-keydeck-open #rx-hotbar { display: none !important; }
     #rx-hotbar-pill { transition: opacity 220ms ease; }
@@ -1694,17 +1726,8 @@
   }
 
   function shouldShowNimvoChrome() {
-    if (inIframe) return false
-    const qs = (() => {
-      try {
-        return new URLSearchParams(location.search || '')
-      } catch {
-        return null
-      }
-    })()
-    if (qs?.get('nimvo') === '0') return false
-    if (qs?.get('nimvo') === '1' || posturePref !== 'auto') return true
-    return isTouchPosture() || isMobileOS || window.innerWidth <= 1200
+    // Keep the same toolbar when a Mac window grows or an iPad switches to a mouse.
+    return !inIframe && new URLSearchParams(location.search).get('nimvo') !== '0'
   }
 
   const hingeGutter = document.createElement('div')
@@ -1820,6 +1843,20 @@
         toggleSwapCmdCtrl()
         openPopover('settings')
       })
+      if (camState.active && (camState.canFlip || camState.devices.length > 1)) {
+        addRow('Switch camera', 'Next', false, () => {
+          closeRemotePopovers()
+          flipCamera()
+        })
+      }
+      if (nativeHost && !embeddedStream) {
+        for (const [title, action] of [['Open in browser', 'openBrowser'], ['Close stream', 'close']]) {
+          addRow(title, '', false, () => {
+            closeRemotePopovers()
+            window.webkit?.messageHandlers?.reflexNative?.postMessage({action})
+          })
+        }
+      }
       addRow('Collapse Hotbar', 'Slim pill', false, () => {
         closeRemotePopovers()
         setHotbarCollapsed(true)
@@ -1827,7 +1864,7 @@
     } else if (kind === 'displays') {
       addTitle('Display & Viewport')
       const displayBtn = document.getElementById('display-btn')
-      if (displayBtn) {
+      if (displayBtn && !displayBtn.closest('[hidden]') && !displayBtn.matches(':disabled')) {
         addRow('Switch Mac Display', 'Monitors', false, () => {
           closeRemotePopovers()
           displayBtn.click()
@@ -4100,6 +4137,11 @@
     },
     {capture: true, passive: true},
   )
+
+  // Take over before the first paint. Keep the upstream toolbar available
+  // if the overlay fails to load or the user explicitly requests it.
+  syncHotbarVisuals()
+  document.getElementById('rx-toolbar-pending')?.remove()
 
   // Initial sync once voxl finishes setting up #tools, #pointer, and #kbd
   installMobileKeyboardGuard()

@@ -50,10 +50,12 @@ class MobileSnapshotTest {
         val result = JSONObject(state.mobileAgents(dark = true))
         assertTrue(result.getBoolean("dark"))
         assertFalse(result.toString().contains("secret"))
-        assertEquals(pane, result.getString("selectedPane"))
+        assertFalse(result.has("selectedPane"))
         assertEquals("Checked layout", result.getJSONArray("receipts").getJSONObject(0).getString("detail"))
         val agent = result.getJSONArray("agents").getJSONObject(0)
-        assertEquals("codex[work]", agent.getString("harness"))
+        assertEquals("codex", agent.getString("harness"))
+        assertEquals("work", agent.getString("profile"))
+        assertEquals("name", agent.getString("label"))
         assertEquals("mini/parent", agent.getString("parent"))
         assertEquals(7, agent.getInt("seq"))
         val prompt = result.getJSONArray("prompts").getJSONObject(0)
@@ -67,7 +69,7 @@ class MobileSnapshotTest {
         try {
             bridge.selectAgentPane("mini/agent-1")
             assertEquals("mini/agent-1", bridge.workspace.value.selectedPaneId)
-            assertEquals("mini/agent-1", JSONObject(bridge.workspace.value.mobileAgents(true)).getString("selectedPane"))
+            assertFalse(JSONObject(bridge.workspace.value.mobileAgents(true)).has("selectedPane"))
         } finally {
             bridge.close()
         }

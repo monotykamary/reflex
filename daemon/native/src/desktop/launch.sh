@@ -51,17 +51,55 @@ fi
   "$bin" --addr=127.0.0.1 --port="$port" --allowed-hosts=127.0.0.1,localhost --title="$title" --enable-resize "$@" </dev/null 3<&- &
 else
 
-# A dedicated BetterDisplay screen is opt-in on the streaming Mac. Physical
-# panels and existing virtual desktops are left in place. Keep the Voxl
-# password and stdin watchdog private to this wrapper and its child.
+# The helper owns a temporary display or app-only mirror for the lifetime of this launcher.
+# Keep the Voxl password and watchdog private to this wrapper and its child.
 viewer_owned=
+viewer_id=
+viewer_pid=
+viewer_dir=
+stop_temporary_viewer() {
+  if [ -n "$viewer_pid" ]; then
+    kill "$viewer_pid" 2>/dev/null || :
+    wait "$viewer_pid" 2>/dev/null || :
+    viewer_pid=
+  fi
+  if [ -n "$viewer_dir" ]; then
+    unlink "$viewer_dir/id" 2>/dev/null || :
+    rmdir "$viewer_dir" 2>/dev/null || :
+    viewer_dir=
+  fi
+}
+start_temporary_viewer() {
+  helper=${REFLEX_VIEWER_HELPER:-/Applications/Reflex.app/Contents/Resources/reflex-viewer}
+  [ -x "$helper" ] || return 1
+  viewer_dir=$(mktemp -d /tmp/reflex-viewer.XXXXXXXX) || return 1
+  : >"$viewer_dir/id" || return 1
+  (unset VOXL_PASSWORD; exec "$helper" --hold "$$" "${viewer_id:-0}") </dev/null 3<&- >"$viewer_dir/id" &
+  viewer_pid=$!
+  count=0
+  while [ "$count" -lt 40 ] && kill -0 "$viewer_pid" 2>/dev/null; do
+    if IFS= read -r source < "$viewer_dir/id"; then
+      case "$source" in ''|0|*[!0-9]*) break ;; esac
+      [ -z "$viewer_id" ] || [ "$source" = "$viewer_id" ] || break
+      viewer_id=$source
+      echo "REFLEX_VIEWER:temporary" >&2
+      return 0
+    fi
+    sleep 0.1
+    count=$((count + 1))
+  done
+  stop_temporary_viewer
+  return 1
+}
 viewer_cli() (
   unset VOXL_PASSWORD
   exec "$bd" "$@" </dev/null 3<&-
 )
 release_viewer() {
+  stop_temporary_viewer
   if [ -n "$viewer_owned" ]; then
     viewer_cli set -objectType=virtualScreen "-tagID=$viewer_tag" -connected=off >/dev/null || :
+    viewer_owned=
   fi
 }
 start_viewer() {
@@ -76,7 +114,6 @@ start_viewer() {
   case "$state" in
     off)
       viewer_owned=1
-      trap release_viewer EXIT
       viewer_cli set -objectType=virtualScreen "-tagID=$viewer_tag" -connected=on >/dev/null || return 1
       ;;
     on) ;;
@@ -96,17 +133,42 @@ start_viewer() {
   done
   return 1
 }
+matched=0
 for arg in "$@"; do
-  [ "$arg" = --enable-resize ] || continue
+  case "$arg" in
+    --enable-resize) matched=1 ;;
+    --display|--display=*) matched=0; break ;;
+  esac
+done
+if [ "$os" = Darwin ] && [ "$matched" = 1 ]; then
+  trap release_viewer EXIT
+  trap 'exit 1' INT TERM HUP
+  require_viewer=
   viewer_tag=$(/usr/bin/defaults read dev.reflex.app viewerScreenTag 2>/dev/null || :)
-  case "$viewer_tag" in ''|0|*[!0-9]*) break ;; esac
-  if ! start_viewer; then
+  case "$viewer_tag" in
+    ''|0|*[!0-9]*) ;;
+    *)
+      require_viewer=1
+      if ! start_viewer; then
+        # A stale BetterDisplay tag can use a fresh, temporary source.
+        # Detach any partially connected display before testing eligibility.
+        release_viewer
+        viewer_id=
+      fi
+      ;;
+  esac
+  # Reuse a connected display without changing its existing arrangement.
+  # Only a fresh display may become a temporary mirror source.
+  if [ -z "$viewer_id" ] || [ -n "$viewer_owned" ]; then
+    pref=$(/usr/bin/defaults read dev.reflex.app viewerMirror 2>/dev/null || :)
+    [ "$pref" = 0 ] || start_temporary_viewer || :
+  fi
+  if [ -n "$require_viewer" ] && [ -z "$viewer_id" ]; then
     echo "VOXL_ERR:viewer_display" >&2
     exit 1
   fi
-  set -- "$@" "--display=$viewer_id"
-  break
-done
+  [ -z "$viewer_id" ] || set -- "$@" "--display=$viewer_id"
+fi
 
 # Preserve the selected monitor's eligible mode list even with a quiet parent logger.
 export RUST_LOG="${RUST_LOG:-info},voxl::mac::screen=info"

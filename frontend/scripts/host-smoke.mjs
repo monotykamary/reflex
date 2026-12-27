@@ -18,6 +18,7 @@ export async function verifyNativeSurfaces(browser) {
     window.iosEvents = []
     localStorage.setItem('reflex.token', 'stale')
     window.webkit = {messageHandlers: {reflexTerminal: {postMessage: event => window.iosEvents.push(event)}}}
+    if (window !== window.top) window.webkit.messageHandlers.reflexNative = {postMessage: event => window.iosEvents.push(event)}
     window.ReflexTerminal = {postMessage: data => window.events.push(JSON.parse(data))}
   })
   page.on('pageerror', e => errors.push(e.message))
@@ -99,7 +100,13 @@ export async function verifyNativeSurfaces(browser) {
   await overlay.locator('#rx-popover.open').waitFor({state: 'detached'})
   await back()
   assert.equal((await events()).at(-1).streaming, false)
+  // A WebKit-hosted stream starts edge to edge without HTML fullscreen.
+  await page.evaluate(() => { window.webkit.messageHandlers.reflexNative = {postMessage() {}} })
   await page.locator('[data-stream-ro="mini"]').click()
+  await overlay.locator('body.reflex-fs-clean').waitFor()
+  await overlay.locator('[data-hb=displays]').click()
+  await overlay.getByText('Toggle Fullscreen').click()
+  assert.equal(await overlay.locator('body').evaluate(() => window.iosEvents.at(-1).action), 'toggleFullscreen')
   await overlay.locator('[data-hb=back]').click()
   await page.waitForSelector('#desktopViewer', {state: 'detached'})
   assert.deepEqual(requests.filter(r => r.path === '/api/desktops/start').map(r => JSON.parse(r.body).readOnly), [false, true])

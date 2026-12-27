@@ -11,13 +11,19 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export HOME="$work" REFLEX_DATA="$work/data" XDG_CONFIG_HOME="$work/config"
 unset REFLEX_HELPER REFLEX_LINK_BIN REFLEX_STREAM_BIN HC_TERMINAL_ID HERDR_PANE_ID
-for bin in "$resources/reflexd" "$resources/reflex-keys" "$scripts/reflex-helper" "$scripts/reflex-link" "$scripts/reflex-stream-native"; do
+for bin in "$resources/reflexd" "$resources/reflex-viewer" "$resources/reflex-keys" "$scripts/reflex-helper" "$scripts/reflex-link" "$scripts/reflex-stream-native"; do
     test -x "$bin"
     file "$bin" | grep 'Mach-O.*arm64'
     if otool -l "$bin" | grep -Eq '__go_buildinfo|__bun'; then
         echo "Unexpected runtime in $bin" >&2
         exit 1
     fi
+done
+# Read-only probes. Neither command registers or mirrors a display.
+"$resources/reflex-viewer" --check | grep -Eq '^virtual=[01] eligible=[01] headless=[01]$'
+"$resources/reflex-viewer" --modes > "$work/viewer-modes"
+for mode in 1920x1080 800x1218 1218x800 800x1732 1732x800; do
+    grep -qx "$mode" "$work/viewer-modes"
 done
 gzip -dc "$scripts/reflex-helper.gz" | cmp - "$scripts/reflex-helper"
 for arch in amd64 arm64; do

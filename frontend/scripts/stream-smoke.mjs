@@ -6,11 +6,15 @@ import {chromium} from 'playwright-core'
 const browser = await chromium.launch({executablePath: process.env.CHROME_PATH})
 try {
   // macOS: a stream losing focus must never re-focus its hidden textarea.
-  const mac = await browser.newPage({viewport: {width: 1000, height: 700}})
+  const mac = await browser.newPage({viewport: {width: 1600, height: 900}})
+  mac.setDefaultTimeout(5000)
   await mac.setContent(`
     <style>body{margin:0}#surface{width:100vw;height:75vh}</style>
     <div id="surface" tabindex="0"><canvas id="screen"></canvas></div>
-    <textarea id="kbd"></textarea><div id="tools"></div><div id="status" style="display:none"></div>
+    <textarea id="kbd"></textarea><div id="tools"><div id="display-picker">
+    <button id="display-btn" onclick="document.querySelector('#display-menu').hidden=false"></button>
+    <div id="display-menu" hidden><button onclick="this.parentElement.hidden=true">Main screen</button></div>
+    </div></div><div id="status" style="display:none"></div>
   `)
   await mac.evaluate(() => {
     window.messages = []
@@ -23,6 +27,8 @@ try {
     window.addEventListener('blur', () => window.blurs++)
   })
   await mac.addScriptTag({path: new URL('../../web/voxl-overlay.js', import.meta.url).pathname})
+  assert.ok(await mac.locator('#rx-hotbar').isVisible(), 'wide Mac starts with the bottom toolbar')
+  assert.equal(await mac.locator('#tools').isVisible(), false)
   await mac.waitForFunction(() => document.activeElement === document.querySelector('#kbd'))
   await mac.evaluate(() => {
     document.querySelector('#kbd').blur()
@@ -42,6 +48,10 @@ try {
     }
   })
   assert.deepEqual(await mac.evaluate(() => remoteKeys), ['KeyA', 'Space', 'KeyQ'])
+  await mac.locator('[data-hb=displays]').click()
+  await mac.getByText('Switch Mac Display').click()
+  await mac.getByText('Main screen').click()
+  assert.equal(await mac.locator('#display-btn').isVisible(), false)
   await mac.evaluate(() => document.querySelector('#tools').classList.add('read-only'))
   assert.equal(await mac.evaluate(() => window.__reflexNativeCanCapture(.5, .4)), false)
   assert.equal(await mac.evaluate(() => messages.at(-1).action), 'releaseCapture')

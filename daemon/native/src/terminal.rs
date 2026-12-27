@@ -283,7 +283,7 @@ fn agent(t: &Value) -> Value {
     };
     json!({"pane":pane,"name":first(&[text(t,"name"),pane]),"kind":k,"status":status,"blockKind":text(&t["status"],"kind"),
  "cwd":first(&[text(&t["foreground"],"cwd"),text(t,"cwd")]),"title":title,"seq":num(&t["status_ms"])%1_000_000_000,
- "session":text(&t["labels"],"reflex.session"),"parent":text(t,"parent"),"profile":text(&t["labels"],"reflex.profile")})
+ "createdAtMs":num(&t["created_ms"]),"session":text(&t["labels"],"reflex.session"),"parent":text(t,"parent"),"profile":text(&t["labels"],"reflex.profile")})
 }
 // Mark a kept shell only after the foreground job is known. A replaced
 // shell retains the old pid, which distinguishes restart from a normal exit.
@@ -821,11 +821,12 @@ mod tests {
     use super::*;
     #[test]
     fn classify() {
-        let t = json!({"address":"box/t3","status":{"app":"claude-code"},"title":"◐ Running","status_ms":1797869120345u64});
+        let t = json!({"address":"box/t3","status":{"app":"claude-code"},"title":"◐ Running","created_ms":"1797868000000","status_ms":1797869120345u64});
         let a = agent(&t);
         assert_eq!(a["kind"], "claude");
         assert_eq!(a["title"], "Running");
         assert_eq!(a["seq"], 869120345);
+        assert_eq!(a["createdAtMs"], 1797868000000i64);
         assert_eq!(a["status"], "working");
     }
     #[test]

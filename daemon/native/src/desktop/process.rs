@@ -38,6 +38,9 @@ async fn diagnostics(
         }
         let mut d = state.lock().await;
         let s = line.to_ascii_lowercase();
+        if line == "REFLEX_VIEWER:temporary" {
+            d["temporaryViewer"] = json!(true);
+        }
         if s.contains("accessibility") {
             d["accessibilityWarning"] = json!(true)
         }
@@ -99,6 +102,10 @@ pub(super) async fn launch(
             args.push(format!("--favicon={}", icon.display()))
         }
         let mut c = Command::new("/bin/sh");
+        // Resolve the signed helper next to this daemon, never from PATH.
+        if let Ok(exe) = std::env::current_exe() {
+            c.env("REFLEX_VIEWER_HELPER", exe.with_file_name("reflex-viewer"));
+        }
         c.args(["-c", LAUNCH, "reflex-voxl"])
             .args(args)
             .env("REFLEX_VOXL", bin)

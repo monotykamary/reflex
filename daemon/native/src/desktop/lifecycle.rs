@@ -94,6 +94,7 @@ struct Clock {
     machine: Sidecar,
     credential: Option<String>,
     last: Instant,
+    last_leave: Option<Instant>,
 }
 impl Default for Clock {
     fn default() -> Self {
@@ -101,6 +102,7 @@ impl Default for Clock {
             machine: Sidecar::new(SidecarParams {}).unwrap(),
             credential: None,
             last: Instant::now(),
+            last_leave: None,
         }
     }
 }
@@ -173,10 +175,30 @@ impl Lifecycle {
     pub fn event(&self, event: Event) -> Phase {
         let mut c = self.0.lock().unwrap();
         c.last = Instant::now();
+        match event {
+            Event::Healthy => c.last_leave = None,
+            Event::Leave => c.last_leave = Some(c.last),
+            _ => {}
+        }
         c.apply(event, false, false)
     }
     pub fn poll(&self) -> Phase {
         self.0.lock().unwrap().poll(Instant::now())
+    }
+    // Serialize the final viewer check with Join. Requests for stats and
+    // static assets must not hold a laptop in mirror mode after disconnect.
+    pub fn expire_temporary_viewer(&self, started: Instant, now: Instant) -> bool {
+        let mut c = self.0.lock().unwrap();
+        let state = c.machine.state();
+        if state.phase != Phase::Running || state.viewers != 0 {
+            return false;
+        }
+        let (since, seconds) = c.last_leave.map_or((started, 30), |last| (last, 5));
+        if now.saturating_duration_since(since) < Duration::from_secs(seconds) {
+            return false;
+        }
+        c.apply(Event::Stop, false, false);
+        true
     }
     pub fn phase(&self) -> Phase {
         self.0.lock().unwrap().machine.state().phase
@@ -239,6 +261,32 @@ mod tests {
         assert_eq!(next.event(Event::Stop), Phase::Stopped);
         assert_eq!(next.access(), (false, false, false));
         assert_eq!(next.viewers(), 0);
+    }
+    #[test]
+    fn temporary_mirror_releases_after_last_viewer_or_abandoned_start() {
+        let life = Lifecycle::default();
+        let addr = "127.0.0.1:4567".parse().unwrap();
+        let start = Instant::now();
+        assert!(life.begin(addr, "first"));
+        life.event(Event::Healthy);
+        assert!(!life.expire_temporary_viewer(start, start + Duration::from_secs(29)));
+        assert!(life.expire_temporary_viewer(start, start + Duration::from_secs(30)));
+        assert!(life.begin(addr, "next"));
+        life.event(Event::Healthy);
+        life.event(Event::Join);
+        life.event(Event::Join);
+        life.event(Event::Leave);
+        assert!(!life.expire_temporary_viewer(start, start + MINUTE));
+        life.event(Event::Leave);
+        assert!(!life.expire_temporary_viewer(start, start + Duration::from_secs(4)));
+        life.event(Event::Join);
+        assert!(!life.expire_temporary_viewer(start, start + MINUTE));
+        life.event(Event::Leave);
+        life.event(Event::Touch);
+        let left = life.0.lock().unwrap().last_leave.unwrap();
+        assert!(life.expire_temporary_viewer(start, left + Duration::from_secs(5)));
+        assert_eq!(life.event(Event::Join), Phase::Stopped);
+        assert_eq!(life.access(), (false, false, false));
     }
     #[test]
     fn backoff_and_healthy_reset() {

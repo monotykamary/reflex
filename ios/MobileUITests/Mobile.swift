@@ -48,6 +48,27 @@ final class Mobile: XCTestCase {
     XCTAssertTrue(app.staticTexts["codex[work]"].exists)
   }
 
+  func testDuoKeepsNavigationOnRight() throws {
+    let app = XCUIApplication()
+    let original = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = original }
+    XCUIDevice.shared.orientation = .landscapeLeft
+    app.launchArguments = ["--demo", "--demo-posture=unfolded", "--demo-screen=settings"]
+    app.launch()
+    let agents = app.buttons["Agents"].firstMatch
+    let settings = app.buttons["Settings"].firstMatch
+    XCTAssertTrue(settings.waitForExistence(timeout: 12))
+    XCTAssertTrue(agents.exists)
+    XCTAssertGreaterThan(settings.frame.minX, app.frame.midX)
+    XCTAssertEqual(agents.frame.midX, settings.frame.midX, accuracy: 1)
+    XCTAssertLessThan(agents.frame.maxY, settings.frame.minY)
+    XCTAssertTrue(app.buttons["Tokyo Night"].exists)
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "duo-settings"
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
   func testTabletAgentSplit() throws {
     guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Tablet only") }
     let app = XCUIApplication()
@@ -88,6 +109,10 @@ final class Mobile: XCTestCase {
     if tablet {
       XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10))
       sleep(2)
+      let settings = app.buttons["Settings"].firstMatch
+      XCTAssertTrue(settings.waitForExistence(timeout: 5))
+      XCTAssertLessThanOrEqual(settings.frame.maxX, app.webViews.firstMatch.frame.minX)
+      XCTAssertGreaterThan(settings.frame.minY, app.frame.maxY - 108)
       capture("split")
     }
     create.tap()
@@ -121,7 +146,25 @@ final class Mobile: XCTestCase {
     let closeStream = app.buttons["Close stream"].firstMatch
     XCTAssertTrue(closeStream.waitForExistence(timeout: 15))
     XCTAssertFalse(feed.exists)
+    let viewer = app.webViews.firstMatch
+    let fillsWindow = NSPredicate { object, _ in
+      guard let web = object as? XCUIElement else { return false }
+      return abs(web.frame.height - app.frame.height) < 2
+    }
+    func toggleFullscreen(_ action: String) {
+      app.buttons["Displays"].firstMatch.tap()
+      let toggle = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Toggle Fullscreen")).firstMatch
+      XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+      capture("stream-" + action)
+      toggle.tap()
+    }
+    wait(for: [expectation(for: fillsWindow, evaluatedWith: viewer)], timeout: 5)
     capture("stream")
+    toggleFullscreen("exit")
+    wait(for: [expectation(for: NSCompoundPredicate(notPredicateWithSubpredicate: fillsWindow), evaluatedWith: viewer)], timeout: 5)
+    XCTAssertFalse(feed.exists)
+    toggleFullscreen("enter")
+    wait(for: [expectation(for: fillsWindow, evaluatedWith: viewer)], timeout: 5)
     closeStream.tap()
     XCTAssertTrue(feed.waitForExistence(timeout: 8))
   }

@@ -2,6 +2,10 @@
 
 The universal Reflex app supports iPad and iPad mini. Tap or click the streamed desktop to return keyboard focus to it after using a local control. The keyboard button opens KeyDeck manually, including when a physical keyboard is connected.
 
+On a landscape iPad mini, the workspace tabs sit below the agent list. Feed and streams hide the tabs. Use Back to return. The iPhone Duo keeps its right-side navigation.
+
+A stream fills the Reflex window. The bottom toolbar contains Back and the display menu, including **Toggle Fullscreen**. If iPadOS has placed Reflex in a smaller window, use the [iPad window controls](https://support.apple.com/en-la/125309) to make it full screen. For a portrait desktop that keeps your Mac windows visible, enable [Match viewer resolution](viewer-resolution.md) before connecting.
+
 | Input | On the streamed desktop |
 | --- | --- |
 | Mouse or Magic Keyboard trackpad | Point at the desired item. Hold the primary button and move to drag. Secondary click opens the remote context menu. |

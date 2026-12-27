@@ -84,6 +84,9 @@ ditto "$(dirname "$bin")/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.fr
 rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
 cp "$icon" "$app/Contents/Resources/AppIcon.icns"
 cp build/reflexd "$app/Contents/Resources/reflexd"
+xcrun clang -fobjc-arc -Wall -Werror -O2 -arch arm64 -arch x86_64 \
+  -mmacosx-version-min=13.0 -framework Foundation -framework CoreGraphics \
+  app/ReflexViewer/Viewer.m -o "$app/Contents/Resources/reflex-viewer"
 cp build/reflex-keys "$app/Contents/Resources/reflex-keys"
 cp build/reflex-helper "$app/Contents/Resources/scripts/"
 cp build/reflex-stream "$app/Contents/Resources/scripts/reflex-stream-native"
@@ -193,6 +196,7 @@ if [ -d "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemexte
   codesign --force --sign - "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemextension"
 fi
 codesign --force --sign - "$app/Contents/Resources/reflexd"
+codesign --force --sign - "$app/Contents/Resources/reflex-viewer"
 codesign --force --sign - "$app/Contents/Resources/reflex-keys"
 codesign --force --sign - "$app/Contents/Resources/cua-driver"
 codesign --force --sign - "$app/Contents/Resources/scripts/reflex-helper"

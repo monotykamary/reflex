@@ -454,6 +454,11 @@ try {
         const media = document.querySelector('.reel-media').getBoundingClientRect()
         return media.right <= document.querySelector('.reel-details').getBoundingClientRect().left
       })
+      await page.waitForFunction(() => {
+        const panel = document.querySelector('.reel.has-media .reel-overlay')
+        return panel && getComputedStyle(panel).backgroundColor === getComputedStyle(document.body).backgroundColor &&
+          panel.closest('.reel').classList.contains('adaptive')
+      })
       const blocked = await page.evaluate(() => {
         const buttons = document.querySelectorAll('.reel-rail button, .reel-top-btn, .reel-overlay .reel-reply-form button')
         return [...buttons].filter(button => {

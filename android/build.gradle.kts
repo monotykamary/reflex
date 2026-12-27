@@ -12,6 +12,7 @@ val bundleMobile by tasks.registering(Exec::class) {
     workingDir(mobile)
     inputs.files(fileTree(mobile) { exclude("node_modules/**", ".git/**") })
     inputs.file("../frontend/src/agentModel.ts")
+    inputs.file("../frontend/src/terminalThemes.ts")
     inputs.file("../frontend/src/profileModel.ts")
     inputs.file("../frontend/src/askModel.ts")
     inputs.file("../frontend/src/harnesses.generated.ts")
@@ -39,8 +40,8 @@ android {
         applicationId = "dev.reflex.phone"
         minSdk = 30
         targetSdk = 35
-        versionCode = 23
-        versionName = "2.3.6"
+        versionCode = 24
+        versionName = "2.3.7"
     }
     buildFeatures {
         compose = true

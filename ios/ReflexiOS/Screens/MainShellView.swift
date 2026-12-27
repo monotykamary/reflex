@@ -43,7 +43,7 @@ public struct MainShellView: View {
             UIDevice.current.userInterfaceIdiom != .pad || geometry.containerSize.width >= 760)
     }
 
-    @State private var immersive = false
+    @State private var desktopPresentation = DesktopPresentation.closed
     @State private var showingNew = false
     @State private var newProfile: String?
     @State private var awaitingInitialTerminal = true
@@ -77,9 +77,14 @@ public struct MainShellView: View {
                 }
             }
         }
+        // Fill the current window without invoking WebKit’s fullscreen player
+        // or moving the live stream into a different view hierarchy.
+        .ignoresSafeArea(.container, edges: desktopPresentation == .fullscreen ? .all : [])
+        .statusBarHidden(desktopPresentation == .fullscreen)
+        .persistentSystemOverlays(desktopPresentation == .fullscreen ? .hidden : .automatic)
         .onChange(of: store.selectedTab) { previous, next in
             if next == .feed { returnTab = previous }
-            immersive = false
+            desktopPresentation = .closed
             if next != .agents { openTerminalAgent = nil }
         }
         .onChange(of: store.state.railAgents, initial: true) { _, agents in
@@ -91,7 +96,7 @@ public struct MainShellView: View {
         .onChange(of: store.needsPairing) { _, needsPairing in
             if needsPairing {
                 openTerminalAgent = nil
-                immersive = false
+                desktopPresentation = .closed
                 store.selectedTab = .agents
             }
         }
@@ -161,15 +166,29 @@ public struct MainShellView: View {
         }
     }
 
+    private var useBottomLeftNavigation: Bool {
+        let geometry = postureEngine.geometry
+        return usesSplit && UIDevice.current.userInterfaceIdiom == .pad && !geometry.isSimulatedOverride &&
+            geometry.containerSize.width > geometry.containerSize.height
+    }
+
+    private var agentsWidth: CGFloat {
+        min(352, max(useBottomLeftNavigation ? 320 : 280, postureEngine.geometry.containerSize.width * 0.32))
+    }
+
     private var workspace: some View {
-        let showNavigation = store.selectedTab != .feed && !immersive
-        let vertical = usesSplit || posture == .foldedCover
+        let showNavigation = store.selectedTab != .feed && desktopPresentation == .closed
+        let vertical = (usesSplit && !useBottomLeftNavigation) || posture == .foldedCover
         let leading = postureEngine.geometry.resolvedVerticalBarEdge == .leading
         return HStack(spacing: 0) {
             if showNavigation && vertical && leading { navigation(vertical: true) }
             VStack(spacing: 0) {
                 tabContent.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if showNavigation && !vertical { navigation(vertical: false) }
+                if showNavigation && !vertical && !(useBottomLeftNavigation && store.selectedTab == .agents) {
+                    navigation(vertical: false)
+                        .frame(width: useBottomLeftNavigation ? agentsWidth : nil)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             if showNavigation && vertical && !leading { navigation(vertical: true) }
         }
@@ -196,12 +215,14 @@ public struct MainShellView: View {
         switch store.selectedTab {
         case .agents:
             HStack(spacing: 0) {
-                AgentsScreen(store: store, onSelectAgent: selectAgent, onNew: {
-                    newProfile = nil
-                    showingNew = true
-                })
-                .frame(width: usesSplit
-                       ? min(352, max(280, postureEngine.geometry.containerSize.width * 0.32)) : nil)
+                VStack(spacing: 0) {
+                    AgentsScreen(store: store, onSelectAgent: selectAgent, onNew: {
+                        newProfile = nil
+                        showingNew = true
+                    })
+                    if useBottomLeftNavigation { navigation(vertical: false) }
+                }
+                .frame(width: usesSplit ? agentsWidth : nil)
                 if usesSplit {
                     Divider()
                     if !previewClosed, let active = store.selectedAgent {
@@ -230,7 +251,7 @@ public struct MainShellView: View {
             } else {
                 PairedWebScreen(route: .desktops, store: store, keyDeck: keyDeck,
                                 onExit: { store.selectedTab = .agents },
-                                onImmersive: { immersive = $0 })
+                                onPresentation: { desktopPresentation = $0 })
             }
         case .profiles:
             ProfilesScreen(store: store) { profile in

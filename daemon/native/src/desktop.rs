@@ -149,6 +149,36 @@ impl Entry {
         self.error = msg;
     }
 }
+// This task owns neither the process nor the slot. Never retire a replacement
+// stream on the same machine, even if the old websocket is still draining.
+fn watch_temporary_viewer(slot: &Arc<Mutex<Entry>>, up: &Arc<Upstream>) {
+    let (slot, up) = (Arc::downgrade(slot), Arc::downgrade(up));
+    tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let (Some(slot), Some(up)) = (slot.upgrade(), up.upgrade()) else {
+                return;
+            };
+            let mut entry = slot.lock().await;
+            if !entry
+                .up
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &up))
+            {
+                return;
+            }
+            if up.diagnostics.lock().await["temporaryViewer"] == true
+                && up
+                    .life
+                    .expire_temporary_viewer(started, std::time::Instant::now())
+            {
+                entry.detach();
+                return;
+            }
+        }
+    });
+}
 pub fn monitor(app: Shared) {
     let weak = Arc::downgrade(&app);
     tokio::spawn(async move {
@@ -262,6 +292,13 @@ impl Manager {
                 e.life.event(Event::Healthy);
                 e.proc = Some(proc);
                 e.up = Some(up.clone());
+                if !up.relay
+                    && !up.readonly
+                    && m["os"] == "macos"
+                    && settings["enableResize"] == true
+                {
+                    watch_temporary_viewer(&slot, &up);
+                }
                 e.error.clear();
                 e.code.clear();
                 Ok(up)

@@ -14,6 +14,7 @@ wire! {
         parent: Option<String>,
         profile: Option<String>,
         blockKind: Option<String>,
+        createdAtMs: Option<i64>,
     }
     StoppedInfo {
         pane: String,

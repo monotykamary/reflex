@@ -1126,6 +1126,13 @@ struct SteadyRows {
         return false
     }
 
+    // A terminal's creation time survives focus, new messages and reconnects.
+    // Machine-qualified panes break ties and keep older servers deterministic.
+    private static func newestFirst(_ a: AgentInfo, _ b: AgentInfo) -> Bool {
+        let left = a.createdAtMs ?? 0, right = b.createdAtMs ?? 0
+        return left != right ? left > right : a.pane < b.pane
+    }
+
     /// Each pane followed by those it started (theirs after each), in `order`.
     private func nest(_ panes: [String], _ order: [String], placed: inout Set<String>) -> [String] {
         var out: [String] = []
@@ -1148,13 +1155,10 @@ struct SteadyRows {
             return false
         }
         guard !groups.isEmpty && !moved else {
-            // Opening: waiting first, then working, done, idle; recent first.
+            // Rebuild once on open. Keep rows stationary during live updates.
             info = fresh
             goneAt = [:]
-            let all = Rail.ordered(agents).map(\.pane)
-            var order: [String] = []
-            var seen: Set<String> = []
-            for p in all where seen.insert(p).inserted { order.append(p) }
+            let order = fresh.values.sorted(by: Self.newestFirst).map(\.pane)
             let tops = order.filter { parent(of: $0) == nil }.compactMap { fresh[$0] }
             var folders: [String] = []
             var by: [String: [String]] = [:]
@@ -1198,7 +1202,7 @@ struct SteadyRows {
             }
             placed.insert(a.pane)
         }
-        let new = Rail.ordered(agents.filter { !known.contains($0.pane) })
+        let new = agents.filter { !known.contains($0.pane) }.sorted(by: Self.newestFirst)
         for a in new where parent(of: a.pane) == nil && !placed.contains(a.pane) { join(a) }
         var waiting = new.filter { parent(of: $0.pane) != nil }
         while !waiting.isEmpty {

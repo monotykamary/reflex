@@ -89,9 +89,11 @@ public struct AgentsScreen: View {
              "dismissible": true, "options": i.options.map { ["key": $0.key, "label": $0.label] }]
         }
         let agents: [[String: Any]] = store.state.railAgents.map { a in
-            ["pane": a.pane, "parent": a.parent ?? "", "seq": a.seq, "status": a.status,
+            let profile = a.profile ?? ""
+            return ["pane": a.pane, "parent": a.parent ?? "", "seq": a.seq, "status": a.status,
              "title": a.title.isEmpty ? a.name : a.title, "machine": a.machine,
-             "label": [a.name, a.profile ?? "", a.folder].filter { !$0.isEmpty }.joined(separator: " · "),
+             "profile": profile.isEmpty ? ProfileSpec.split(a.kind).profile : profile,
+             "label": [a.name, a.folder].filter { !$0.isEmpty }.joined(separator: " · "),
              "harness": HarnessIdentity.baseKind(a.kind)]
         }
         let stopped = store.stopped.map {
@@ -101,7 +103,7 @@ public struct AgentsScreen: View {
             ["id": String($0.id), "title": $0.label.bare, "detail": $0.detail]
         }
         return ["screen": "agents", "dark": scheme == .dark, "connected": store.connected,
-                "loading": refreshing || store.connecting, "selectedPane": store.selectedAgent?.pane ?? "",
+                "loading": refreshing || store.connecting,
                 "agents": agents, "composer": store.askDraft.snapshot(store: store),
                 "prompts": store.livePrompts.map(item), "updates": store.passiveUpdates.map(item),
                 "stopped": stopped, "receipts": receipts]

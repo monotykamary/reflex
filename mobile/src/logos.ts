@@ -1,4 +1,5 @@
 declare const require: (path: string) => number
+export const reflexIcon = require('./icons/reflex.png')
 export const logos = new Map<string, number>([
   ['agy', require('../../web/logos/agy.png')],
   ['amp', require('../../web/logos/amp.png')],

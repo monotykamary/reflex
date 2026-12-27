@@ -1,3 +1,4 @@
+import {THEMES} from './terminalThemes'
 import {parseAskDirectives} from './askModel'
 import {agentModel} from './agentModel'
 import * as commentTime from './comment-time.generated'
@@ -49,6 +50,7 @@ window.addEventListener('message', (event) => {
 })
 
 const ui = {
+  THEMES,
   agentModel,
   parseAskDirectives,
   nativeVideo,

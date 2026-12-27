@@ -153,6 +153,12 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
     {
         let mut html = response.text().await?;
         if !html.contains("/voxl-overlay.js") {
+            // Suppress the stock HUD before the browser can paint it. The
+            // overlay removes this guard synchronously. If it cannot load,
+            // the CSS animation expires and leaves the built-in controls.
+            if let Some(head) = html.find("</head>") {
+                html.insert_str(head, r#"<style id="rx-toolbar-pending">@keyframes rx-pending{from,to{visibility:hidden}}#tools{animation:rx-pending 3s}</style>"#);
+            }
             let js = format!(
                 "{}<script defer src=\"/voxl-overlay.js\"></script>",
                 if s["showStats"] == true {

@@ -12,6 +12,7 @@ export interface AgentInfo {
   parent?: string | null
   profile?: string | null
   blockKind?: string | null
+  createdAtMs?: number | null
 }
 
 export interface StoppedInfo {

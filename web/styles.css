@@ -5526,17 +5526,17 @@ html.feed-mode #feedTop {
   background: var(--raise);
   color: var(--ink2);
 }
-.reel.adaptive .reel-vbar-track {
+.reel.adaptive:not(.cinema) .reel-vbar-track {
   background: var(--line);
 }
-.reel.adaptive .reel-vbar-fill {
+.reel.adaptive:not(.cinema) .reel-vbar-fill {
   background: var(--ink);
 }
-.reel.adaptive .reel-vbar:hover .reel-vbar-fill::after,
-.reel.adaptive .reel-vbar.scrubbing .reel-vbar-fill::after {
+.reel.adaptive:not(.cinema) .reel-vbar:hover .reel-vbar-fill::after,
+.reel.adaptive:not(.cinema) .reel-vbar.scrubbing .reel-vbar-fill::after {
   background: var(--ink);
 }
-.reel.adaptive .reel-vbar-time {
+.reel.adaptive:not(.cinema) .reel-vbar-time {
   background: var(--surface);
   border-color: var(--line);
   color: var(--ink);
@@ -6924,6 +6924,13 @@ button.reel-opt:hover {
     min-height: 44px;
   }
   .feed-stage .reel-player-slot:not(:has([hidden])) { width: 44px; }
+  .feed-stage .reel-pos,
+  .feed-stage .reel-new { height: 44px; }
+  .feed-stage .reel-pos [data-feed-top] { height: 42px; }
+  .feed-stage .reel-pos [data-feed-top]:enabled { width: 42px; }
+  .feed-stage .reel-top-btn svg { width: 20px; height: 20px; }
+  .feed-stage .reel-top-actions { gap: 8px; }
+  .feed-stage .reel-player-slot:has([hidden]) { margin-right: -8px; }
   .feed-stage .reel-top-left { gap: 4px; }
   .feed-stage .reel-new { min-width: 0; padding-inline: 6px; }
 
@@ -6949,9 +6956,10 @@ button.reel-opt:hover {
     width: var(--discussion);
     max-height: none;
     padding: calc(12px + var(--header-top)) 12px calc(10px + env(safe-area-inset-bottom));
-    background: #131318;
+    background: var(--bg);
+    color: var(--ink);
   }
-  .feed-stage .reel.adaptive.has-media .reel-overlay { background: var(--bg); }
+  .feed-stage .reel.has-media .reel-draft-time { color: var(--ink2); }
   .reel.has-media .reel-details {
     flex: 1;
     margin-right: 0;

@@ -6,7 +6,7 @@ Run `npm ci --prefix mobile` followed by `npm run check --prefix mobile` with No
 
 | Feature | Implementation |
 | --- | --- |
-| Navigation, pairing choices, Agents, Ask, Profiles and Settings | React Native in `mobile/src`. The web and mobile apps share grouping, search, filtering, quota and expiry logic in [agentModel.ts](../frontend/src/agentModel.ts) and [profileModel.ts](../frontend/src/profileModel.ts). Both parse machine and harness directives with [askModel.ts](../frontend/src/askModel.ts). Run `scripts/contracts.sh --write` after changing the daemon’s harness list. |
+| Navigation, pairing choices, Agents, Ask, Profiles and Settings | React Native in `mobile/src`. The web and mobile apps share grouping, search, filtering, quota and expiry logic in [agentModel.ts](../frontend/src/agentModel.ts) and [profileModel.ts](../frontend/src/profileModel.ts). Terminal previews use the same [palette data](../frontend/src/terminalThemes.ts) as the web renderer. Both parse machine and harness directives with [askModel.ts](../frontend/src/askModel.ts). Run `scripts/contracts.sh --write` after changing the daemon’s harness list. |
 | Live terminal, Feed and comments, New and Resume, desktop selection, streaming and controls | [Web client](../frontend/README.md) served by the paired Mac. Update its web assets alongside the apps. If a host cannot load a surface, retry after updating or open the classic web app. |
 | Pairing credentials, QR scanning, permissions, media pickers, notifications, OS lifecycle and web view integration | Swift and Kotlin hosts. The hosts keep drafts, request routing suggestions, validate actions and dispatch to the paired daemon. |
 

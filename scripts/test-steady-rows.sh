@@ -1,7 +1,7 @@
 #!/bin/sh
 # The open session list keeps its rows where they are (SteadyRows): the real
-# code from EdgeStrip.swift, compiled with stubs for an agent and the rail's
-# order (app/Tests/SteadyRowsHarness/main.swift).
+# code from EdgeStrip.swift, compiled with a stub for agent metadata
+# (app/Tests/SteadyRowsHarness/main.swift).
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)

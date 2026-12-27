@@ -2,7 +2,7 @@ name: Android
 on:
   workflow_dispatch:
   push:
-    paths: ['android/**', 'mobile/**', 'frontend/src/agentModel.ts', 'frontend/src/profileModel.ts', 'frontend/src/askModel.ts', 'frontend/src/harnesses.generated.ts', 'web/logos/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'mobile/**', 'frontend/src/agentModel.ts', 'frontend/src/terminalThemes.ts', 'frontend/src/profileModel.ts', 'frontend/src/askModel.ts', 'frontend/src/harnesses.generated.ts', 'web/logos/**', '.github/workflows/android.yml']
 permissions:
   contents: read
 jobs:

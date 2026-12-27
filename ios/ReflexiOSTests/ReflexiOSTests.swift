@@ -5,6 +5,21 @@ import XCTest
 
 final class ReflexiOSTests: XCTestCase {
 
+    func testStreamPreservesManualFullscreenChoiceUntilClosed() {
+        var state = DesktopPresentation.closed
+        state.toggleFullscreen()
+        XCTAssertEqual(state, .closed)
+        state.setStreaming(true)
+        XCTAssertEqual(state, .fullscreen)
+        state.toggleFullscreen()
+        state.setStreaming(true)
+        XCTAssertEqual(state, .inline)
+        state.setStreaming(false)
+        XCTAssertEqual(state, .closed)
+        state.setStreaming(true)
+        XCTAssertEqual(state, .fullscreen)
+    }
+
     func testPairedWebRouteEscapesProfileAndDropsCredentials() throws {
         let base = "https://mac.example:8443/old?token=secret#old"
         let url = try XCTUnwrap(PairedRoute.new("codex[qa+test]").url(base: base, preferences: [:]))

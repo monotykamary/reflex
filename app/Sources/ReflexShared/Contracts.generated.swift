@@ -12,6 +12,7 @@ public struct AgentInfo: Codable, Hashable, Sendable {
     public var parent: String?
     public var profile: String?
     public var blockKind: String?
+    public var createdAtMs: Int?
 
     public init(
         pane: String,
@@ -24,7 +25,8 @@ public struct AgentInfo: Codable, Hashable, Sendable {
         session: String,
         parent: String? = nil,
         profile: String? = nil,
-        blockKind: String? = nil
+        blockKind: String? = nil,
+        createdAtMs: Int? = nil
     ) {
         self.pane = pane
         self.name = name
@@ -37,6 +39,7 @@ public struct AgentInfo: Codable, Hashable, Sendable {
         self.parent = parent
         self.profile = profile
         self.blockKind = blockKind
+        self.createdAtMs = createdAtMs
     }
 }
 

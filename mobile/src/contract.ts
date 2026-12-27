@@ -5,6 +5,7 @@ export type Agent = {
   title: string
   label: string
   harness: string
+  profile?: string
   status: string
   machine: string
 }
@@ -48,7 +49,6 @@ export type Snapshot = {
   connected: boolean
   loading?: boolean
   error?: string
-  selectedPane?: string
   agents?: Agent[]
   prompts?: Item[]
   updates?: Item[]

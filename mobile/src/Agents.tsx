@@ -4,7 +4,8 @@ import {agentModel, initialSelection, statusWords} from '../../frontend/src/agen
 import type {Item, Snapshot} from './contract'
 import {Button, Card, Palette, s, useSend} from './ui'
 
-import {logos} from './logos'
+import {profileColors, profileName} from './appearance'
+import {logos, reflexIcon} from './logos'
 
 function Inbox({title, items, resume, clear}: {title: string; items?: Item[]; resume?: boolean; clear?: boolean}) {
   const send = useSend()
@@ -60,12 +61,16 @@ export function Agents({data}: {data: Snapshot}) {
     const timer = setTimeout(() => arm(''), 3500)
     return () => clearTimeout(timer)
   }, [armed])
-  const source = (data.agents ?? []).map((a) => ({
-    ...a,
-    machine: a.machine === 'This Mac' ? '' : a.machine,
-    harness: a.harness.split('[')[0].toLowerCase(),
-    search: [a.title, a.label, a.harness, a.machine, a.machine && '@' + a.machine].join(' '),
-  }))
+  const source = (data.agents ?? []).map((a) => {
+    const {harness, suffix} = profileName(a.harness, a.profile)
+    return {
+      ...a,
+      machine: a.machine === 'This Mac' ? '' : a.machine,
+      harness: harness.toLowerCase(),
+      suffix,
+      search: [a.title, a.label, harness + suffix, a.machine, a.machine && '@' + a.machine].join(' '),
+    }
+  })
   const model = agentModel(source, selection)
   const filter = (key: 'machine' | 'harness' | 'status', value: string, label: string) => {
     const active = (key === 'status' ? selection.status : model[key]) === value
@@ -94,7 +99,10 @@ export function Agents({data}: {data: Snapshot}) {
       }
     >
       <View style={styles.bar}>
-        <Text style={[s.heading, {color: c.ink}]}>Reflex</Text>
+        <View style={styles.brand}>
+          <Image source={reflexIcon} style={styles.icon} accessible={false} />
+          <Text style={[s.heading, {fontSize: 20, color: c.ink}]}>Reflex</Text>
+        </View>
         <Text style={[s.label, {color: offline ? c.blocked : working ? c.blue : c.dim}]}>
           {offline
             ? 'Offline'
@@ -190,7 +198,6 @@ export function Agents({data}: {data: Snapshot}) {
         )}
         {model.rows.map(({agent: a, depth}) => {
           const logo = logos.get(a.harness === 'pi-fabric' ? 'pi' : a.harness)
-          const selected = data.selectedPane === a.pane
           const closing = armed === a.pane
           const tone =
             a.status === 'working'
@@ -209,13 +216,11 @@ export function Agents({data}: {data: Snapshot}) {
                 {
                   borderColor: c.line,
                   paddingLeft: 14 + depth * 22,
-                  backgroundColor: selected ? c.raised : undefined,
                 },
               ]}
             >
               <Pressable
                 accessibilityRole="button"
-                accessibilityState={{selected}}
                 onPress={() => {
                   arm('')
                   send({type: 'open', pane: a.pane})
@@ -238,7 +243,10 @@ export function Agents({data}: {data: Snapshot}) {
                     )}
                   </View>
                   <Text numberOfLines={1} style={[s.detail, {color: c.dim}]}>
-                    {[a.harness, a.label, word].filter(Boolean).join(' · ')}
+                    {a.harness}
+                    {!!a.suffix && <Text style={{color: profileColors(a.harness, data.dark).text}}>{a.suffix}</Text>}
+                    {a.label && ' · ' + a.label}
+                    {word && ' · ' + word}
                   </Text>
                 </View>
               </Pressable>
@@ -273,6 +281,8 @@ export function Agents({data}: {data: Snapshot}) {
   )
 }
 const styles = StyleSheet.create({
+  brand: {flexDirection: 'row', alignItems: 'center', gap: 8},
+  icon: {width: 24, height: 24, borderRadius: 6},
   bar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6},
   search: {
     flexDirection: 'row',
