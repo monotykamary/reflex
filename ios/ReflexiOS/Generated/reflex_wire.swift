@@ -684,10 +684,11 @@ public struct AgentInfo {
     public var parent: String?
     public var profile: String?
     public var blockKind: String?
+    public var createdAtMs: Int64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(pane: String, name: String, kind: String, status: String, cwd: String, title: String, seq: Int64, session: String, parent: String?, profile: String?, blockKind: String?) {
+    public init(pane: String, name: String, kind: String, status: String, cwd: String, title: String, seq: Int64, session: String, parent: String?, profile: String?, blockKind: String?, createdAtMs: Int64?) {
         self.pane = pane
         self.name = name
         self.kind = kind
@@ -699,6 +700,7 @@ public struct AgentInfo {
         self.parent = parent
         self.profile = profile
         self.blockKind = blockKind
+        self.createdAtMs = createdAtMs
     }
 }
 
@@ -739,6 +741,9 @@ extension AgentInfo: Equatable, Hashable {
         if lhs.blockKind != rhs.blockKind {
             return false
         }
+        if lhs.createdAtMs != rhs.createdAtMs {
+            return false
+        }
         return true
     }
 
@@ -754,6 +759,7 @@ extension AgentInfo: Equatable, Hashable {
         hasher.combine(parent)
         hasher.combine(profile)
         hasher.combine(blockKind)
+        hasher.combine(createdAtMs)
     }
 }
 
@@ -775,7 +781,8 @@ public struct FfiConverterTypeAgentInfo: FfiConverterRustBuffer {
                 session: FfiConverterString.read(from: &buf), 
                 parent: FfiConverterOptionString.read(from: &buf), 
                 profile: FfiConverterOptionString.read(from: &buf), 
-                blockKind: FfiConverterOptionString.read(from: &buf)
+                blockKind: FfiConverterOptionString.read(from: &buf),
+                createdAtMs: FfiConverterOptionInt64.read(from: &buf)
         )
     }
 
@@ -791,6 +798,7 @@ public struct FfiConverterTypeAgentInfo: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.parent, into: &buf)
         FfiConverterOptionString.write(value.profile, into: &buf)
         FfiConverterOptionString.write(value.blockKind, into: &buf)
+        FfiConverterOptionInt64.write(value.createdAtMs, into: &buf)
     }
 }
 
