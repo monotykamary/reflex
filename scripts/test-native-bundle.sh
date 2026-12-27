@@ -30,7 +30,7 @@ for arch in amd64 arm64; do
     case $arch in amd64) cpu=x86-64 ;; arm64) cpu=aarch64 ;; esac
     for tool in reflex-link reflex-keys reflex-helper; do
         gzip -dc "$scripts/$tool-linux-$arch.gz" > "$work/$tool"
-        file "$work/$tool" | grep "ELF.*$cpu.*statically linked"
+        file "$work/$tool" | grep -E "ELF.*$cpu.*(statically|static-pie) linked"
         cmp "$work/$tool" "build/$tool-linux-$arch"
     done
 done
