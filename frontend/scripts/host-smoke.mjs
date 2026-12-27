@@ -66,9 +66,10 @@ export async function verifyNativeSurfaces(browser) {
   await enter('feed')
   await page.waitForSelector('[data-reel-id="second"]')
   assert.equal(await page.locator('#feedStage').evaluate(node => node.clientHeight), 844)
-  for (const [width, height] of [[756, 1158], [1158, 756], [390, 844]]) {
+  for (const [width, height] of [[440, 956], [756, 1158], [1158, 756], [390, 844]]) {
     await page.setViewportSize({width, height})
     await page.waitForFunction(h => document.querySelector('#feedStage').clientHeight === h, height)
+    await page.evaluate(() => document.documentElement.style.setProperty('--vvh', '710px'))
     const layout = await page.locator('[data-feed-back]').evaluate(button => {
       const rect = button.getBoundingClientRect()
       const glass = getComputedStyle(button, '::before')
@@ -82,6 +83,7 @@ export async function verifyNativeSurfaces(browser) {
         tappable: button.contains(document.elementFromPoint(rect.x + 22, rect.y + 2))
       }
     })
+    await page.evaluate(() => window.dispatchEvent(new Event('resize')))
     assert.deepEqual(layout, {height: 44, width: 44, glass: 34, counter: 34,
       split: width > height, bottom: height, tappable: true})
   }

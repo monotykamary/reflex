@@ -119,6 +119,10 @@ pub(super) fn for_viewer(base: &Value, request: Option<&Value>) -> Value {
 
 pub(super) fn args(s: &Value, mac: bool, read_only: bool) -> Vec<String> {
     let mut args = Vec::new();
+    // Voxl fixes its capture scale at startup. Keep the native scale and
+    // admit 1920×1080 points at 2×, including on a low-bandwidth preset.
+    // Forcing a numeric 2× would upscale displays without HiDPI backing.
+    let matched = mac && !read_only && s["enableResize"] == true;
     for k in PRESETS["sharp"].as_object().unwrap().keys() {
         let enabled = match k.as_str() {
             "showStats" | "audioBuffer" | "profile" => false,
@@ -129,11 +133,15 @@ pub(super) fn args(s: &Value, mac: bool, read_only: bool) -> Vec<String> {
                 false
             }
             "encoderThreads" => s[k] != 0,
-            "captureScale" => mac && s[k] != 0,
+            "captureScale" => mac && !matched && s[k] != 0,
             // On macOS preserve the capture scale in Voxl's hello. The bridge
             // applies the viewer scale after reading the display geometry.
             "resizeScale" => !read_only && !mac && s[k] != 0,
             "showCursor" => mac && s[k] == true,
+            "maxCapturePixels" if matched => {
+                args.push("--max-capture-pixels=8294400".into());
+                false
+            }
             "maxCapturePixels" => mac,
             _ => true,
         };
@@ -199,6 +207,33 @@ mod tests {
         assert_eq!(s["crf"], 21);
         assert_eq!(s["preset"], "superfast");
         assert!(!args(&s, true, true).iter().any(|v| v.contains("resize")));
+    }
+    #[test]
+    fn mac_matching_uses_native_capture_without_changing_saved_quality() {
+        let saved = normalize(
+            &json!({"captureScale":1,"framerate":120}),
+            &PRESETS["low-bandwidth"],
+        );
+        let request = json!({"enableResize":true,"resizeScale":1});
+        let matched = for_viewer(&saved, Some(&request));
+        let flags = args(&matched, true, false);
+        assert!(flags.contains(&"--max-capture-pixels=8294400".into()));
+        assert!(flags.contains(&"--framerate=120".into()));
+        assert!(!flags.iter().any(|v| v.starts_with("--capture-scale")));
+        assert_eq!(
+            flags
+                .iter()
+                .filter(|v| v.starts_with("--max-capture-pixels"))
+                .count(),
+            1
+        );
+        for flags in [args(&saved, true, false), args(&matched, true, true)] {
+            assert!(flags.contains(&"--max-capture-pixels=2073600".into()));
+            assert!(flags.contains(&"--capture-scale=1.0".into()));
+        }
+        assert!(!args(&matched, false, false)
+            .iter()
+            .any(|v| v.contains("capture")));
     }
     #[test]
     fn relay_resize_is_bounded_and_session_scoped() {

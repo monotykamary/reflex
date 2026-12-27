@@ -344,7 +344,7 @@ function StreamQuality({
         <div className="pref-row">
           <div>
             <b>Match Viewer Resolution</b>
-            <span>Match the viewer’s shape and size using available display modes. Restart the stream to apply.</span>
+            <span>Match the viewer’s shape and size. Mac streams prefer HiDPI up to 4K and override manual capture limits. Restart the stream to apply.</span>
           </div>
           <button type="button" className={`btn sm${s.enableResize ? ' primary' : ''}`} data-ds-toggle="enableResize">
             {s.enableResize ? 'On' : 'Off'}

@@ -7,6 +7,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.ui.unit.dp
 import android.view.KeyEvent
+import android.view.ViewGroup.LayoutParams
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.webkit.WebResourceError
@@ -111,6 +112,9 @@ internal fun PairedWebSurface(
                         return true
                     }
                 }.apply {
+                    // Chromium uses the layout parameters to decide whether the
+                    // document should grow to fit content or fill its viewport.
+                    layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
                     settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true

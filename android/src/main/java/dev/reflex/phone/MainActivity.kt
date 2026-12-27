@@ -116,7 +116,7 @@ class MainActivity : FragmentActivity() {
         if (intent?.action == AlertService.OPEN_FEED) openFeedSignal++
 
         root = FrameLayout(this)
-        edge(root)
+        edge(root, behindGestureBar = true)
         fullscreen = DesktopFullscreen(window, root)
 
         web = WebView(this).apply {

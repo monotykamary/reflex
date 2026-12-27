@@ -54,14 +54,29 @@ internal fun Context.column() = LinearLayout(this).apply { orientation = LinearL
 internal fun LinearLayout.item(child: View, top: Int = 0, width: Int = MATCH_PARENT, height: Int = WRAP_CONTENT) {
     addView(child, LinearLayout.LayoutParams(width, height).apply { topMargin = context.dp(top) })
 }
-internal fun Activity.edge(root: View) {
+
+// A gesture handle overlays content. System buttons own a tappable region.
+// Preserve the IME and cutout even when they overlap either type of bar.
+internal object WorkspaceInsets {
+    fun bottom(navigation: Int, tappable: Int, obstruction: Int): Int =
+        maxOf(obstruction, if (tappable > 0) navigation else 0)
+}
+
+internal fun Activity.edge(root: View, behindGestureBar: Boolean = false) {
     window.setDecorFitsSystemWindows(false)
     window.setBackgroundDrawable(ColorDrawable(bg))
     window.isNavigationBarContrastEnforced = false
+    if (behindGestureBar) window.navigationBarColor = Color.TRANSPARENT
     root.setBackgroundColor(bg)
     root.setOnApplyWindowInsetsListener { view, insets ->
-        val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-        view.setPadding(i.left,i.top,i.right,i.bottom)
+        val obstacles = WindowInsets.Type.displayCutout() or WindowInsets.Type.ime() or WindowInsets.Type.captionBar()
+        val i = insets.getInsets(WindowInsets.Type.systemBars() or obstacles)
+        val bottom = if (behindGestureBar) WorkspaceInsets.bottom(
+            navigation = insets.getInsets(WindowInsets.Type.navigationBars()).bottom,
+            tappable = insets.getInsets(WindowInsets.Type.tappableElement()).bottom,
+            obstruction = insets.getInsets(obstacles).bottom,
+        ) else i.bottom
+        view.setPadding(i.left, i.top, i.right, bottom)
         WindowInsets.CONSUMED
     }
     setContentView(root)

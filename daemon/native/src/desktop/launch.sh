@@ -74,14 +74,15 @@ start_temporary_viewer() {
   [ -x "$helper" ] || return 1
   viewer_dir=$(mktemp -d /tmp/reflex-viewer.XXXXXXXX) || return 1
   : >"$viewer_dir/id" || return 1
-  (unset VOXL_PASSWORD; exec "$helper" --hold "$$" "${viewer_id:-0}") </dev/null 3<&- >"$viewer_dir/id" &
+  (unset VOXL_PASSWORD; exec "$helper" "$1" "$$" "${viewer_id:-0}" "$viewer_fps") </dev/null 3<&- >"$viewer_dir/id" &
   viewer_pid=$!
   count=0
   while [ "$count" -lt 40 ] && kill -0 "$viewer_pid" 2>/dev/null; do
     if IFS= read -r source < "$viewer_dir/id"; then
       case "$source" in ''|0|*[!0-9]*) break ;; esac
       [ -z "$viewer_id" ] || [ "$source" = "$viewer_id" ] || break
-      viewer_id=$source
+      # A numeric ID can also be a Voxl monitor index. Leave implicit main selection alone.
+      [ "$1" = --hidpi ] || viewer_id=$source
       echo "REFLEX_VIEWER:temporary" >&2
       return 0
     fi
@@ -120,23 +121,21 @@ start_viewer() {
     *) return 1 ;;
   esac
   # WindowServer publishes the ID and the available modes asynchronously.
-  # Start at 1080p so Voxl's pixel budget admits narrow portrait modes.
+  # Only the app-scoped helper may change the mode or density.
   for delay in 0.25 0.5 1 1 1; do
     sleep "$delay"
     viewer_id=$(viewer_cli get -objectType=virtualScreen "-tagID=$viewer_tag" -identifier=displayID 2>/dev/null) || continue
     case "$viewer_id" in ''|0|*[!0-9]*) continue ;; esac
-    [ -n "$viewer_owned" ] || return 0
-    # BetterDisplay reports an already satisfied set as a failed command.
-    mode=$(viewer_cli get -objectType=display "-displayID=$viewer_id" -resolution -hiDPI 2>/dev/null) || continue
-    case "$mode" in 1920x1080,on|on,1920x1080) return 0 ;; esac
-    viewer_cli set -objectType=display "-displayID=$viewer_id" -resolution=1920x1080 -hiDPI=on >/dev/null 2>&1 || :
+    return 0
   done
   return 1
 }
 matched=0
+viewer_fps=60
 for arg in "$@"; do
   case "$arg" in
     --enable-resize) matched=1 ;;
+    --framerate=*) viewer_fps=${arg#--framerate=} ;;
     --display|--display=*) matched=0; break ;;
   esac
 done
@@ -161,12 +160,15 @@ if [ "$os" = Darwin ] && [ "$matched" = 1 ]; then
   # Only a fresh display may become a temporary mirror source.
   if [ -z "$viewer_id" ] || [ -n "$viewer_owned" ]; then
     pref=$(/usr/bin/defaults read dev.reflex.app viewerMirror 2>/dev/null || :)
-    [ "$pref" = 0 ] || start_temporary_viewer || :
+    [ "$pref" = 0 ] || start_temporary_viewer --hold || :
   fi
   if [ -n "$require_viewer" ] && [ -z "$viewer_id" ]; then
     echo "VOXL_ERR:viewer_display" >&2
     exit 1
   fi
+  # For an existing main or selected display, prefer real 2× modes without
+  # changing display arrangements or writing persistent BetterDisplay settings.
+  [ -n "$viewer_pid" ] || start_temporary_viewer --hidpi || :
   [ -z "$viewer_id" ] || set -- "$@" "--display=$viewer_id"
 fi
 

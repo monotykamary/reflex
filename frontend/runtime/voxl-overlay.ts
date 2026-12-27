@@ -87,7 +87,7 @@
     }
     /* Keep #tools above safe-area insets on mobile touch, and fit cleanly in portrait */
     #tools.touch {
-      bottom: max(12px, env(safe-area-inset-bottom, 0px));
+      bottom: 12px;
       right: max(8px, env(safe-area-inset-right, 0px));
       box-sizing: border-box;
       max-width: calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
@@ -322,7 +322,7 @@
     }
     body.reflex-touch #rx-cam-toast {
       top: auto;
-      bottom: max(68px, calc(env(safe-area-inset-bottom, 0px) + 64px));
+      bottom: 68px;
     }
     #rx-cam-toast.show { opacity: 1; }
 
@@ -373,7 +373,7 @@
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
       top: auto;
-      bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+      bottom: 64px;
       right: auto;
       left: 50%;
       transform: translateX(-50%);
@@ -490,7 +490,7 @@
     #rx-hotbar {
       position: fixed;
       left: 50%;
-      bottom: max(6px, env(safe-area-inset-bottom, 0px));
+      bottom: 6px;
       transform: translateX(-50%);
       z-index: 26;
       max-width: calc(100vw - 14px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
@@ -625,7 +625,7 @@
 
     body.reflex-nimvo-active:not(.reflex-hotbar-collapsed):not(.reflex-keydeck-open)
       :is(#rx-popover, #rx-peek-sheet, #rx-cam-toast) {
-      bottom: calc(max(6px, env(safe-area-inset-bottom, 0px)) + var(--rx-toolbar-clearance, 72px));
+      bottom: calc(6px + var(--rx-toolbar-clearance, 72px));
     }
     #rx-hotbar.rx-idle:not(:active):not(:has(:focus-visible)) { opacity: 0.82; }
     #rx-hotbar-collapse {
@@ -673,7 +673,7 @@
       touch-action: none;
       position: fixed;
       left: 50%;
-      bottom: max(10px, env(safe-area-inset-bottom, 0px));
+      bottom: 10px;
       transform: translateX(-50%);
       z-index: 26;
       height: 26px;
@@ -723,12 +723,12 @@
     #rx-peek-sheet.open { display: flex; }
     #rx-popover {
       left: 50%;
-      bottom: max(66px, calc(env(safe-area-inset-bottom, 0px) + 64px));
+      bottom: 66px;
       transform: translateX(-50%);
     }
     #rx-peek-sheet {
       right: max(12px, env(safe-area-inset-right, 0px));
-      bottom: max(66px, calc(env(safe-area-inset-bottom, 0px) + 64px));
+      bottom: 66px;
       width: min(340px, calc(100vw - 24px));
       padding: 12px;
       gap: 10px;
@@ -793,7 +793,7 @@
       min-height: 220px;
       max-height: 390px;
       z-index: 24;
-      padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+      padding: 8px 10px 10px;
       border-radius: 26px 26px 0 0;
       background: var(--rx-deck-shell);
       backdrop-filter: blur(32px) saturate(160%);
@@ -954,7 +954,7 @@
 
     #rx-keydeck-host .rkbd {
       position: relative; display: flex; flex-direction: column; gap: 6px;
-      padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px)); border-radius: 22px 22px 0 0;
+      padding: 6px 8px 8px; border-radius: 22px 22px 0 0;
       background: var(--rx-deck-shell); backdrop-filter: blur(24px) saturate(1.3); -webkit-backdrop-filter: blur(24px) saturate(1.3);
       border-top: 0.75px solid var(--rx-glass-rim); box-shadow: inset 0 0.5px 0 var(--rx-glass-rim-top), 0 -4px 16px rgba(0, 0, 0, 0.18);
       color: var(--rx-key-ink); user-select: none; -webkit-user-select: none; touch-action: none;

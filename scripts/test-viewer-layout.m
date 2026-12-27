@@ -31,6 +31,15 @@ static CGError list(CGDirectDisplayID *ids, uint32_t *count, uint32_t size) {
 
 int main(void) {
     @autoreleasepool {
+        Geometry retina = {1920, 1080, 3840, 2160, 120};
+        Geometry physical = {1920, 1080, 1920, 1080, 120};
+        Geometry virtual4k = {3840, 2160, 7680, 4320, 120};
+        assert(fullResolution(retina) && !fullResolution(physical) && !fullResolution(virtual4k));
+        assert(modeCost(physical, retina) == 0 && isfinite(modeCost(virtual4k, retina)));
+        assert(!isfinite(modeCost(physical, (Geometry){1920,1080,3840,2160,60})));
+        assert(!isfinite(modeCost(physical, (Geometry){1440,900,2880,1800,120})));
+        assert(!isfinite(modeCost(physical, (Geometry){1920,1080,3840,1080,120})));
+        assert(fullResolution((Geometry){800,1778,1600,3556,120}));
         assert(standalone(0) && !eligible(0, 0));
         queryError = YES;
         assert(!standalone(0));

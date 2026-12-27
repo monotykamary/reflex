@@ -87,7 +87,7 @@ import CoreGraphics
 import Foundation
 
 let env = ProcessInfo.processInfo.environment
-let budget = Double(env["MAX_CAPTURE_PIXELS"] ?? "") ?? 4_096_000
+let budget = Double(env["MAX_CAPTURE_PIXELS"] ?? "") ?? 8_294_400
 let forced = Double(env["CAPTURE_SCALE"] ?? "") ?? 0
 var ids = [CGDirectDisplayID](repeating: 0, count: 16)
 var count: UInt32 = 0
@@ -116,6 +116,12 @@ for id in ids.prefix(Int(count)) {
     }
     let main = id == CGMainDisplayID() ? " (main)" : ""
     print("Display \(id)\(main) \(current.width)×\(current.height), \(current.refreshRate) Hz, HiDPI \(retina)")
+    let capturedW = Int((Double(current.width) * scale).rounded()) & ~1
+    let capturedH = Int((Double(current.height) * scale).rounded()) & ~1
+    print("Current backing pixels \(current.pixelWidth)×\(current.pixelHeight), estimated capture \(capturedW)×\(capturedH)")
+    if !retina || (forced == 0 && scale < 2) {
+        print("For a matched stream Reflex looks for a 2× mode near the current aspect at the same refresh rate.")
+    }
     print("Eligible logical modes at \(scale) streamed pixels per point, budget \(Int(budget))")
     print(Set(modes.map { "\($0.width)x\($0.height)" }).sorted().joined(separator: ", "))
     if !modes.contains(where: { $0.height > $0.width }) {

@@ -5,7 +5,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command as Child;
 use tokio::time::timeout;
 
-pub const VERSION: &str = "0.84.1";
+pub const VERSION: &str = "0.87.0";
 
 struct Scratch(PathBuf);
 impl Scratch {
@@ -23,9 +23,9 @@ impl Drop for Scratch {
 
 fn install(target: &str, dest: &Path) -> Result<()> {
     let digest = match target {
-        "darwin-universal" => "51da6089c180b22dece979ccb0c18601b3b5943835b7332ffaf562a5be12cf64",
-        "linux-x86_64" => "264a2e629ecb3d3b5217d361f604f043cba6883fafc439c0deb0a02d48b40a3a",
-        "linux-arm64" => "a78b0641a23af47b96608c13b7b1fe01635a0e5f6a9a1b6a5bb9340519a33769",
+        "darwin-universal" => "e76bb4bda0a75246a23b89bf8145975d622545f9a0c79b6e00ef2eba7d34a24d",
+        "linux-x86_64" => "80206d5a4573f9f8ed033dcadb5b2ceb35fc0b74bfd3074756f609b5c8bed131",
+        "linux-arm64" => "3891e5b76ecb86f8247401942aecf3a82b31945206a0191abf8e8754fc104003",
         _ => bail!("unsupported desktop architecture"),
     };
     let parent = dest.parent().context("missing driver directory")?;

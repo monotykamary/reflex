@@ -255,6 +255,15 @@ try {
   const tab = (name) => page.locator('#tabbar [data-tab="' + name + '"]')
   await page.waitForSelector('.agent-row .working i')
   assert.equal(await page.evaluate(() => typeof window.reflexTerminalInput), 'undefined')
+  const gestures = await page.context().newCDPSession(page)
+  await gestures.send('Emulation.setSafeAreaInsetsOverride', {insets: {bottom: 34}})
+  assert.deepEqual(await page.evaluate(() => {
+    const tabs = document.querySelector('#tabbar').getBoundingClientRect()
+    const dock = document.querySelector('#dock').getBoundingClientRect()
+    return [innerHeight - tabs.bottom, tabs.height, tabs.top - dock.bottom]
+  }), [0, 58, 0])
+  await gestures.send('Emulation.setSafeAreaInsetsOverride', {insets: {}})
+  await gestures.detach()
   async function checkSearchSpacing() {
     const gaps = await page.evaluate(() => {
       const rect = el => el.getBoundingClientRect()
@@ -522,12 +531,14 @@ try {
     el.scrollTop = el.scrollHeight
     return el.scrollTop > 0 && el.textContent.endsWith('End of report')
   }))
+  const readResponse = page.waitForResponse(r => r.url().endsWith('/api/feed/read') &&
+    r.request().postDataJSON()?.id === 'read-test')
   publish([post('read-test'), {...second, kind: 'question', needsAnswer: true}])
   await page.locator('[data-reel-id="read-test"]').waitFor()
   assert.equal(await page.locator('[data-feed-read],[data-feed-resolve],[data-feed-dismiss],[data-feed-less],[data-feed-snooze]').count(), 0)
   await page.waitForTimeout(400)
   assert.ok(!history.some(p => p.id === 'read-test'))
-  await page.waitForResponse(r => r.url().endsWith('/api/feed/read'))
+  await readResponse
   assert.equal(history[0]?.id, 'read-test')
   await page.locator('[data-feed-back]').click()
   await tab('feed').click()

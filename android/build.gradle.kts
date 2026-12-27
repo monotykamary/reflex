@@ -40,8 +40,8 @@ android {
         applicationId = "dev.reflex.phone"
         minSdk = 30
         targetSdk = 35
-        versionCode = 25
-        versionName = "2.3.8"
+        versionCode = 26
+        versionName = "2.3.9"
     }
     buildFeatures {
         compose = true

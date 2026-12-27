@@ -1844,7 +1844,7 @@ private struct StreamQualitySection: View {
                 get: { m.settings.enableResize },
                 set: { v in m.settings.enableResize = v; m.applyPatch(["enableResize": v]) }
             )) {
-                RowLabel("Match Viewer Resolution", "Match the viewer’s shape and size using available display modes. Restart the stream to apply.")
+                RowLabel("Match Viewer Resolution", "Match the viewer’s shape and size. Mac streams prefer HiDPI up to 4K and override manual capture limits. Restart the stream to apply.")
             }
 
             Picker(selection: Binding(

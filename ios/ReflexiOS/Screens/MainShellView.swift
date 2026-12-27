@@ -77,11 +77,11 @@ public struct MainShellView: View {
                 }
             }
         }
-        // Fill the current window without invoking WebKit’s fullscreen player
-        // or moving the live stream into a different view hierarchy.
-        .ignoresSafeArea(.container, edges: desktopPresentation == .fullscreen ? .all : [])
+        // Use the bottom edge on every tab and terminal. Only fullscreen streaming
+        // also extends under the status bar and cutouts. Keep keyboard avoidance.
+        .ignoresSafeArea(.container, edges: desktopPresentation == .fullscreen ? .all : .bottom)
         .statusBarHidden(desktopPresentation == .fullscreen)
-        .persistentSystemOverlays(desktopPresentation == .fullscreen ? .hidden : .automatic)
+        .persistentSystemOverlays(.hidden)
         .onChange(of: store.selectedTab) { previous, next in
             if next == .feed { returnTab = previous }
             desktopPresentation = .closed
@@ -124,6 +124,7 @@ public struct MainShellView: View {
             } else {
                 PairedWebScreen(route: .new(newProfile), store: store, keyDeck: keyDeck,
                                 onExit: { showingNew = false }, onPane: created)
+                    .ignoresSafeArea(.container, edges: .bottom)
             }
         }
     }
@@ -211,13 +212,6 @@ public struct MainShellView: View {
         }
         // The shared bar uses 6pt padding on each side plus a hairline above 44pt targets.
         .frame(width: vertical ? 64 : nil, height: vertical ? nil : (isTabletWorkspace ? 57 : 66))
-        .background {
-            if isTabletWorkspace {
-                // Continue the shared card below the controls through the home gesture inset.
-                (scheme == .dark ? Color(hex: 0x151518) : .white)
-                    .ignoresSafeArea(.container, edges: .bottom)
-            }
-        }
     }
 
     @ViewBuilder
@@ -242,9 +236,6 @@ public struct MainShellView: View {
                     }
                 }
             }
-            // The left bar clears the centered home gesture. Give the terminal
-            // the full window height while retaining keyboard avoidance.
-            .ignoresSafeArea(.container, edges: useBottomLeftNavigation ? .bottom : [])
         case .feed:
             if store.isDemoMode {
                 #if DEBUG
@@ -255,7 +246,9 @@ public struct MainShellView: View {
             } else {
                 PairedWebScreen(route: .feed, store: store, keyDeck: keyDeck,
                                 onExit: { store.selectedTab = returnTab })
-                    .ignoresSafeArea(.container, edges: isTabletWorkspace ? .bottom : [])
+                    // Feed sizes its editor against WebKit's visual viewport.
+                    // Don't shrink the outer view for the iPad shortcut bar too.
+                    .ignoresSafeArea(.keyboard, edges: isTabletWorkspace ? .bottom : [])
             }
         case .desktops:
             if store.isDemoMode {

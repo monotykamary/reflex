@@ -789,7 +789,12 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   // Visual viewport sync (prevents iOS virtual keyboard overlap)
   const syncViewport = () => {
     if (isActiveFeedVideoFullscreen()) return
-    const h = window.visualViewport ? Math.round(window.visualViewport.height) : window.innerHeight
+    // A host can resize the WebView before its visual viewport catches up.
+    // Keep the layout height independent of keyboard and fullscreen snapshots.
+    if (host === 'feed' && window.innerHeight > 0) {
+      document.documentElement.style.setProperty('--feed-height', window.innerHeight + 'px')
+    }
+    const h = Math.round(window.visualViewport?.height || window.innerHeight)
     document.documentElement.style.setProperty('--vvh', h + 'px')
     if (openPane) {
       window.scrollTo(0, 0)

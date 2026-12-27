@@ -13,7 +13,7 @@ LAUNCH = (Path(__file__).resolve().parents[1] / "daemon/native/src/desktop/launc
 
 class ViewerLaunch(unittest.TestCase):
     def launch(self, state="off", resize=True, readonly=False, mode="on,1920x1080", screen_id="13",
-               tag="17", helper="fail", display=None, mirror="1"):
+               tag="17", helper="fail", display=None, mirror="1", hidpi=""):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             stub = root / "betterdisplay"
@@ -30,8 +30,15 @@ esac
             lease = root / "lease"
             lease.write_text("""#!/bin/sh
 [ -z "${VOXL_PASSWORD:-}" ] || exit 91
-[ "$1" = "--hold" ] && [ "$2" = "$PPID" ] || exit 92
-echo "hold $3" >> "$LOG"
+[ "$2" = "$PPID" ] && [ "$4" = 120 ] || exit 92
+if [ "$1" = "--hidpi" ]; then
+  [ -n "$HIDPI" ] || exit 1
+  HELPER=$HIDPI
+  echo "hidpi $3" >> "$LOG"
+else
+  [ "$1" = "--hold" ] || exit 93
+  echo "hold $3" >> "$LOG"
+fi
 [ "$HELPER" != fail ] || exit 1
 trap 'echo released >> "$LOG"; exit 0' TERM
 echo "$HELPER"
@@ -51,11 +58,11 @@ while :; do sleep 0.05; done
             log.touch()
             result = subprocess.run(
                 ["sh", "-c", script, "test", "10000", "test", str(int(readonly)),
-                 *(["--enable-resize"] if resize else []),
+                 *(["--enable-resize", "--framerate=120"] if resize else []),
                  *([f"--display={display}"] if display else [])],
                 env=dict(os.environ, VOXL_PASSWORD="fixture", LOG=str(log), STATE=state,
                          MODE=mode, SCREEN_ID=screen_id, TAG=tag, MIRROR=mirror,
-                         REFLEX_VIEWER_HELPER=str(lease), HELPER=helper),
+                         REFLEX_VIEWER_HELPER=str(lease), HELPER=helper, HIDPI=hidpi),
                 capture_output=True, text=True, timeout=5,
             )
             return result, log.read_text()
@@ -68,6 +75,16 @@ while :; do sleep 0.05; done
             self.assertIn("-connected=on", calls)
             self.assertIn("-connected=off", calls)
             self.assertNotIn("-resolution=", calls)
+
+    def test_app_only_hidpi_on_existing_selected_and_physical_displays(self):
+        result, calls = self.launch(state="on", hidpi="13")
+        self.assertIn("--display=13", result.stdout)
+        self.assertIn("hidpi 13\nreleased", calls)
+        self.assertNotIn("set ", calls)
+        result, calls = self.launch(tag="", mirror="0", hidpi="1")
+        self.assertNotIn("--display=", result.stdout)
+        self.assertIn("hidpi 0\nreleased", calls)
+        self.assertIn("REFLEX_VIEWER:temporary", result.stderr)
 
     def test_never_reconfigure_an_existing_display(self):
         result, calls = self.launch(state="on")

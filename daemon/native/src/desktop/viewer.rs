@@ -224,6 +224,30 @@ mod tests {
     }
 
     #[test]
+    fn matched_retina_uses_backing_pixels_in_both_orientations() {
+        let mut viewer = ViewerSize::default();
+        viewer.hello(
+            r#"{"t":"hello","resize":{"scale":2}}"#,
+            &json!({"resizeScale":0}),
+        );
+        let modes = [
+            (1920, 1080),
+            (1280, 720),
+            (800, 1732),
+            (1732, 800),
+            (800, 1218),
+        ];
+        for (request, expected) in [
+            ("sz,3840,2160", "sz,3840,2160"),
+            ("sz,780,1688", "sz,1600,3464"),
+            ("sz,1688,780", "sz,3464,1600"),
+            ("sz,1488,2266", "sz,1600,2436"),
+        ] {
+            assert_eq!(viewer.command(request, &modes).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
     fn betterdisplay_modes_cover_phones_tablets_and_folds_at_retina_scale() {
         let script = include_str!("../../../../scripts/betterdisplay-viewer.sh");
         let output = std::process::Command::new("bash")

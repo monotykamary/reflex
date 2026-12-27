@@ -87,10 +87,9 @@ final class Mobile: XCTestCase {
     XCTAssertTrue(search.exists)
   }
 
-  func testTabletWorkspaceEdges() throws {
-    guard UIDevice.current.userInterfaceIdiom == .pad,
-          let token = ProcessInfo.processInfo.environment["REFLEX_SIM_FIXTURE_TOKEN"], !token.isEmpty else {
-      throw XCTSkip("Requires an iPad and the loopback web fixture on port 19645")
+  func testWorkspaceEdges() throws {
+    guard let token = ProcessInfo.processInfo.environment["REFLEX_SIM_FIXTURE_TOKEN"], !token.isEmpty else {
+      throw XCTSkip("Requires the loopback web fixture on port 19645")
     }
     let original = XCUIDevice.shared.orientation
     defer { XCUIDevice.shared.orientation = original }
@@ -102,7 +101,9 @@ final class Mobile: XCTestCase {
       shot.lifetime = .keepAlways
       add(shot)
     }
-    for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    let orientations: [UIDeviceOrientation] = tablet ? [.portrait, .landscapeLeft] : [.portrait]
+    for orientation in orientations {
       XCUIDevice.shared.orientation = orientation
       app.launch()
       let feed = app.buttons["Feed"].firstMatch
@@ -115,6 +116,7 @@ final class Mobile: XCTestCase {
         XCTAssertEqual(web.frame.maxY, app.frame.maxY, accuracy: 1)
       }
       XCTAssertGreaterThanOrEqual(feed.frame.height, 44)
+      XCTAssertEqual(feed.frame.maxY, app.frame.maxY - 6, accuracy: 1)
       XCTAssertTrue(feed.isHittable)
       capture("workspace-" + name)
       feed.tap()
@@ -129,6 +131,7 @@ final class Mobile: XCTestCase {
       desktops.tap()
       XCTAssertTrue(app.buttons["Refresh Macs"].firstMatch.waitForExistence(timeout: 10))
       XCTAssertEqual(desktops.frame.midX, app.frame.midX, accuracy: 2)
+      XCTAssertEqual(desktops.frame.maxY, app.frame.maxY - 6, accuracy: 1)
       capture("desktops-" + name)
       app.buttons["Agents"].firstMatch.tap()
       let ask = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Ask your agents")).firstMatch
@@ -140,6 +143,58 @@ final class Mobile: XCTestCase {
         capture("keyboard-" + name)
       }
       app.terminate()
+    }
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments.append("--open-terminal")
+    app.launch()
+    let terminal = app.webViews.firstMatch
+    XCTAssertTrue(terminal.waitForExistence(timeout: 15))
+    XCTAssertEqual(terminal.frame.maxY, app.frame.maxY, accuracy: 1)
+    sleep(1)
+    capture("terminal-portrait")
+  }
+
+  func testTabletFeedRotation() throws {
+    guard UIDevice.current.userInterfaceIdiom == .pad,
+          let token = ProcessInfo.processInfo.environment["REFLEX_SIM_FIXTURE_TOKEN"], !token.isEmpty else {
+      throw XCTSkip("Requires an iPad and the loopback web fixture on port 19645")
+    }
+    let original = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = original }
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = ["--server-url=http://127.0.0.1:19645", "--server-token=" + token, "--screen=feed"]
+    app.launch()
+    let send = app.buttons["Send reply"].firstMatch
+    let field = app.webViews.textFields.firstMatch
+    XCTAssertTrue(send.waitForExistence(timeout: 15))
+    for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+      XCUIDevice.shared.orientation = orientation
+      let name = orientation.isPortrait ? "portrait" : "landscape"
+      let atBottom = NSPredicate { object, _ in
+        guard let button = object as? XCUIElement else { return false }
+        return button.isHittable && abs(button.frame.maxY - app.frame.maxY) < 24
+      }
+      wait(for: [expectation(for: atBottom, evaluatedWith: send)], timeout: 5)
+      XCTAssertFalse(app.buttons["Feed"].exists)
+      field.tap()
+      let keyboard = app.keyboards.firstMatch
+      if keyboard.waitForExistence(timeout: 4) {
+        XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY)
+      }
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = "feed-keyboard-" + name
+      shot.lifetime = .keepAlways
+      add(shot)
+      // The iPad keyboard's collapse key leaves the field focused with a
+      // floating shortcuts bar. Tap the reel to end editing completely.
+      app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.26)).tap()
+      XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+      wait(for: [expectation(for: atBottom, evaluatedWith: send)], timeout: 5)
+      let restored = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      restored.name = "feed-restored-" + name
+      restored.lifetime = .keepAlways
+      add(restored)
     }
   }
 
@@ -174,6 +229,9 @@ final class Mobile: XCTestCase {
     create.tap()
     let resume = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Resume Recent")).firstMatch
     XCTAssertTrue(resume.waitForExistence(timeout: 10))
+    if !tablet {
+      XCTAssertEqual(app.webViews.firstMatch.frame.maxY, app.frame.maxY, accuracy: 1)
+    }
     capture("new")
     app.buttons["Close"].firstMatch.tap()
     XCTAssertTrue(resume.waitForNonExistence(timeout: 5))
@@ -218,6 +276,7 @@ final class Mobile: XCTestCase {
     capture("stream")
     toggleFullscreen("exit")
     wait(for: [expectation(for: NSCompoundPredicate(notPredicateWithSubpredicate: fillsWindow), evaluatedWith: viewer)], timeout: 5)
+    XCTAssertEqual(viewer.frame.maxY, app.frame.maxY, accuracy: 1)
     XCTAssertFalse(feed.exists)
     toggleFullscreen("enter")
     wait(for: [expectation(for: fillsWindow, evaluatedWith: viewer)], timeout: 5)
