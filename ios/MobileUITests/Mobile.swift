@@ -269,6 +269,35 @@ final class Mobile: XCTestCase {
     }
   }
 
+  func testDarkTabTransitions() throws {
+    let app = try keyboardFixture()
+    let original = XCUIDevice.shared.orientation
+    defer { XCUIDevice.shared.orientation = original }
+    XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+    app.launchArguments += ["-reflex.appearance", "dark"]
+    app.launch()
+    let agents = app.buttons["+ New / Resume"]
+    XCTAssertTrue(agents.waitForExistence(timeout: 15))
+    for (label, content) in [
+      ("Settings", app.switches["Use images for routing"]),
+      ("Profiles", app.buttons["Refresh"]),
+      ("Desktops", app.buttons["Refresh Macs"]),
+      ("Agents", agents),
+      ("Feed", app.buttons["Comments"]),
+      ("Back", agents),
+    ] {
+      let action = app.buttons[label].firstMatch
+      XCTAssertTrue(action.waitForExistence(timeout: 8))
+      action.tap()
+      XCTAssertTrue(content.firstMatch.waitForExistence(timeout: 10))
+      if label == "Feed" {
+        XCTAssertFalse(app.buttons["tab-agents"].exists)
+      } else {
+        XCTAssertTrue(app.buttons["tab-agents"].firstMatch.isHittable)
+      }
+    }
+  }
+
   func testPairedWebSurfaces() throws {
     guard let token = ProcessInfo.processInfo.environment["REFLEX_SIM_FIXTURE_TOKEN"], !token.isEmpty else {
       throw XCTSkip("Requires the loopback web fixture on port 19645")

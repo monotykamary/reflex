@@ -4367,6 +4367,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function switchTab(next, opts: {fromPop?: boolean} = {}) {
     if (host && next !== host) return
+    const changed = next !== activeTab
     if (next !== 'agents') filtersTouching = false
     if (activeTab !== 'feed' && next === 'feed') {
       openingFeed = true
@@ -4384,6 +4385,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       desktopListTimer = setInterval(() => void refreshDesktops(true), 4000)
     }
     render(true)
+    // Embedded surfaces already animate when their native host reveals them.
+    // Fade just the page on the web, leaving the navigation bar in place.
+    if (changed && !embedded && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      $('shell')?.animate?.([{opacity: 0.6}, {opacity: 1}], {duration: 140, easing: 'ease-out'})
+    }
     if (!opts.fromPop) syncNavHistory()
   }
 

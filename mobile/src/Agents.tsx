@@ -5,7 +5,7 @@ import type {Item, Snapshot} from './contract'
 import {Button, Card, Palette, s, useSend} from './ui'
 
 import {profileColors, profileName} from './appearance'
-import {logos, reflexIcon} from './logos'
+import {desktopIcon, logos, reflexIcon} from './logos'
 
 function Inbox({title, items, resume, clear}: {title: string; items?: Item[]; resume?: boolean; clear?: boolean}) {
   const send = useSend()
@@ -281,9 +281,12 @@ export function Agents({data}: {data: Snapshot}) {
                       {a.title}
                     </Text>
                     {!!a.machine && (
-                      <Text numberOfLines={1} style={[styles.machine, {backgroundColor: c.raised, color: c.dim}]}>
-                        {a.machine}
-                      </Text>
+                      <View style={[styles.machine, {backgroundColor: c.blue + '21'}]}>
+                        <Image source={desktopIcon} accessible={false} style={{width: 12, height: 12, tintColor: c.blue}} />
+                        <Text numberOfLines={1} style={[styles.machineName, {color: c.blue}]}>
+                          {a.machine}
+                        </Text>
+                      </View>
                     )}
                   </View>
                   <Text numberOfLines={1} style={[s.detail, {color: c.dim}]}>
@@ -342,7 +345,17 @@ const styles = StyleSheet.create({
   open: {flex: 1, flexDirection: 'row', gap: 9, alignItems: 'center', minHeight: 38},
   dot: {width: 8, height: 8, borderRadius: 4},
   logo: {width: 22, height: 22, resizeMode: 'contain'},
-  machine: {maxWidth: '40%', fontSize: 11, borderRadius: 6, paddingHorizontal: 5, paddingVertical: 2},
+  machine: {
+    maxWidth: '40%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  machineName: {flexShrink: 1, fontSize: 11, fontWeight: '600'},
   close: {minWidth: 30, minHeight: 34, alignItems: 'center', justifyContent: 'center'},
   empty: {padding: 20, gap: 6, alignItems: 'center'},
 })

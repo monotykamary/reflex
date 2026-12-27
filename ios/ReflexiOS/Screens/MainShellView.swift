@@ -90,6 +90,7 @@ public struct MainShellView: View {
                     .accessibilityAddTraits(.isModal)
             }
         }
+        .background(MeniscusPalette.canvasBg(scheme).ignoresSafeArea())
         .background {
             if paletteAvailable && !showingPalette && shortcut != .doubleOption {
                 Button("Command Bar", action: openPalette)
@@ -232,21 +233,28 @@ public struct MainShellView: View {
         min(352, max(useBottomLeftNavigation ? 320 : 280, postureEngine.geometry.containerSize.width * 0.32))
     }
 
+    private var barHeight: CGFloat { isTabletWorkspace ? 57 : 66 }
+
     private var workspace: some View {
         let showNavigation = store.selectedTab != .feed && desktopPresentation == .closed
         let vertical = (usesSplit && !useBottomLeftNavigation) || posture == .foldedCover
         let leading = postureEngine.geometry.resolvedVerticalBarEdge == .leading
+        let docked = useBottomLeftNavigation && store.selectedTab == .agents
         return HStack(spacing: 0) {
             if showNavigation && vertical && leading { navigation(vertical: true) }
-            VStack(spacing: 0) {
-                tabContent.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if showNavigation && !vertical && !(useBottomLeftNavigation && store.selectedTab == .agents) {
-                    navigation(vertical: false)
+            // Keep one React navigation root when switching between a docked
+            // sidebar and a full-width page, changing only its available width.
+            tabContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.bottom, showNavigation && !vertical && !docked ? barHeight : 0)
+                .overlay(alignment: .bottomLeading) {
+                    if showNavigation && !vertical {
+                        navigation(vertical: false)
+                            .frame(width: docked ? agentsWidth : nil)
+                            .clipped()
+                    }
                 }
-            }
             if showNavigation && vertical && !leading { navigation(vertical: true) }
         }
-        .background(MeniscusPalette.canvasBg(scheme).ignoresSafeArea())
         .id(ObjectIdentifier(store.webDataStore))
     }
 
@@ -262,7 +270,7 @@ public struct MainShellView: View {
             store.selectedTab = tab
         }
         // The shared bar uses 6pt padding on each side plus a hairline above 44pt targets.
-        .frame(width: vertical ? 64 : nil, height: vertical ? nil : (isTabletWorkspace ? 57 : 66))
+        .frame(width: vertical ? 64 : nil, height: vertical ? nil : barHeight)
     }
 
     @ViewBuilder
@@ -279,8 +287,8 @@ public struct MainShellView: View {
                         newProfile = nil
                         showingNew = true
                     })
-                    if useBottomLeftNavigation { navigation(vertical: false) }
                 }
+                .padding(.bottom, useBottomLeftNavigation ? barHeight : 0)
                 .frame(width: usesSplit ? agentsWidth : nil)
                 if usesSplit {
                     Divider()

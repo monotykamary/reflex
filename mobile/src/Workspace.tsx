@@ -14,7 +14,7 @@ export function Workspace({snapshot}: {snapshot: string}) {
   return (
     <Surface.Provider value={data.screen}>
       <Palette.Provider value={colors}>
-        <View style={{flex: 1, backgroundColor: colors.bg}}>
+        <View style={{flex: 1, backgroundColor: data.screen === 'navigation' ? colors.card : colors.bg}}>
           {data.screen === 'navigation' && <Navigation data={data} />}
           {data.screen === 'pairing' && <Pairing data={data} />}
           {data.screen === 'agents' && (

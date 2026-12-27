@@ -147,6 +147,9 @@ private struct PairedWebView: UIViewRepresentable {
         if desktop { config.userContentController.add(coordinator, name: "reflexNative") }
         let web = WKWebView(frame: .zero, configuration: config)
         applyAppearance(to: web)
+        // The first document can paint before its theme is applied. Keep the
+        // SwiftUI canvas visible until the paired host reports readiness.
+        if !classic && route != .palette { web.alpha = 0 }
         web.navigationDelegate = coordinator
         web.uiDelegate = coordinator
         web.scrollView.contentInsetAdjustmentBehavior = .never
@@ -317,6 +320,14 @@ private struct PairedWebView: UIViewRepresentable {
             if parent.classic { timeout?.cancel() }
         }
 
+        private func reveal(_ web: WKWebView?) {
+            guard let web, web.alpha == 0 else { return }
+            UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.14,
+                           delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
+                web.alpha = 1
+            }
+        }
+
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
             if (error as NSError).code != NSURLErrorCancelled { fail() }
         }
@@ -344,6 +355,7 @@ private struct PairedWebView: UIViewRepresentable {
             }
             if case .terminal = parent.route, let pane = payload["pane"] as? String {
                 timeout?.cancel()
+                reveal(message.webView)
                 if pane.isEmpty { parent.onExit() } else { parent.onPane(pane) }
                 return
             }
@@ -351,6 +363,7 @@ private struct PairedWebView: UIViewRepresentable {
             switch payload["event"] as? String {
             case "ready", "state":
                 timeout?.cancel()
+                reveal(message.webView)
                 if parent.route == .palette, payload["event"] as? String == "ready",
                    let web = message.webView {
                     web.becomeFirstResponder()

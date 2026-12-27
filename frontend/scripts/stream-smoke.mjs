@@ -118,11 +118,13 @@ try {
         <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>html,body{overflow:hidden;height:100%;margin:0}body{margin:0;display:flex;align-items:center;justify-content:center;height:100%;background:black}
         #surface{position:relative;transform-origin:0 0;width:min(100vw,160vh);aspect-ratio:1.6;background:#38435b}
+        #pointer{display:none;position:absolute;pointer-events:none;width:24px;height:24px;background:white}
+        #surface.trackpad #pointer{display:block}
         #tools,#kbd{position:fixed}#kbd{opacity:0;pointer-events:none}</style>
-        <div id="surface" tabindex="0"><canvas id="screen" style="width:100%;height:100%;position:absolute"></canvas></div>
+        <div id="surface" tabindex="0"><canvas id="screen" style="width:100%;height:100%;position:absolute"></canvas><div id="pointer"></div></div>
         <textarea id="kbd"></textarea>
         <div id="tools" class="mic"><button id="kb-btn"></button><button id="mic-btn" onclick="this.classList.toggle('on')"></button>
-        <button id="tp-btn" onclick="this.classList.toggle('on')"></button></div>
+        <button id="tp-btn" onclick="surface.classList.toggle('trackpad',this.classList.toggle('on'))"></button></div>
         <script>
           window.received = []
           for (const type of ['pointermove','pointerdown','pointerup','wheel']) {
@@ -138,6 +140,7 @@ try {
     })
     await page.goto('https://reflex.test/desktop/mini/')
     const bar = page.locator('#rx-hotbar')
+    const touchCursor = page.locator('#pointer')
     await bar.waitFor()
     if (tablet) {
       await page.locator('[data-hb=settings]').tap()
@@ -145,11 +148,19 @@ try {
       const toast = page.locator('#rx-cam-toast.show')
       const touchToast = await toast.boundingBox()
       assert.ok(touchToast.height < 60 && touchToast.y > height / 2)
+      await touchCursor.waitFor()
       await page.mouse.move(width / 2, height / 2)
+      assert.equal(await touchCursor.isVisible(), false, 'hardware trackpad has a single browser cursor')
+      assert.notEqual(await page.locator('#screen').evaluate(el => getComputedStyle(el).cursor), 'none')
       const pointerToast = await toast.boundingBox()
       assert.equal(pointerToast.height, touchToast.height, 'mouse movement must not stretch a visible toast')
       if (width >= 760) assert.ok(pointerToast.y < height / 2)
       await page.mouse.click(width / 2, height / 2, {button: 'right'})
+      assert.equal(await touchCursor.isVisible(), false)
+      await page.touchscreen.tap(width / 2, height / 2)
+      assert.equal(await touchCursor.isVisible(), true, 'finger input restores the remote cursor')
+      await page.mouse.wheel(0, 10)
+      await touchCursor.waitFor({state: 'hidden'})
       assert.equal(await page.locator('#kbd').isDisabled(), true)
       assert.equal(await bar.isVisible(), true)
       assert.equal(
@@ -178,6 +189,7 @@ try {
     }
     await checkFit('#rx-trackpad-deck')
     await page.locator('#rx-tp-well').tap()
+    assert.equal(await touchCursor.isVisible(), true, 'touch-deck synthetic mouse events keep the cursor visible')
     assert.deepEqual(await page.evaluate(() => received), ['pointerdown', 'pointerup'])
     assert.equal(await page.locator('#rx-scroll-wheel').count(), 0)
     const pad = await page.locator('#rx-tp-well').boundingBox()

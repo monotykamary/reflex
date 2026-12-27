@@ -1,7 +1,9 @@
+import ReflexShared
 import SwiftUI
 
 // The payload deliberately excludes credentials, desktop URLs and terminal data.
 struct MobileSurface: View {
+    @Environment(\.colorScheme) private var scheme
     let snapshot: [String: Any]
     let dispatch: ([String: String]) -> Void
 
@@ -11,6 +13,7 @@ struct MobileSurface: View {
         #else
         if let data = try? JSONSerialization.data(withJSONObject: snapshot, options: .sortedKeys) {
             ReactSurface(json: String(decoding: data, as: UTF8.self), dispatch: dispatch)
+                .background(MeniscusPalette.canvasBg(scheme))
         }
         #endif
     }

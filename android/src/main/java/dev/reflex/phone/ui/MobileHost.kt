@@ -7,6 +7,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -60,6 +61,8 @@ internal class MobileHost(activity: Activity) : ReactPackage {
 
     @Composable
     fun Screen(screen: String, snapshot: String, modifier: Modifier, dispatch: (JSONObject) -> Unit) {
+        val palette = LocalMeniscus.current
+        val backdrop = if (screen == "navigation") palette.surfaceCard else palette.canvasBg
         val props = remember(snapshot) { Bundle().apply { putString("snapshot", snapshot) } }
         // Compose can release the previous tab's view after creating the next.
         // Bind actions to the composition lifecycle, independent of view disposal.
@@ -75,6 +78,8 @@ internal class MobileHost(activity: Activity) : ReactPackage {
                 ReactRootView(context).apply { startReactApplication(manager, "ReflexMobile", props) }
             },
             update = { root ->
+                // Match Workspace.tsx while Hermes mounts the new tab.
+                root.setBackgroundColor(backdrop.toArgb())
                 if (root.appProperties !== props) root.appProperties = props
             },
             onRelease = { root ->

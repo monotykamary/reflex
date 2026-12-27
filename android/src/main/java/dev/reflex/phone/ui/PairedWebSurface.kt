@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -59,7 +60,8 @@ internal fun PairedWebSurface(
     onSelected: (String) -> Unit,
     onCreated: (String) -> Unit,
 ) {
-    val dark = LocalMeniscus.current.isDark
+    val palette = LocalMeniscus.current
+    val dark = palette.isDark
     var failed by remember { mutableStateOf(!origin.startsWith("https://")) }
     var attempt by remember { mutableStateOf(0) }
     var ready by remember(attempt) { mutableStateOf(false) }
@@ -112,6 +114,8 @@ internal fun PairedWebSurface(
                         return true
                     }
                 }.apply {
+                    alpha = 0f
+                    setBackgroundColor(palette.canvasBg.toArgb())
                     // Chromium uses the layout parameters to decide whether the
                     // document should grow to fit content or fill its viewport.
                     layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
@@ -152,6 +156,7 @@ internal fun PairedWebSurface(
                         }
                     }
                     if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                        var awaitingFrame = false
                         WebViewCompat.addWebMessageListener(this, "ReflexTerminal", setOf(origin)) {
                                 view, message, _, mainFrame, _ ->
                             if (!mainFrame || active !== view) return@addWebMessageListener
@@ -173,15 +178,28 @@ internal fun PairedWebSurface(
                                     else -> return@addWebMessageListener
                                 }
                             }
-                            if (!ready) requestFocus()
-                            ready = true
+                            // The bridge can report ready before Chromium has drawn
+                            // the themed page. Keep the canvas visible until it can.
+                            if (!ready && !awaitingFrame) {
+                                awaitingFrame = true
+                                view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                                    override fun onComplete(requestId: Long) {
+                                        if (active !== view || failed) return
+                                        view.requestFocus()
+                                        ready = true
+                                    }
+                                })
+                            }
                         }
                         val options = Uri.encode(host.appPrefs.terminalOptions(dark))
                         loadUrl("$origin/?terminalPrefs=$options${route.location()}")
                     } else failed = true
                 }
             },
-            update = { it.alpha = if (ready) 1f else 0f },
+            update = {
+                it.setBackgroundColor(palette.canvasBg.toArgb())
+                it.alpha = if (ready) 1f else 0f
+            },
             onRelease = { view ->
                 if (active === view) active = null
                 host.onPageClosed(view)

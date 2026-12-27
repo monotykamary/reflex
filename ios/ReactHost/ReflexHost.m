@@ -35,11 +35,26 @@ RCT_EXPORT_METHOD(dispatch:(NSString *)action)
         } launchOptions:nil];
         _root = [[RCTRootView alloc] initWithBridge:_bridge moduleName:@"ReflexMobile"
                                  initialProperties:@{@"snapshot": snapshot}];
+        // RCTRootView defaults to white while the bridge starts. Let the host
+        // canvas show through and animate only the first mounted content.
+        _root.backgroundColor = UIColor.clearColor;
+        _root.opaque = NO;
+        _root.alpha = 0;
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(contentReady:)
+                                                  name:RCTContentDidAppearNotification object:_root];
         _root.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _root.frame = self.bounds;
         [self addSubview:_root];
     }
     return self;
+}
+
+- (void)contentReady:(NSNotification *)notification
+{
+    [NSNotificationCenter.defaultCenter removeObserver:self name:notification.name object:_root];
+    [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.14
+                          delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
+                     animations:^{ self->_root.alpha = 1; } completion:nil];
 }
 
 - (void)updateSnapshot:(NSString *)snapshot

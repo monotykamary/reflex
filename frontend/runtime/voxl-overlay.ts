@@ -81,6 +81,9 @@
     /* The remote canvas is focused programmatically. Leave keyboard
        focus rings on the actual controls. */
     #surface:focus { outline: none; }
+    /* Voxl keeps a second bitmap for finger-driven trackpad mode. A hardware
+       pointer already displays the cursor via #surface's native CSS cursor. */
+    body.rx-native-pointer #surface #pointer { display: none !important; }
     #kbd {
       cursor: default !important;
       caret-color: transparent !important;
@@ -4089,6 +4092,9 @@
   // ---------- Dynamic Honor Magic / Android Desktop Mode Adaptation ----------
   function syncPostureTools(pointerType?: string) {
     if (pointerType === 'mouse' || pointerType === 'touch') lastPointerType = pointerType
+    // iPad mini can be narrower than the desktop toolbar breakpoint, and
+    // iPadOS still reports a coarse primary pointer with a trackpad attached.
+    document.body.classList.toggle('rx-native-pointer', lastPointerType ? lastPointerType === 'mouse' : fineMq.matches)
     syncPostureClasses()
     const tools = document.getElementById('tools')
     const kbd = document.getElementById('kbd') as HTMLInputElement
@@ -4121,6 +4127,9 @@
   }
   fineMq.addEventListener?.('change', () => syncPostureTools())
   window.addEventListener('resize', () => syncPostureTools())
+  window.addEventListener('wheel', (e) => {
+    if (e.isTrusted && lastPointerType !== 'mouse') syncPostureTools('mouse')
+  }, {capture: true, passive: true})
   window.addEventListener(
     'pointermove',
     (e) => {
