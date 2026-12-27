@@ -37,8 +37,8 @@
 
     <h2 id="tailscale-qr">1. Pair your phone or tablet over Tailscale HTTPS</h2>
     <p>For iPhone, iPad and iPad mini, <a class="u" href="/#testflight">join the TestFlight waitlist</a>. You can also scan the pairing code to use Reflex Web in Safari.</p>
-    <p>With a Magic Keyboard or mouse, click the stream to focus the remote desktop. Finger gestures follow the selected touch mode. A hardware pointer always targets the item under it. <a class="u" href="https://github.com/monotykamary/reflex/blob/v0.1.356/docs/ipad-input.md">See iPad controls</a>.</p>
-    <p>On Android 11 or later, <a class="u" href="https://github.com/monotykamary/reflex/releases/download/v0.1.356/Reflex-Android-Control.apk">download the signed Reflex APK from GitHub</a> and install it on your phone. If you already have Reflex, install it over the existing app to keep your pairing.</p>
+    <p>With a Magic Keyboard or mouse, click the stream to focus the remote desktop. Finger gestures follow the selected touch mode. A hardware pointer always targets the item under it. <a class="u" href="https://github.com/monotykamary/reflex/blob/v0.1.357/docs/ipad-input.md">See iPad controls</a>.</p>
+    <p>On Android 11 or later, <a class="u" href="https://github.com/monotykamary/reflex/releases/download/v0.1.357/Reflex-Android-Control.apk">download the signed Reflex APK from GitHub</a> and install it on your phone. If you already have Reflex, install it over the existing app to keep your pairing.</p>
     <p>Install <a class="u" href="https://tailscale.com">Tailscale</a> on your Mac and your phone (the Mac app, Homebrew, or headless <code>tailscaled</code> all work), and ensure <strong>MagicDNS</strong> and <strong>HTTPS Certificates</strong> are enabled in your <a class="u" href="https://login.tailscale.com/admin/dns">Tailscale Admin → DNS</a> settings.</p>
     <ol>
       <li>Open <strong>Settings → Phone → Pair a Phone…</strong> (or click <strong>Connect Phone</strong> inside the Desktops panel).</li>
@@ -60,6 +60,9 @@
       <li>In the web app, choose <strong>Settings → Connection → Notifications → Turn on</strong> and allow notifications.</li>
     </ul>
 
+    <h3>Reflex on iPad</h3>
+    <p>On iPadOS 26 or later, open your Reflex invitation in <a class="u" href="https://testflight.apple.com/">TestFlight</a> and tap Install. Pair your Mac using the steps above. Turn the iPad sideways and select an agent to see the terminal beside the list when space allows.</p>
+
     <h2 id="mobile-pwa">2. The matte mobile PWA &amp; xterm.js 6.0 terminal</h2>
     <p>No App Store download required — add the paired URL to your home screen for a 3-tab matte PWA (<strong>Agents</strong>, <strong>Desktops</strong>, <strong>Settings</strong>):</p>
     <ul>
@@ -67,6 +70,9 @@
       <li><strong>Cell-by-cell xterm.js 6.0 terminal:</strong> Hardware WebGL + Unicode 11 rendering over <code>/ws/term</code> with <strong>multi-viewer size ownership</strong> (<code>daemon/native/src/terminal/stream.rs</code>). Observing a session from your phone never resizes your Mac window; tap <strong>Fit to phone</strong> (or type) to claim size cleanly.</li>
       <li><strong>Code Keys + optimistic typing:</strong> Direct 5-row QWERTY + number row programmer OSK (matching LocalTerm, with diagonal symbol swipes, multi-touch Shift/Ctrl/Alt/Cmd/Fn chords, image attach, settings, and 4-way spacebar arrows with <code>fn</code> navigation) paired with non-destructive client-side optimistic echo—no extra top shortcut bar or mode switcher stealing terminal rows. Supports 1-finger inertial scroll, long-press drag selection with auto-copy, tap-to-open URLs, and 2-finger pinch font zoom.</li>
     </ul>
+
+    <h3>Control a remote desktop from a Mac</h3>
+    <p>Click inside a writable stream to capture the mouse and keyboard. Shortcuts such as Command-Space and Command-Q then go to the remote Mac. Press <kbd>Control-Option-Z</kbd> to release control.</p>
 
     <h2 id="voxl">3. Set up <code>voxl</code> 60 fps remote desktops</h2>
     <p>Reflex launches <a class="u" href="https://github.com/voxl-stream/voxl">voxl</a> (<code>voxl-server</code>) strictly on demand on loopback (<code>127.0.0.1</code>) with a fresh 128-bit password per run, automatic idle shutdown, and direct-first Tailscale HTTPS routing (connecting directly to remote Macs with Reflex 0.1.143+ using 60-second single-use bootstrap grants, and supporting cloud sandbox Linux X11 desktops such as Instabox over SSH).</p>
