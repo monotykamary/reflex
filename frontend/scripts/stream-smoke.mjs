@@ -103,6 +103,7 @@ try {
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     page.setDefaultTimeout(3500)
+    let playOnHost = false
     await page.route('https://reflex.test/**', async (route) => {
       const path = new URL(route.request().url()).pathname
       if (['/voxl-overlay.js', '/keyboard.js'].includes(path)) {
@@ -110,6 +111,10 @@ try {
           body: await readFile(new URL('../../web' + path, import.meta.url)),
           contentType: 'text/javascript',
         })
+      }
+      if (path === '/desktop/mini/reflex-host-audio') {
+        if (route.request().method() === 'POST') playOnHost = new URL(route.request().url()).searchParams.get('play') === '1'
+        return route.fulfill({json: {playOnHost, state: playOnHost ? 'local' : 'silent'}})
       }
       if (path !== '/desktop/mini/') return route.fulfill({json: {}})
       return route.fulfill({
@@ -145,7 +150,7 @@ try {
             start() { this.onresult({results:[[{transcript:'Café 你好'}]]}); this.onend() }
             abort() {}
           }
-        </script><script defer src="/voxl-overlay.js"></script>`,
+        </script><script defer src="/voxl-overlay.js" data-reflex-host-audio></script>`,
       })
     })
     await page.goto('https://reflex.test/desktop/mini/')
@@ -154,6 +159,14 @@ try {
     await bar.waitFor()
     if (tablet) {
       await page.locator('[data-hb=settings]').tap()
+      const host = page.locator('[data-host-audio]')
+      await page.locator('[data-host-audio][aria-pressed]').waitFor()
+      assert.equal(await host.getAttribute('aria-pressed'), 'false')
+      for (const expected of [true, false]) {
+        await host.tap()
+        await page.locator('[data-host-audio][aria-pressed="' + expected + '"]').waitFor()
+        assert.equal(playOnHost, expected)
+      }
       await page.getByText('Mac Keyboard Mode', {exact: false}).tap()
       const toast = page.locator('#rx-cam-toast.show')
       const touchToast = await toast.boundingBox()

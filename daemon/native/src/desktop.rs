@@ -16,6 +16,7 @@ use tokio::{
     sync::mpsc,
     time::timeout,
 };
+mod audio;
 mod lifecycle;
 use lifecycle::{Event, Lifecycle, Phase};
 mod machines;
@@ -67,6 +68,7 @@ struct Upstream {
     life: Arc<Lifecycle>,
     diagnostics: Arc<Mutex<Value>>,
     display_modes: viewer::ModeList,
+    audio: Option<audio::Audio>,
     mic: Mutex<Value>,
     mic_owner: AtomicU64,
     camera_owner: AtomicU64,
@@ -112,6 +114,9 @@ impl Entry {
         // to another launch or decrement its viewer count.
         if let Some(up) = self.up.take() {
             self.life = Arc::new(self.life.retire());
+            if let Some(audio) = &up.audio {
+                audio.stop();
+            }
             up.camera_owner.store(0, Ordering::Relaxed);
             up.mic_owner.store(0, Ordering::Relaxed);
         }

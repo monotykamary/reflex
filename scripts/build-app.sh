@@ -87,6 +87,9 @@ cp build/reflexd "$app/Contents/Resources/reflexd"
 xcrun clang -fobjc-arc -Wall -Werror -O2 -arch arm64 -arch x86_64 \
   -mmacosx-version-min=13.0 -framework Foundation -framework CoreGraphics \
   app/ReflexViewer/Viewer.m -o "$app/Contents/Resources/reflex-viewer"
+xcrun clang -fobjc-arc -Wall -Werror -O2 -arch arm64 -arch x86_64 \
+  -mmacosx-version-min=14.2 -framework Foundation -framework CoreAudio \
+  app/ReflexAudio/HostAudio.m -o "$app/Contents/Resources/reflex-host-audio"
 cp build/reflex-keys "$app/Contents/Resources/reflex-keys"
 cp build/reflex-helper "$app/Contents/Resources/scripts/"
 cp build/reflex-stream "$app/Contents/Resources/scripts/reflex-stream-native"
@@ -183,6 +186,7 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAudioCaptureUsageDescription</key><string>Reflex uses system audio to play sound on the remote viewer and silence this Mac during streaming.</string>
   <key>NSMicrophoneUsageDescription</key><string>Reflex uses your microphone to stream audio into a remote Mac during desktop sessions.</string>
   <key>NSCameraUsageDescription</key><string>Reflex uses your camera when sharing video during remote Mac desktop sessions.</string>
   <key>SUFeedURL</key><string>https://reflex.farm/appcast.xml</string>
@@ -197,6 +201,7 @@ if [ -d "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemexte
 fi
 codesign --force --sign - "$app/Contents/Resources/reflexd"
 codesign --force --sign - "$app/Contents/Resources/reflex-viewer"
+codesign --force --sign - "$app/Contents/Resources/reflex-host-audio"
 codesign --force --sign - "$app/Contents/Resources/reflex-keys"
 codesign --force --sign - "$app/Contents/Resources/cua-driver"
 codesign --force --sign - "$app/Contents/Resources/scripts/reflex-helper"

@@ -1797,6 +1797,46 @@
   let activePopover: '' | 'settings' | 'displays' | 'layout' | 'mic' | 'stats' | 'arrange' = ''
   let peekOpen = false
 
+  // Scope the switch to the current desktop. The target Mac owns the tap,
+  // including when this page is served through another Mac's SSH relay.
+  const canControlHostAudio = !!document.querySelector('script[data-reflex-host-audio]')
+  let hostAudio: {playOnHost: boolean; state: string} | null = null
+  let audioRequest = 0
+  let audioTimer = 0
+  async function syncHostAudio(play?: boolean) {
+    clearTimeout(audioTimer)
+    const request = ++audioRequest
+    try {
+      const change = play === undefined ? '' : '?play=' + (play ? '1' : '0')
+      const res = await fetch('reflex-host-audio' + change, {
+        method: change ? 'POST' : 'GET', cache: 'no-store', signal: AbortSignal.timeout(5000),
+      })
+      if (!res.ok) throw new Error('No audio control')
+      const status = await res.json()
+      if (request !== audioRequest || typeof status.playOnHost !== 'boolean') return
+      if (status.state === 'unavailable' && hostAudio?.state !== 'unavailable') {
+        showCamToast('Could not silence this Mac. Check System Audio Recording permission.', 6500)
+      }
+      hostAudio = status
+      const button = popoverEl.querySelector<HTMLButtonElement>('[data-host-audio]')
+      if (button) renderHostAudio(button)
+    } catch {
+      if (request !== audioRequest) return
+      if (play !== undefined) showCamToast('Could not change host audio')
+    }
+    audioTimer = window.setTimeout(() => syncHostAudio(), hostAudio?.state === 'starting' ? 800 : 5000)
+  }
+
+  function renderHostAudio(button: HTMLButtonElement) {
+    button.disabled = !hostAudio
+    if (!hostAudio) return
+    const {playOnHost, state} = hostAudio
+    button.classList.toggle('active', playOnHost)
+    button.setAttribute('aria-pressed', String(playOnHost))
+    button.querySelector('small').textContent =
+      playOnHost ? 'On' : state === 'unavailable' ? 'Unavailable' : state === 'starting' ? 'Starting…' : 'Off'
+  }
+
   function closeRemotePopovers() {
     activePopover = ''
     popoverEl.classList.remove('open')
@@ -1841,6 +1881,14 @@
         toggleSwapCmdCtrl()
         openPopover('settings')
       })
+      if (canControlHostAudio) {
+        addRow('Play audio on host', 'Checking…', !!hostAudio?.playOnHost, () => {
+          if (hostAudio) void syncHostAudio(!hostAudio.playOnHost)
+        })
+        const button = popoverEl.lastElementChild as HTMLButtonElement
+        button.dataset.hostAudio = ''
+        renderHostAudio(button)
+      }
       if (camState.active && (camState.canFlip || camState.devices.length > 1)) {
         addRow('Switch camera', 'Next', false, () => {
           closeRemotePopovers()
@@ -3146,6 +3194,8 @@
     clearTimeout(camToastTimer)
     camToastTimer = setTimeout(() => camToastEl?.classList.remove('show'), ms)
   }
+
+  if (canControlHostAudio) void syncHostAudio()
 
   function camWsUrl() {
     const u = new URL('cam', location.href)

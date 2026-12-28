@@ -11,7 +11,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export HOME="$work" REFLEX_DATA="$work/data" XDG_CONFIG_HOME="$work/config"
 unset REFLEX_HELPER REFLEX_LINK_BIN REFLEX_STREAM_BIN HC_TERMINAL_ID HERDR_PANE_ID
-for bin in "$resources/reflexd" "$resources/reflex-viewer" "$resources/reflex-keys" "$scripts/reflex-helper" "$scripts/reflex-link" "$scripts/reflex-stream-native"; do
+for bin in "$resources/reflexd" "$resources/reflex-viewer" "$resources/reflex-host-audio" "$resources/reflex-keys" "$scripts/reflex-helper" "$scripts/reflex-link" "$scripts/reflex-stream-native"; do
     test -x "$bin"
     file "$bin" | grep 'Mach-O.*arm64'
     if otool -l "$bin" | grep -Eq '__go_buildinfo|__bun'; then

@@ -83,6 +83,10 @@
     </div>
     <p>Then grant <strong>Screen Recording</strong> permission in <strong>System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording</strong>.</p>
 
+    <h3 id="host-audio">Listen on the viewer</h3>
+    <p>When you control a Mac with stream audio enabled, Reflex silences the Mac’s local output while you listen. To hear both, open the stream’s <strong>Settings → Play audio on host</strong>. This setting applies to everyone sharing that desktop until the last audio listener disconnects. Reflex leaves the Mac’s volume and mute settings unchanged. Read-only sessions do not change playback.</p>
+    <p>If the switch says <strong>Unavailable</strong>, the Mac may still be audible. Update Reflex on that Mac and check its Screen &amp; System Audio Recording permission.</p>
+
     <h3 id="quality">Encoder presets &amp; input ergonomics</h3>
     <p>Under <strong>Settings → Phone → Stream Quality &amp; Encoding</strong>, Reflex defaults to <strong>Sharp (Recommended)</strong> — H.264 High Profile via x264 <code>superfast</code>, CRF 18, crisp still paint-over at CRF 12 (3-frame burst after 120 ms), 6–45 Mbps, 60 fps, up to 2560×1600, 128 kbps Opus audio, and two-way clipboard — plus <strong>Balanced</strong>, <strong>Low Bandwidth</strong>, <strong>Stock voxl</strong>, and full <strong>Custom</strong> controls.</p>
     <p>Controls are embedded natively inside <code>voxl</code>’s <code>#tools</code> bar: <strong>Camera stream + picker/flip</strong>, <strong>Mic passthrough</strong>, <strong>Mac keyboard mode</strong> (<code>⌘=⌘</code> or <code>⌘↔⌃</code>), <strong>Hold Keys</strong> (for Homerow <code>⌘⇧Space</code> and modifiers), <strong>Stats HUD</strong>, <strong>Trackpad</strong>, and clean fullscreen. Android Desktop Mode and Bluetooth keyboards suppress unwanted soft-keyboard popups (opening only on I-beam text cursors).</p>

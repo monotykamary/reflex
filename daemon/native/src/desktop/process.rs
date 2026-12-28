@@ -211,6 +211,8 @@ pub(super) async fn launch(
             life,
             diagnostics: diag,
             display_modes,
+            audio: (relay.is_none() && !readonly && m["os"] == "macos" && s["audioEnabled"] == true)
+                .then(|| audio::Audio::new(cfg, m)),
             mic: Mutex::default(),
             mic_owner: AtomicU64::default(),
             camera_owner: AtomicU64::default(),

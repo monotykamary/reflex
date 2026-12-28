@@ -51,7 +51,8 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
     } else {
         None
     };
-    let up = if cam {
+    let host_audio = path == "/reflex-host-audio";
+    let up = if cam || host_audio {
         app.desktop
             .running(id)
             .await
@@ -82,6 +83,23 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
                 let _ = bridge(up, ws, cam).await;
             }
         }));
+    }
+    if host_audio {
+        if up.readonly || up.machine["os"] != "macos" {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        }
+        let change = match (&parts.method, parts.uri.query()) {
+            (&Method::GET, _) => None,
+            (&Method::POST, Some("play=1")) => Some(true),
+            (&Method::POST, Some("play=0")) => Some(false),
+            _ => return Ok(StatusCode::BAD_REQUEST.into_response()),
+        };
+        if !up.relay {
+            let Some(control) = &up.audio else {
+                return Ok(StatusCode::NOT_FOUND.into_response());
+            };
+            return Ok(Json(control.status(change)).into_response());
+        }
     }
     if path == "/reflex-mic" && !up.relay {
         return Ok(Json(up.mic.lock().await.clone()).into_response());
@@ -160,9 +178,14 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
                 html.insert_str(head, r#"<style id="rx-toolbar-pending">@keyframes rx-pending{from,to{visibility:hidden}}#tools{animation:rx-pending 3s}</style>"#);
             }
             let js = format!(
-                "{}<script defer src=\"/voxl-overlay.js\"></script>",
+                "{}<script defer src=\"/voxl-overlay.js\"{}></script>",
                 if s["showStats"] == true {
                     "<script>window.__reflexShowStats=true;</script>"
+                } else {
+                    ""
+                },
+                if up.audio.is_some() {
+                    " data-reflex-host-audio"
                 } else {
                     ""
                 }
@@ -270,6 +293,11 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
     let match_viewer = buffer
         && up.machine["os"] == "macos"
         && up.viewer_resize["enableResize"] == true;
+    // Voxl workers reply to a ping every 500 ms. Bound the lifetime of the
+    // tap even if the client disappears without a TCP FIN.
+    let idle = Duration::from_secs(20);
+    let mut last_input = tokio::time::Instant::now();
+    let mut audio = None;
     let mut viewer = viewer::ViewerSize::default();
     let mut modes = up.display_modes.subscribe();
     loop {
@@ -277,6 +305,14 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
         incoming=ws.recv()=>{
         let msg=match incoming{
         Some(Ok(Message::Text(s)))=>{
+        if let Some(control) = up.audio.as_ref().filter(|_| !cam) {
+            last_input = tokio::time::Instant::now();
+            match s.as_str() {
+                "au,1" if audio.is_none() => audio = Some(control.listen()),
+                "au,0" => audio = None,
+                _ => {}
+            }
+        }
         if buffer&&matches!(s.as_str(),"mi,0"|"mi,1"){
         if s.as_str()=="mi,1"{up.mic_owner.store(owner,Ordering::Relaxed);mic=Some(Mic::default())}
         else{mic=None;if up.mic_owner.compare_exchange(owner,0,Ordering::Relaxed,Ordering::Relaxed).is_ok(){*up.mic.lock().await=Value::Null}}
@@ -298,6 +334,7 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
         _=>break};
         server.send(msg).await?
         },
+        _=tokio::time::sleep_until(last_input + idle),if audio.is_some()=>break,
         _=modes.changed(),if viewer.pending()=>{
             let sized = viewer.retry(&modes.borrow_and_update());
             if let Some(command) = sized {
@@ -321,7 +358,11 @@ async fn bridge(up: Arc<Upstream>, mut ws: WebSocket, cam: bool) -> Result<()> {
         Message::Text(hello.unwrap_or_else(|| s.to_string()).into())},
         Some(Ok(Wire::Ping(_)|Wire::Pong(_)))=>continue,
         _=>break};
-        ws.send(msg).await?
+        if audio.is_some() {
+            tokio::time::timeout_at(last_input + idle, ws.send(msg)).await??;
+        } else {
+            ws.send(msg).await?;
+        }
         }
         }
     }
