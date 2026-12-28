@@ -182,9 +182,13 @@ fn parse_read(text: &str, cwd: &str) -> Option<()> {
                 word.push(ch);
             }
         } else {
+            let home_assignment = words.is_empty() && c == 'H';
             let ps_columns = words == ["ps", "-eo"];
             let literal = |ch: char| {
-                ch.is_ascii_alphanumeric() || "-._/{},".contains(ch) || (ps_columns && ch == '%')
+                ch.is_ascii_alphanumeric()
+                    || "-._/{},".contains(ch)
+                    || (ps_columns && ch == '%')
+                    || (home_assignment && ch == '=')
             };
             if !literal(c) {
                 return None;
@@ -286,6 +290,23 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
     if matches!(pos, Position::ListingFallback) {
         return words == ["reflex", "ps"] || words == ["true"];
     }
+    // A profile may restore the real home for a local tool. Never accept
+    // arbitrary environment assignments or alternate executables.
+    let words = match words {
+        [assignment, rest @ ..] if first && assignment.starts_with("HOME=") => {
+            let home = &assignment[5..];
+            if !home.starts_with('/')
+                || std::env::var("HOME").as_deref() != Ok(home)
+                || !rest
+                    .first()
+                    .is_some_and(|p| matches!(p.as_str(), "hc" | "reflex"))
+            {
+                return false;
+            }
+            rest
+        }
+        _ => words,
+    };
     let Some((program, args)) = words.split_first() else {
         return false;
     };
@@ -308,6 +329,14 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
     let paths = |xs: &[String]| !xs.is_empty() && xs.iter().all(|x| path(x));
     let input = |xs: &[String]| if first { paths(xs) } else { xs.is_empty() };
     match program.as_str() {
+        "hc" if first => match args {
+            [op] => op == "ls",
+            [op, arg] if op == "ls" => arg == "--table",
+            [op, arg] if matches!(op.as_str(), "read" | "get") => arg
+                .strip_prefix('t')
+                .is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric())),
+            _ => false,
+        },
         "reflex" if first => match args {
             [arg] => matches!(
                 arg.as_str(),
@@ -351,6 +380,12 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
             let mut rest = &args[n..];
             while !rest.is_empty() {
                 rest = match rest {
+                    [op, tail @ ..]
+                        if matches!(op.as_str(), "-o" | "-or" | "-a" | "-and")
+                            && !tail.is_empty() =>
+                    {
+                        tail
+                    }
                     [op] if op == "-print" || op == "-print0" => &[],
                     [op, val, tail @ ..]
                         if matches!(op.as_str(), "-maxdepth" | "-mindepth")
@@ -397,6 +432,12 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
             .all(|x| listing_path(x)),
         "head" | "tail" => {
             let rest = match args {
+                [n, rest @ ..]
+                    if n.strip_prefix('-')
+                        .is_some_and(|s| s.parse::<u32>().is_ok()) =>
+                {
+                    rest
+                }
                 [n, count, rest @ ..] if n == "-n" && count.parse::<u32>().is_ok() => rest,
                 _ => args,
             };
@@ -428,6 +469,38 @@ mod tests {
     fn proof() {
         let v = gdp_wired::prove_decision(&Scope::machine(), &Scope::laws());
         assert!(v.proven && v.checked && v.assumes.is_empty(), "{v:?}");
+    }
+    #[test]
+    fn profile_inspection_requires_the_same_home_and_local_target() {
+        let home = std::env::var("HOME").unwrap();
+        for cmd in [
+            "hc ls --table",
+            "hc get t3",
+            "hc read t42 | tail -30",
+            "reflex feed --peek --children",
+        ] {
+            assert!(local_read(&format!("HOME={home} {cmd}"), ""));
+            assert!(!local_read(&format!("HOME=/other {cmd}"), ""));
+            assert!(!local_read(
+                &format!("HOME={home} {cmd}; hc send t42 x"),
+                ""
+            ));
+        }
+        for cmd in [
+            "hc read remote/t42",
+            "hc send t42 x",
+            "hc exec ls",
+            "hc ls --on remote",
+            "hc keys t42 enter",
+            "PATH=/tmp hc ls",
+            "find src -name '*.rs' -o -delete",
+        ] {
+            assert!(!local_read(cmd, ""));
+        }
+        assert!(local_read(
+            "find src -iname '*.rs' -o -name '*.md' 2>/dev/null | head -50",
+            ""
+        ));
     }
     #[test]
     fn workspace_inspection() {

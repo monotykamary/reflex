@@ -475,11 +475,25 @@ impl Pane {
         // This comparison can only retain review. Never reconstruct an
         // executable command, authorize input, or rewrite the displayed text.
         let compact = |c: &u8| !c.is_ascii_whitespace();
+        // A menu with hidden lines is evidence for *display* only. Never
+        // substitute a matching hook's text for the live command, or inherit
+        // approval. A fresh decision on another parallel tool must not delay it.
+        let preview = (prompt.clipped && prompt.tool == "Bash")
+            .then(|| {
+                let visible = prompt.command.split(['…', '⋯']).next()?;
+                let prefix = visible.split("...").next()?;
+                let bytes: Vec<_> = prefix.bytes().filter(compact).collect();
+                (bytes.len() >= 16).then_some(bytes)
+            })
+            .flatten();
         self.decisions.iter().any(|(owner, cmd, when, verdict)| {
             verdict == "ask"
                 && (session.is_empty() || owner == session)
                 && at.saturating_sub(*when) < 90_000
                 && (cmd == &prompt.command
+                    || preview.as_ref().is_some_and(|prefix| {
+                        cmd.bytes().filter(compact).take(prefix.len()).eq(prefix.iter().copied())
+                    })
                     || (matches!(prompt.tool, "Bash" | "permission")
                         && cmd.bytes().filter(compact).eq(prompt.command.bytes().filter(compact)))
                     || file.is_some_and(|(op, path)| {
@@ -754,10 +768,15 @@ impl Gate {
             };
             let is_claude = s(agent, "kind") == "claude";
             let passive = s(&config, "mode") == "off" || yes(&config["shadow"]) || p.guard.vetoed();
-            let waiting = p.pending_prompt(&session, &prompt, at);
+            // The hook timer is pane-wide, but a settled review belongs to
+            // a specific live menu. Parallel work cannot withdraw that card.
+            let hook_review = p.hook_review(&session, &prompt, at, s(agent, "kind"));
+            let retained = s(agent, "kind") == "agy"
+                && p.review.as_ref() == Some(&prompt.id);
+            let waiting = !hook_review && !retained && p.pending_prompt(&session, &prompt, at);
             let approved_recently = p.recently_approved(&session, &prompt, at, is_claude);
             let redraw = p.manual_redraw(&session, &prompt, at, s(agent, "kind"))
-                || p.hook_review(&session, &prompt, at, s(agent, "kind"));
+                || hook_review;
             let matched_ask = !waiting
                 && !approved_recently
                 && (redraw
@@ -777,6 +796,7 @@ impl Gate {
             // grace window so the PermissionRequest hook arrives and approves before
             // a clipped TUI frame can prematurely escalate and flash.
             let hook_grace = !passive
+                && !retained
                 && !matched_ask
                 && !approved_recently
                 && p.last_hook != 0
@@ -1397,6 +1417,27 @@ mod tests {
         assert!(!pane.hook_review("", &p, 2, "codex"));
         pane.decisions[0].3 = "approve".into();
         assert!(!pane.hook_review("", &p, 2, "agy"));
+    }
+    #[test]
+    fn hidden_lines_can_keep_a_manual_card_but_never_supply_an_approval() {
+        let mut pane = Pane::default();
+        let mut prompt = Prompt::parse(&menu()).unwrap();
+        prompt.tool = "Bash";
+        prompt.clipped = true;
+        pane.decisions.push_front(("s".into(), "tool inspect --format json --limit 10".into(), 100, "ask".into()));
+        for ending in ["...", "…", "\n⋯ (2 lines hidden)"] {
+            prompt.command = format!("tool inspect --format{ending}");
+            assert!(pane.hook_review("s", &prompt, 200, "agy"));
+            assert!(!pane.hook_review("other", &prompt, 200, "agy"));
+            assert!(!pane.hook_review("s", &prompt, 90200, "agy"));
+            assert!(!pane.hook_review("s", &prompt, 200, "claude"));
+            pane.decisions[0].3 = "approve".into();
+            assert!(!pane.hook_review("s", &prompt, 200, "agy"));
+            assert!(!pane.recently_approved("s", &prompt, 200, false));
+            pane.decisions[0].3 = "ask".into();
+        }
+        prompt.command = "tool...".into();
+        assert!(!pane.hook_review("", &prompt, 200, "agy"));
     }
     #[test]
     fn sessionless_redraw_reuses_only_the_current_manual_review() {
