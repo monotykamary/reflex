@@ -91,30 +91,74 @@ pub(super) async fn document(tool: &str, command: &str, cwd: &str) -> Option<Doc
     Some(Document(file, identity))
 }
 
-// Deliberately smaller than a shell. No substitutions, redirection, globs,
-// variables, conditional execution, or option injection. Validate each stage
+// Deliberately smaller than a shell. No substitutions, file writes, globs,
+// variables or option injection. Only literal stderr disposal/merging
+// and the Reflex listing fallback can extend a simple command. Validate each stage
 // independently, including all commands following literal separators.
-fn parse_read(text: &str) -> Option<()> {
+fn parse_read(text: &str, cwd: &str) -> Option<()> {
     if text.len() > 8192 || text.contains(['\r', '\n', '\0']) {
         return None;
     }
     let mut words = Vec::new();
-    let mut first = true;
+    let mut pos = Position::Start;
     let mut count = 0;
+    let mut redirected = false;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             ' ' | '\t' => continue,
-            '|' | ';' => {
-                count += 1;
-                if count >= 12 || !stage(&words, first) {
+            '2' if !words.is_empty() && chars.peek() == Some(&'>') => {
+                if redirected {
                     return None;
                 }
+                let mut redirect = String::new();
+                while chars
+                    .peek()
+                    .is_some_and(|ch| !matches!(ch, ' ' | '\t' | '|' | ';'))
+                {
+                    redirect.push(chars.next()?);
+                }
+                if !matches!(redirect.as_str(), ">&1" | ">/dev/null") {
+                    return None;
+                }
+                redirected = true;
+                continue;
+            }
+            '|' | ';' => {
+                count += 1;
+                if count >= 12 {
+                    return None;
+                }
+                let or = c == '|' && chars.peek() == Some(&'|');
+                pos = if c == '|' && !or && matches!(pos, Position::Start) && session_search(&words)
+                {
+                    Position::SessionFiles
+                } else if !stage(&words, pos, cwd) {
+                    return None;
+                } else if or {
+                    chars.next();
+                    if words == ["reflex", "list"] {
+                        Position::ListingFallback
+                    } else if words == ["reflex", "ps"]
+                        || (matches!(pos, Position::Pipe) && words[0] == "grep")
+                    {
+                        Position::IgnoreFailure
+                    } else {
+                        return None;
+                    }
+                } else if c == ';' {
+                    Position::Start
+                } else {
+                    Position::Pipe
+                };
                 words.clear();
-                first = c == ';';
+                redirected = false;
                 continue;
             }
             _ => {}
+        }
+        if redirected {
+            return None;
         }
         let mut word = String::new();
         if c == '\'' || c == '"' {
@@ -138,7 +182,10 @@ fn parse_read(text: &str) -> Option<()> {
                 word.push(ch);
             }
         } else {
-            let literal = |ch: char| ch.is_ascii_alphanumeric() || "-._/{},".contains(ch);
+            let ps_columns = words == ["ps", "-eo"];
+            let literal = |ch: char| {
+                ch.is_ascii_alphanumeric() || "-._/{},".contains(ch) || (ps_columns && ch == '%')
+            };
             if !literal(c) {
                 return None;
             }
@@ -156,7 +203,7 @@ fn parse_read(text: &str) -> Option<()> {
         }
         // Expand a single bounded numeric list only in unquoted operands.
         // Each result is checked as a separate argument (including uniq output).
-        if c != '\'' && c != '"' && word.contains(['{', '}', ',']) {
+        if words != ["ps", "-eo"] && c != '\'' && c != '"' && word.contains(['{', '}', ',']) {
             let (prefix, rest) = word.split_once('{')?;
             let (list, suffix) = rest.split_once('}')?;
             if words.is_empty()
@@ -176,7 +223,7 @@ fn parse_read(text: &str) -> Option<()> {
             words.push(word);
         }
     }
-    stage(&words, first).then_some(())
+    stage(&words, pos, cwd).then_some(())
 }
 
 fn path(x: &str) -> bool {
@@ -190,19 +237,115 @@ fn path(x: &str) -> bool {
         })
 }
 
-fn stage(words: &[String], first: bool) -> bool {
+// The session search is only recognized with its fixed metadata formatter.
+// Do not accept xargs on arbitrary input, or general absolute-path find.
+fn session_search(words: &[String]) -> bool {
+    let Some((program, args)) = words.split_first() else {
+        return false;
+    };
+    if program != "find" {
+        return false;
+    }
+    if let [profile, sessions, name, pattern, age, minutes] = args {
+        if let Some(home) = sessions.strip_suffix("/.codex") {
+            if let Some(id) = profile.strip_prefix(&format!("{home}/.reflex/profiles/codex/")) {
+                return std::env::var("HOME").as_deref() == Ok(home)
+                    && !id.contains('/')
+                    && path(id)
+                    && id != "."
+                    && name == "-name"
+                    && pattern == "*.jsonl"
+                    && age == "-mmin"
+                    && minutes
+                        .strip_prefix('-')
+                        .is_some_and(|m| m.parse::<u32>().is_ok());
+            }
+        }
+    }
+
+    false
+}
+
+#[derive(Clone, Copy)]
+enum Position {
+    Start,
+    Pipe,
+    ListingFallback,
+    IgnoreFailure,
+    SessionFiles,
+}
+
+fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
+    let first = matches!(pos, Position::Start);
+    if matches!(pos, Position::SessionFiles) {
+        return words == ["xargs", "ls", "-lt"];
+    }
+    if matches!(pos, Position::IgnoreFailure) {
+        return words == ["true"];
+    }
+    if matches!(pos, Position::ListingFallback) {
+        return words == ["reflex", "ps"] || words == ["true"];
+    }
     let Some((program, args)) = words.split_first() else {
         return false;
     };
     let flags = |x: &str, allowed: &str| {
         x.len() > 1 && x.starts_with('-') && x[1..].chars().all(|ch| allowed.contains(ch))
     };
+    // Preserve the original argument. Only ls and find can use absolute
+    // workspace paths, and their options must still parse independently.
+    let listing_path = |arg: &str| {
+        let arg = arg.strip_suffix('/').unwrap_or(arg);
+        path(arg)
+            || (cwd.starts_with('/')
+                && cwd != "/"
+                && (arg == cwd
+                    || arg
+                        .strip_prefix(cwd)
+                        .and_then(|s| s.strip_prefix('/'))
+                        .is_some_and(path)))
+    };
     let paths = |xs: &[String]| !xs.is_empty() && xs.iter().all(|x| path(x));
     let input = |xs: &[String]| if first { paths(xs) } else { xs.is_empty() };
     match program.as_str() {
+        "reflex" if first => match args {
+            [arg] => matches!(
+                arg.as_str(),
+                "-h" | "--help" | "--help-all" | "help" | "list"
+            ),
+            // A plain feed read can acknowledge posts. Require an explicit peek.
+            [op, flags @ ..] if op == "feed" => {
+                flags.iter().any(|x| x == "--peek")
+                    && flags.iter().all(|x| {
+                        matches!(
+                            x.as_str(),
+                            "--peek"
+                                | "--all"
+                                | "--children"
+                                | "--user"
+                                | "--closed"
+                                | "--urgent"
+                                | "--json"
+                        )
+                    })
+            }
+            _ => false,
+        },
+        "ps" if first && args.len() == 2 && args[0] == "-eo" => args[1].split(',').all(|col| {
+            matches!(
+                col,
+                "pid" | "ppid" | "etime" | "%cpu" | "rss" | "command" | "comm" | "args" | "stat"
+            )
+        }),
+        "ps" if first => {
+            matches!(args, [] | [_])
+                && args
+                    .first()
+                    .is_none_or(|x| matches!(x.as_str(), "-ef" | "aux" | "-ax" | "-A"))
+        }
         "echo" if first => !args.is_empty() && args.iter().all(|x| !x.contains('\\')),
         "find" if first => {
-            let n = args.iter().take_while(|x| path(x)).count();
+            let n = args.iter().take_while(|x| listing_path(x)).count();
             // Consume each predicate with its operand. Anything that runs a
             // command, writes output, or changes traversal falls through.
             let mut rest = &args[n..];
@@ -215,6 +358,7 @@ fn stage(words: &[String], first: bool) -> bool {
                     {
                         tail
                     }
+                    [op, val, tail @ ..] if op == "-mmin" && val.parse::<i32>().is_ok() => tail,
                     [op, val, tail @ ..]
                         if op == "-type" && matches!(val.as_str(), "f" | "d" | "l") =>
                     {
@@ -249,8 +393,8 @@ fn stage(words: &[String], first: bool) -> bool {
         }
         "ls" if first => args
             .iter()
-            .skip_while(|x| flags(x, "alh1d"))
-            .all(|x| path(x)),
+            .skip_while(|x| flags(x, "alh1dt"))
+            .all(|x| listing_path(x)),
         "head" | "tail" => {
             let rest = match args {
                 [n, count, rest @ ..] if n == "-n" && count.parse::<u32>().is_ok() => rest,
@@ -273,8 +417,8 @@ fn stage(words: &[String], first: bool) -> bool {
     }
 }
 
-pub(super) fn local_read(command: &str) -> bool {
-    parse_read(command).is_some()
+pub(super) fn local_read(command: &str, cwd: &str) -> bool {
+    parse_read(command, cwd).is_some()
 }
 
 #[cfg(test)]
@@ -284,6 +428,27 @@ mod tests {
     fn proof() {
         let v = gdp_wired::prove_decision(&Scope::machine(), &Scope::laws());
         assert!(v.proven && v.checked && v.assumes.is_empty(), "{v:?}");
+    }
+    #[test]
+    fn workspace_inspection() {
+        let cwd = "/repo/project";
+        for cmd in [
+            r#"ls -la /repo/project/docs/; echo "=== PS ==="; ps -eo pid,etime,command | grep -E 'release\.py|deploy\.py' | grep -v grep || true"#,
+            r#"ps -eo pid,etime,%cpu,rss,command | grep -E '[c]odex' | head -n 20; echo "=== RECENT FILES ==="; find /repo/project/docs -mmin -3 -type f 2>/dev/null | head -n 30"#,
+            "ls -lt /repo/project/docs/ | head -n 35",
+        ] {
+            assert!(local_read(cmd, cwd), "{cmd}");
+        }
+        for cmd in [
+            "ls /repo/project-private",
+            "ls /repo/project/../private",
+            "find /repo/project -delete",
+            "ps -eo pid,environ",
+            "ps -eo pid,command | grep x || sh",
+            "ls /repo/project/.env",
+        ] {
+            assert!(!local_read(cmd, cwd), "{cmd}");
+        }
     }
     #[test]
     fn local_pipelines() {
@@ -298,7 +463,7 @@ mod tests {
             r#"grep -n "abc\|xyz" src/a | head -n 5; echo "---"; grep -c "a\.b" docs/b"#,
             "cat src/main.rs | grep 'hello' | wc -l",
         ] {
-            assert!(local_read(cmd), "{cmd}");
+            assert!(local_read(cmd, ""), "{cmd}");
             for suffix in [
                 " | sh",
                 " ; git push",
@@ -310,10 +475,25 @@ mod tests {
                 " || true",
                 " |",
             ] {
-                assert!(!local_read(&format!("{cmd}{suffix}")), "{cmd}{suffix}");
+                assert!(!local_read(&format!("{cmd}{suffix}"), ""), "{cmd}{suffix}");
             }
         }
         for cmd in [
+            "reflex feed --all",
+            "reflex feed --peek; reflex post hello",
+            "reflex feed --peek --all 2>&1 | tail -n 120; sh x",
+            "reflex feed --peek 2>/dev/nullx",
+            "reflex feed --peek 2>&1foo",
+            "reflex feed --peek 2>/dev/null --other",
+            "reflex feed --peek 2>out",
+            "reflex feed --peek 2>&1 || true",
+            "reflex list --from mini",
+            "reflex list || reflex exec hello",
+            "reflex list || true; git push",
+            "reflex list || reflex ps || true; reflex feed ack item",
+            "ps eww",
+            "ps -ef | xargs ls -lt",
+            "ps -ef | grep -E 'x' | xargs sh",
             "find . -exec sh",
             "find src -delete",
             "find src -maxdepth 2 -name '*.md' -delete",
@@ -345,7 +525,7 @@ mod tests {
             "diff --from-file a b",
             "grep '--help' x",
         ] {
-            assert!(!local_read(cmd), "{cmd}");
+            assert!(!local_read(cmd, ""), "{cmd}");
         }
     }
 }

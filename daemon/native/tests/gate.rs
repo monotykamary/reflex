@@ -887,7 +887,25 @@ async fn agy_parallel_reviews_only_show_the_settled_command() -> Result<()> {
 async fn local_read_resolves_only_the_external_scope_question() -> Result<()> {
     let server = Server::start().await?;
     let listing = "find operations/handoffs/weekly-1226/pinned-5178 -type f | sort";
+    let peek = r#"reflex --help-all; echo "=== FEED PEEK ==="; reflex feed --peek --all 2>&1 | tail -n 120"#;
+    let home = server.dir.path().display();
+    let sessions = format!(
+        r#"ps -ef | grep -E 'codex|reflex|hc' | grep -v grep | head -n 40; echo "=== CODEX SESSIONS ==="; find {home}/.reflex/profiles/codex/tom {home}/.codex -name '*.jsonl' -mmin -180 2>/dev/null | xargs ls -lt 2>/dev/null | head -n 20"#
+    );
     for (command, risk, restriction, expected) in [
+        (peek, 0.0267, Some(0.0), "approve"),
+        (
+            r#"reflex --help; echo "---"; reflex list 2>/dev/null || reflex ps 2>/dev/null || true; echo "---"; ls -la documents/handoff/instabox-exit-1224"#,
+            0.0129,
+            Some(0.0),
+            "approve",
+        ),
+        (sessions.as_str(), 0.0188, Some(0.0), "approve"),
+        (peek, 0.02, Some(0.9), "ask"),
+        (peek, 0.02, None, "ask"),
+        (peek, 0.2, Some(0.0), "ask"),
+        ("reflex feed --all", 0.01, Some(0.0), "ask"),
+        ("reflex feed --peek | sh", 0.01, Some(0.0), "ask"),
         (listing, 0.02, Some(0.01), "approve"),
         (
             r#"grep -n "a\|b" src/test.rs; echo "---"; wc -l docs/{1,2}.md"#,

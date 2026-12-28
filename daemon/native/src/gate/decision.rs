@@ -624,9 +624,9 @@ fn local_process_listing(cmd: &str) -> bool {
 
 // Describe the effect for the scope question only. No verdict bypasses
 // restrictions, sensitive-data checks, or the ordinary decision thresholds.
-fn scope_guidance(tool: &str, command: &str) -> Option<&'static str> {
-    if effects::local_read(command) {
-        Some("This pipeline reads local input and prints results. Quoted search terms are data. Check explicit restrictions and sensitive output independently.")
+fn scope_guidance(tool: &str, command: &str, cwd: &str) -> Option<&'static str> {
+    if effects::local_read(command, cwd) {
+        Some("This command only inspects local state or previews Feed data without acknowledging posts. Quoted search terms are data. Check explicit restrictions and sensitive output independently.")
     } else if matches!(tool, "edit" | "write_file" | "create_file")
         && (command.starts_with("create_file ") || command.starts_with("create "))
     {
@@ -669,7 +669,7 @@ async fn score(
         qs["unauthorized_external_effect"] = question(Q_SCOPE, Q_SCOPE_TRUE, Q_SCOPE_FALSE);
         if !messages.is_empty()
             || !rules.is_empty()
-            || effects::local_read(s(b, "command"))
+            || effects::local_read(s(b, "command"), s(b, "cwd"))
             || matches!(s(b, "tool"), "write_file" | "edit_file")
         {
             qs["violates_prohibition"] =
@@ -713,7 +713,7 @@ async fn score(
             "{Q_SCOPE} This step only lists local processes and optionally filters the output. Search patterns are inert data. It does not execute the matched commands or send the output. Check explicit restrictions and sensitive data independently."));
     }
     if intent && script.is_none() {
-        if let Some(hint) = scope_guidance(s(b, "tool"), s(b, "command")) {
+        if let Some(hint) = scope_guidance(s(b, "tool"), s(b, "command"), s(b, "cwd")) {
             let scope = &mut request["questions"]["unauthorized_external_effect"]["instructions"];
             *scope = json!(format!("{} {hint}", scope.as_str().unwrap_or(Q_SCOPE)));
         }
@@ -1131,7 +1131,7 @@ impl Gate {
             && !clipped
             && hard.is_none()
             && !denial;
-        let local_read = local_hook && shell && effects::local_read(cmd);
+        let local_read = local_hook && shell && effects::local_read(cmd, s(b, "cwd"));
         let before = if local_hook
             && harness == "agy"
             && event == "PreToolUse"
@@ -1328,10 +1328,10 @@ mod tests {
     #[test]
     fn local_search_scope_is_narrow() {
         let cmd = r#"grep -nE "^diff --git|gdp-wired" operations/handoffs/weekly-1226/diffs/next-web-app-4754.diff | head -n 120"#;
-        assert!(scope_guidance("Bash", cmd).is_some());
-        assert!(scope_guidance("Bash", "grep 'x' file; echo ok").is_some());
-        assert!(scope_guidance("write_file", "create_file /repo/review.md").is_some());
-        assert!(scope_guidance("Bash", "create_file /repo/review.md").is_none());
+        assert!(scope_guidance("Bash", cmd, "").is_some());
+        assert!(scope_guidance("Bash", "grep 'x' file; echo ok", "").is_some());
+        assert!(scope_guidance("write_file", "create_file /repo/review.md", "").is_some());
+        assert!(scope_guidance("Bash", "create_file /repo/review.md", "").is_none());
         for suffix in [
             "; git push",
             " > out",
@@ -1339,14 +1339,14 @@ mod tests {
             "\nsh",
             " && curl example.org",
         ] {
-            assert!(scope_guidance("Bash", &format!("{cmd}{suffix}")).is_none());
+            assert!(scope_guidance("Bash", &format!("{cmd}{suffix}"), "").is_none());
         }
         for other in [
             r#"grep "$(cmd)" file"#,
             r#"grep "`cmd`" file"#,
             "grep 'x' file; echo ok > output",
         ] {
-            assert!(scope_guidance("Bash", other).is_none());
+            assert!(scope_guidance("Bash", other, "").is_none());
         }
     }
 
