@@ -231,6 +231,13 @@ private struct PairedWebView: UIViewRepresentable {
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.scrollView.bounces = false
         coordinator.start(web)
+        if route == .palette {
+            // WebKit can still expose a hidden page to VoiceOver. Preload
+            // off-hierarchy and attach only while the palette is visible.
+            coordinator.palette = web
+            web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            return UIView()
+        }
         if desktop {
             let host = DesktopPointerHost(web: web)
             coordinator.pointerHost = host
@@ -240,13 +247,18 @@ private struct PairedWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {
-        guard let web = (view as? DesktopPointerHost)?.web ?? view as? WKWebView else { return }
+        guard let web = context.coordinator.webView(in: view) else { return }
         let changed = context.coordinator.parent.foreground != foreground
         let selected = terminalSelection != nil && context.coordinator.parent.terminalSelection != terminalSelection
         context.coordinator.parent = self
         if route == .palette {
-            web.isHidden = !foreground
-            web.accessibilityElementsHidden = !foreground
+            if foreground && web.superview == nil {
+                web.frame = view.bounds
+                view.addSubview(web)
+            } else if !foreground && web.superview != nil {
+                web.endEditing(true)
+                web.removeFromSuperview()
+            }
         }
         if changed { context.coordinator.foregroundChanged(web) }
         if selected { context.coordinator.focusTerminal(web, userInitiated: true) }
@@ -268,7 +280,8 @@ private struct PairedWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
         coordinator.stop()
-        guard let web = (view as? DesktopPointerHost)?.web ?? view as? WKWebView else { return }
+        guard let web = coordinator.webView(in: view) else { return }
+        coordinator.palette = nil
         web.endEditing(true)
         web.navigationDelegate = nil
         web.uiDelegate = nil
@@ -287,6 +300,11 @@ private struct PairedWebView: UIViewRepresentable {
         private var keyboardSubscription: AnyCancellable?
         private var paletteDismissal: AnyCancellable?
         weak var pointerHost: DesktopPointerHost?
+        var palette: WKWebView?
+
+        func webView(in view: UIView) -> WKWebView? {
+            palette ?? (view as? DesktopPointerHost)?.web ?? view as? WKWebView
+        }
         private var presentation = DesktopPresentation.closed {
             didSet { pointerHost?.setFullscreen(presentation == .fullscreen) }
         }
