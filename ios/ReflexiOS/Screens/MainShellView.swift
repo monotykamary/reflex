@@ -74,6 +74,11 @@ public struct MainShellView: View {
                 #endif
             } else {
                 workspace
+                    // While xterm gives up hardware focus, iPadOS briefly
+                    // reports the shortcuts strip as a keyboard. Keep the
+                    // floating menu stationary on pages without text fields.
+                    .ignoresSafeArea(.keyboard, edges: useBottomLeftNavigation &&
+                        (store.selectedTab == .profiles || store.selectedTab == .settings) ? .bottom : [])
                     .disabled(showingPalette)
                     .accessibilityHidden(showingPalette)
             }
