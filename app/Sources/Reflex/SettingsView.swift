@@ -1108,7 +1108,6 @@ private struct MachineCardsSection: View {
         loaded = true
         for m in rows where m.state == "connected" && !Boat.made(m.name) {
             kinds.look(m.name)
-            if FileAccess.shared.remote[m.name] == nil, kinds.models[m.name].map({ $0 != "Linux" }) ?? false { FileAccess.shared.check(m.name) }
         }
     }
 
@@ -1195,9 +1194,13 @@ private struct MachineCardsSection: View {
         .disabled(movable.isEmpty)
         // A Mac's protected folders: allowed on its own screen.
         if !Boat.made(m.name), kinds.models[m.name].map({ $0 != "Linux" }) ?? false {
-            Button(FileAccess.shared.remote[m.name] == true ? "Its Files Are Allowed" : "Allow Its Files…") { FileAccess.shared.allow(on: m.name) }
-                .disabled(m.state != "connected" || FileAccess.shared.remote[m.name] == true)
-                .help("Opens Full Disk Access on \(m.name)'s screen with herdr-core shown in Finder: someone there (or via Desktop Stream) drags it in.")
+            Menu("Files & Folders on \(m.name)") {
+                Text("Open Herdr Core, scroll to the top and choose the folders you need.")
+                Button("Open Files & Folders on \(m.name)…") { access.onMac(m.name, open: true) }
+                Button("Check folders") { access.onMac(m.name, open: false) }
+                if let status = access.remote[m.name] { Text(status) }
+            }
+            .disabled(m.state != "connected" || access.busy.contains(m.name))
         }
         // A sandbox up: paused now (an instabox box keeps its programs and
         // costs only its disk) or turned off (stopped; all boat can do).
@@ -2435,25 +2438,6 @@ private struct MoveFromHerdr: View {
         case .machine: return "\(a.machine) has no herdr-core connected: add it under Machines first."
         case .notHere: return "Only this Mac's agents move to another machine."
         }
-    }
-}
-
-/// herdr-core may read Downloads, Desktop and Documents: what your other
-/// machines fetch from there goes through it.
-private struct FileAccessRow: View {
-    @ObservedObject private var access = FileAccess.shared
-
-    var body: some View {
-        CheckRow(ok: access.granted == true, title: "Files for your other machines",
-                 detail: access.granted == nil ? "Checking whether herdr-core can read Downloads, Desktop and Documents…"
-                    : access.granted == true ? "herdr-core can read Downloads, Desktop and Documents: other machines' sessions can fetch from them."
-                    : "macOS keeps Downloads, Desktop and Documents from herdr-core, so a session elsewhere can't fetch from them. Allow… opens Full Disk Access with herdr-core in Finder: drag it in (or turn it on). Only you can; no script can.") {
-            HStack(spacing: 6) {
-                Button("Check") { access.check() }
-                Button("Allow…") { access.allow() }.buttonStyle(.borderedProminent)
-            }
-        }
-        .onAppear { if access.granted == nil { access.check() } }
     }
 }
 

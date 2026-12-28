@@ -46,9 +46,15 @@
       <pre><code>hc machine add studio</code></pre>
     </div>
 
-    <h2 id="fda">2. Full Disk Access for remote file fetching</h2>
-    <p>If an agent running on another Mac or cloud sandbox asks to fetch a file from <code>~/Downloads</code>, <code>~/Desktop</code>, or <code>~/Documents</code> on this Mac, macOS TCC requires <strong>Full Disk Access</strong> for <code>herdr-core</code>.</p>
-    <p>In <strong>Settings → Setup → Files for your other machines</strong> (or the Machines onboarding step), click <strong>Allow…</strong> — Reflex opens Full Disk Access and reveals the exact <code>herdr-core</code> binary in Finder so you can drag it in.</p>
+    <h2 id="fda">2. Choose which folders other machines can use</h2>
+    <p>This step is optional. On the Mac that holds the files, open <strong>Reflex → Settings → Setup → Files for your other machines</strong> or use the Other Macs step in onboarding. Click <strong>Check folders</strong>. Herdr Core checks whether it can list Desktop, Documents and Downloads. Answer any macOS prompts for the folders you want to share.</p>
+    <p>If a folder you need is unreadable, click <strong>Open Files &amp; Folders</strong>. You can also open <strong>System Settings → Privacy &amp; Security → Files &amp; Folders</strong> yourself.</p>
+    <ol>
+      <li>Find the name shown by the Reflex guide. Current installations usually appear as <strong>Herdr Core</strong>. Older installations can appear as <code>herdr-core</code>. If it’s missing, click <strong>Show in Finder</strong> and use the + button in Settings to add the selected item.</li>
+      <li>On macOS 27, click the info button beside the app and scroll to the top of its details. Under <strong>Access to Protected Folders</strong>, enable only the folders you need and click <strong>Done</strong>. On older versions, expand the app’s row to see its switches.</li>
+      <li>Click <strong>Check again</strong>. You can leave unused folders off. A missing folder or a disconnected helper needs a different fix from a denied permission.</li>
+    </ol>
+    <p>For a connected Mac, use its <strong>Files &amp; Folders</strong> menu in Machines. The privacy controls open on that Mac’s screen. Use Desktop Stream if you’re working remotely.</p>
 
     <h2 id="scoping">3. Searching, routing &amp; resuming with <code>@machine</code></h2>
     <p>Reflex indexes your other Macs’ git folders (every 15 minutes) and earlier Claude, pi, and Codex sessions (every minute) over SSH/core without installing extra daemons there.</p>
