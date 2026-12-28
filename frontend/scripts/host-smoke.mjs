@@ -15,6 +15,7 @@ export async function verifyNativeSurfaces(browser) {
   posts[0].media = ['wide', 'tall'].map(name => ({kind: 'image', path: '/' + name + '.png'}))
   await page.context().addCookies([{name: 'reflex_session', value: 'test-cookie', url: origin, httpOnly: true}])
   await page.addInitScript(() => {
+    window.reflexDeferPaletteFocus = location.search.includes("prewarm=1")
     window.events = []
     window.iosEvents = []
     localStorage.setItem('reflex.token', 'stale')
@@ -92,7 +93,7 @@ export async function verifyNativeSurfaces(browser) {
         await page.waitForFunction(() => document.documentElement.classList.contains('split-feed'))
         await page.waitForFunction(() => {
           const images = document.querySelectorAll('[data-reel-id="first"] .feed-img')
-          return images.length === 2 && [...images].every(img => img.complete && img.naturalWidth > 0)
+          return images.length === 2 && getComputedStyle(images[0].closest('.reel-media')).borderTopRightRadius === '18px' && [...images].every(img => img.complete && img.naturalWidth > 0)
         })
         assert.deepEqual(await page.locator('[data-reel-id="first"] .feed-carousel').evaluate(carousel => {
           const rect = carousel.getBoundingClientRect()
@@ -239,6 +240,13 @@ export async function verifyNativeSurfaces(browser) {
   const row = key => page.locator('[data-palette-row="' + key + '"]')
   const created = () => page.waitForFunction(() => window.events.at(-1)?.event === 'created')
   await page.setViewportSize({width: 1133, height: 744})
+  await enter('palette', '&prewarm=1')
+  await row('s:demo').waitFor()
+  assert.notEqual(await page.evaluate(() => document.activeElement.id), 'paletteQuery')
+  assert.deepEqual(await page.evaluate(() => {
+    window.reflexOpenPalette()
+    return [document.activeElement.id, !!document.querySelector('[data-palette-row="s:demo"]')]
+  }), ['paletteQuery', true])
   await enter('palette')
   await page.waitForFunction(() => document.activeElement.id === 'paletteQuery')
   await page.evaluate(() => window.reflexSetHardwareKeyboard(true))

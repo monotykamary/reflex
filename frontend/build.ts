@@ -26,7 +26,7 @@ await Bun.write(
 // and the daemon VM tests. Type erasure preserves their script-level globals.
 const {default: stripTypes} = await import('ts-blank-space')
 await Promise.all(
-  ['app', 'term', 'optimistic-echo', 'voxl-audio', 'voxl-overlay'].map(async (name) => {
+  ['app', 'term', 'voxl-audio', 'voxl-overlay'].map(async (name) => {
     const sources = name === 'app' ? ['harness-capabilities.generated', 'links', 'feed', 'session-close.generated', 'palette', 'app'] : name === 'term' ? ['links', 'term'] : [name]
     const bodies = await Promise.all(
       sources.map(async (source) => stripTypes(await Bun.file('runtime/' + source + '.ts').text())),
@@ -34,6 +34,11 @@ await Promise.all(
     await Bun.write('../web/' + name + '.js', bodies.join('\n;\n'))
   }),
 )
+
+// Bundle the kernel-checked queue transition into the standalone echo script.
+const echo = await Bun.build({entrypoints: ['./runtime/optimistic-echo.ts'], target: 'browser', format: 'iife'})
+if (!echo.success) throw new AggregateError(echo.logs, 'Echo build failed')
+await Bun.write('../web/optimistic-echo.js', echo.outputs[0]!)
 
 // voxl-server 0.4.1 worker, adapted for one-shot phone sessions (web/phone-LICENSE.txt).
 const phone = await Bun.build({entrypoints: ['./phone/worker.ts'], target: 'browser', format: 'iife', minify: true})

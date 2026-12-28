@@ -627,6 +627,17 @@
 
       term.open(this.mountEl)
 
+      // iPad hardware Shift+Return can be normalized to a submitting CR by
+      // WebKit/xterm. Send the editor's Ctrl+J once, before that translation.
+      term.attachCustomKeyEventHandler?.((event) => {
+        if (event.type !== 'keydown' || event.key !== 'Enter' || !event.shiftKey ||
+            event.isComposing || event.altKey || event.metaKey || event.ctrlKey ||
+            !window.reflexHardwareKeyboard) return true
+        event.preventDefault()
+        this.sendInput('\n')
+        return false
+      })
+
       // Prefer WebGL for crisp 60fps mobile rendering; degrade gracefully if unavailable
       if (window.WebglAddon) {
         try {
@@ -1556,13 +1567,18 @@
 
     sendInput(data) {
       if (!data) return
-      this._stopMotion?.()
-      if (this.connected && !this.inReplay && this._hasOutput) {
-        this._echo?.onInput(data)
-      }
+      // The local preview must never gate transmission, even during a redraw.
       if (!this._send({type: 'input', data})) {
         this._echo?.reset()
         this.onToast('Reconnecting terminal…', {bad: true})
+        return
+      }
+      if (this.connected && !this.inReplay && this._hasOutput) {
+        try {
+          this._echo?.onInput(data)
+        } catch {
+          this._echo?.reset()
+        }
       }
     }
 

@@ -83,7 +83,9 @@
     #surface:focus { outline: none; }
     /* Voxl keeps a second bitmap for finger-driven trackpad mode. A hardware
        pointer already displays the cursor via #surface's native CSS cursor. */
-    body.rx-native-pointer #surface #pointer { display: none !important; }
+    body.rx-native-pointer:not(.rx-pointer-locked) #surface #pointer { display: none !important; }
+    body.rx-pointer-locked #surface #pointer:not(.none) { display: block !important; }
+    body.rx-pointer-locked #surface { cursor: none !important; }
     #kbd {
       cursor: default !important;
       caret-color: transparent !important;
@@ -2328,13 +2330,24 @@
     cursorY = Math.min(1, Math.max(0, cursorY + dy / Math.max(1, rect.height)))
     return {clientX: rect.left + cursorX * rect.width, clientY: rect.top + cursorY * rect.height}
   }
-  function dispatchRemotePointer(type: 'pointerdown' | 'pointerup' | 'pointermove', dx = 0, dy = 0) {
+  let pointerLocked = false
+  let lockedButtons = 0
+  function dispatchRemotePointer(type: 'pointerdown' | 'pointerup' | 'pointermove', dx = 0, dy = 0, button = 0) {
     const surface = document.getElementById('surface')
     if (!surface) return
+    const point = cursorPoint(dx, dy)
+    if (pointerLocked && !surface.classList.contains('trackpad')) {
+      // Direct-touch mode leaves the bitmap loaded but doesn't position it.
+      const pointer = document.getElementById('pointer')
+      if (pointer) {
+        pointer.style.left = cursorX * 100 + '%'
+        pointer.style.top = cursorY * 100 + '%'
+      }
+    }
     surface.dispatchEvent(new window.PointerEvent(type, {
-      ...cursorPoint(dx, dy), pointerType: 'mouse', pointerId: -2, bubbles: true, cancelable: true,
-      button: type === 'pointermove' ? -1 : 0,
-      buttons: type === 'pointerdown' || (type === 'pointermove' && dragLockActive) ? 1 : 0,
+      ...point, pointerType: 'mouse', pointerId: -2, bubbles: true, cancelable: true,
+      button: type === 'pointermove' ? -1 : button,
+      buttons: pointerLocked ? lockedButtons : type === 'pointerdown' || (type === 'pointermove' && dragLockActive) ? 1 : 0,
     }))
   }
 
@@ -2663,7 +2676,7 @@
     // Voxl's #pad only handles fingers. Project mouse hover onto the nearest
     // desktop edge, leaving presses outside the image and overlay controls alone.
     window.addEventListener('pointermove', (e) => {
-      if (e.pointerType !== 'mouse' || e.pointerId === -2 || e.buttons) return
+      if (pointerLocked || e.pointerType !== 'mouse' || e.pointerId === -2 || e.buttons) return
       if (e.target !== document.body && e.target !== document.documentElement &&
           e.target !== document.getElementById('pad')) return
       if (absolutePoint(surfaceForTrackpad, e)) dispatchRemotePointer('pointermove')
@@ -3114,6 +3127,7 @@
           })
       }
     } else if (!isFullscreen) {
+      releaseIPadPointer?.()
       setUiOpen(false)
       try {
         navigator.keyboard?.unlock?.()
@@ -3888,6 +3902,120 @@
     }
   }
 
+  let releaseIPadPointer: (() => void) | undefined
+  function installIPadPointer(surface: HTMLElement, writable: () => boolean) {
+    let available = false
+    let pending = false
+    let clickId: number | undefined
+    const post = (action: string) => window.webkit?.messageHandlers?.reflexNative?.postMessage({action})
+    const canCapture = () => isFullscreen && !document.hidden && writable() && !dragLockActive
+    const finish = () => {
+      pending = false
+      clickId = undefined
+      if (!pointerLocked) return
+      pointerLocked = false
+      lockedButtons = 0
+      document.body.classList.remove('rx-pointer-locked')
+      // Voxl sends releaseAll on blur, including held modifiers and mouse buttons.
+      window.dispatchEvent(new Event('blur'))
+      showCamToast('Pointer released', 1300)
+    }
+    releaseIPadPointer = () => {
+      if (pointerLocked || pending) {
+        finish()
+        post('releasePointer')
+      }
+    }
+    window.__reflexNativePointer = event => {
+      if (event.type === 'state') {
+        available = event.available
+        if (!event.locked) return finish()
+        if (!available || (!pending && !pointerLocked) || !canCapture()) {
+          finish()
+          post('releasePointer')
+          return
+        }
+        if (pointerLocked) return
+        pending = false
+        pointerLocked = true
+        document.body.classList.add('rx-pointer-locked')
+        dispatchRemotePointer('pointermove')
+        focusVoxlInput()
+        showCamToast('Pointer captured · Control + Option + Esc or touch to release', 4000)
+        return
+      }
+      if (!pointerLocked) return
+      if (event.type === 'button') {
+        const mask = [1, 4, 2][event.button]
+        if (!mask || Boolean(lockedButtons & mask) === event.down) return
+        lockedButtons = event.down ? lockedButtons | mask : lockedButtons & ~mask
+        dispatchRemotePointer(event.down ? 'pointerdown' : 'pointerup', 0, 0, event.button)
+      } else if (Number.isFinite(event.dx) && Number.isFinite(event.dy)) {
+        if (event.type === 'move') dispatchRemotePointer('pointermove', event.dx, event.dy)
+        else {
+          const point = cursorPoint()
+          const wheel = new WheelEvent('wheel', {
+            ...point, deltaX: event.dx, deltaY: event.dy, bubbles: true, cancelable: true,
+          })
+          // WheelEvent rounds client coordinates in some browsers. Voxl also
+          // moves the mouse on scroll, so retain the exact subpixel position.
+          Object.defineProperties(wheel, {clientX: {value: point.clientX}, clientY: {value: point.clientY}})
+          surface.dispatchEvent(wheel)
+        }
+      }
+    }
+    // Finish the original click through WebKit. Until iPadOS confirms a lock,
+    // ordinary absolute events remain active, including on unsupported mice.
+    surface.addEventListener('pointerdown', e => {
+      if (e.isTrusted && e.pointerType === 'mouse' && e.button === 0 && available && canCapture()) clickId = e.pointerId
+    })
+    surface.addEventListener('pointercancel', () => { clickId = undefined })
+    surface.addEventListener('pointerup', e => {
+      if (!e.isTrusted || e.pointerId !== clickId) return
+      clickId = undefined
+      if (e.buttons || !available || !canCapture() || !surface.contains(document.elementFromPoint(e.clientX, e.clientY))) return
+      pending = true
+      post('capturePointer')
+    })
+    // Suppress WebKit's parallel stream, leaving our synthetic Voxl input alone.
+    const guard = (e: Event) => {
+      if (!e.isTrusted || (!pointerLocked && !pending)) return
+      if (e instanceof PointerEvent && e.pointerType !== 'mouse') {
+        if (e.type === 'pointerdown') {
+          if (pointerLocked && (e.target as Element)?.closest?.('#surface, #pad')) {
+            // The release tap must not click a remote control under the cursor.
+            e.preventDefault()
+            e.stopImmediatePropagation()
+            syncPostureTools('touch')
+          }
+          releaseIPadPointer?.()
+        }
+        return
+      }
+      if (!pointerLocked) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'contextmenu', 'click']) {
+      window.addEventListener(type, guard, {capture: true, passive: false})
+    }
+    window.addEventListener('keydown', e => {
+      if (pointerLocked && e.ctrlKey && e.altKey && e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        releaseIPadPointer?.()
+      }
+    }, true)
+    // UIKit may briefly transfer focus while presenting its lock controller.
+    window.addEventListener('blur', () => {
+      if (pointerLocked) requestAnimationFrame(() => {
+        if (pointerLocked && !document.hasFocus()) releaseIPadPointer?.()
+      })
+    })
+    window.addEventListener('pagehide', releaseIPadPointer)
+    document.addEventListener('visibilitychange', () => { if (document.hidden) releaseIPadPointer?.() })
+  }
+
   if (!inIframe) {
     mountToolsExtras()
     syncPostureClasses()
@@ -3898,6 +4026,7 @@
       const status = document.getElementById('status')
       const writable = () =>
         tools && !tools.classList.contains('read-only') && (!status || status.style.display === 'none')
+      if (isIPad && surfaceForTrackpad) installIPadPointer(surfaceForTrackpad, () => Boolean(writable()))
       // The host supplies a native mouse-down point normalized to the web view.
       // A visible toolbar, menu or connection error must never lock the pointer.
       window.__reflexNativeCanCapture = (x, y) => {
@@ -3905,6 +4034,7 @@
         return Boolean(writable() && hit?.closest('#surface, #pad'))
       }
       const checkStream = () => {
+        if (!writable()) releaseIPadPointer?.()
         if (captured && !writable()) window.webkit?.messageHandlers?.reflexNative?.postMessage({action: 'releaseCapture'})
       }
       for (const el of [tools, status]) {
@@ -3941,6 +4071,7 @@
     }
     window.__reflexNativeFullscreen = (fs, captured) => {
       applyFullscreenState(Boolean(fs))
+      if (fs && window.__reflexNativePointer) window.webkit?.messageHandlers?.reflexNative?.postMessage({action: 'pointerState'})
       keysLocked = captured
       syncTopBarState()
     }

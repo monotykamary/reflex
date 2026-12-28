@@ -9,7 +9,8 @@
     "test": "bun test tests",
     "smoke": "node scripts/smoke.mjs",
     "smoke:stream": "node scripts/stream-smoke.mjs",
-    "laws": "node laws/session-close.ts && node laws/modifiers.ts && node laws/keydeck-remote.ts && node laws/optimistic-echo.ts && bun run laws:comments",
+    "laws": "node laws/session-close.ts && node laws/modifiers.ts && node laws/keydeck-remote.ts && node laws/optimistic-echo.ts && bun run laws:echo && bun run laws:comments",
+    "laws:echo": "node laws/check-echo-continuation.ts && cd .. && frontend/node_modules/.bin/gdp-wired emit frontend/laws/echo-continuation.ts#continuation --out frontend/src/echo-continuation.generated.ts --from any --check --verify",
     "laws:comments": "node laws/check-comment-time.ts && cd .. && frontend/node_modules/.bin/gdp-wired emit frontend/laws/comment-time.ts#commentTime --out frontend/src/comment-time.generated.ts --from any --check --verify",
     "check": "bun run laws && bun run typecheck && bun run build && bun run test && bun run doctor"
   },

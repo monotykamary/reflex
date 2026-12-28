@@ -113,7 +113,10 @@ function mountReflexPalette(h: PaletteHost) {
   let images: {url: string; path: string; preview?: string}[] = []
   const input = () => query.value.trim()
   const keywordHit = () =>
-    !machine && !pinnedFolder && h.config().canCreateFolder && !!h.config().newKeyword &&
+    !machine &&
+    !pinnedFolder &&
+    h.config().canCreateFolder &&
+    !!h.config().newKeyword &&
     input().toLowerCase().includes(h.config().newKeyword)
   const request = () =>
     filter !== '/resume' &&
@@ -121,13 +124,7 @@ function mountReflexPalette(h: PaletteHost) {
     (!!harness || !!images.length || filter === '/new' || !!pinnedFolder || keywordHit() || paletteRequest(input()))
   const current = () => rows.find((r) => r.id === selected)
   const scope = () => (machine === '.' ? '' : machine)
-  const spec = (kind: string, profile?: string) =>
-    profile && !kind.includes('[') ? kind + '[' + profile + ']' : kind
-  const matches = (hay: string, q: string) =>
-    q
-      .toLowerCase()
-      .split(/\s+/)
-      .every((word) => hay.toLowerCase().includes(word))
+  const spec = (kind: string, profile?: string) => (profile && !kind.includes('[') ? kind + '[' + profile + ']' : kind)
   const titleFor = (key: string) => (key === '.' ? 'this-mac' : key)
   const choices = () => h.choices(machine)
   const targetSpec = (path: string) => {
@@ -228,6 +225,8 @@ function mountReflexPalette(h: PaletteHost) {
         },
       ]
     if (/^[@/]/.test(q) && filter !== '/folder') return directives()
+    const words = q.toLowerCase().split(/\s+/)
+    const matches = (text: string) => words.every((word) => text.includes(word))
     const ask = request()
     const live: PaletteRow[] = [],
       archived: PaletteRow[] = [],
@@ -236,11 +235,13 @@ function mountReflexPalette(h: PaletteHost) {
       (!machine || scope() === (m || '')) &&
       (!harness || (harness.includes('[') ? harness === s : harness === splitHarnessSpec(s).kind))
     if (filter !== '/folder' && filter !== '/new' && !pinnedFolder) {
+      const active = new Set<string>()
       for (const a of h.agents()) {
         const m = h.machineOf(a),
           s = spec(a.kind, a.profile)
+        if (a.session) active.add(JSON.stringify([m, a.session]))
         if (!eligible(m, s) || (filter === '/resume' && !q)) continue
-        if (!ask && !matches([a.title, a.name, a.cwd, s, m].join(' '), q)) continue
+        if (!ask && !matches([a.title, a.name, a.cwd, s, m].join(' ').toLowerCase())) continue
         live.push({
           group: 'Sessions',
           id: 's:' + a.pane,
@@ -254,13 +255,8 @@ function mountReflexPalette(h: PaletteHost) {
       for (const a of past) {
         const s = spec(a.kind, a.profile)
         if (!a.session || !a.cwd || !eligible(a.machine, s)) continue
-        if (h.agents().some((l) => l.session && l.session === a.session && h.machineOf(l) === a.machine)) continue
-        if (
-          ask
-            ? !ranked.some((r) => r.action.session === a.session)
-            : !matches([a.title, a.cwd, a.short, s, a.machine].join(' '), q)
-        )
-          continue
+        if (active.has(JSON.stringify([a.machine, a.session]))) continue
+        if (ask ? !ranked.some((r) => r.action.session === a.session) : !matches(a.lookup)) continue
         archived.push({
           id: rowKey({...a, type: 'resume'}),
           group: 'Resume',
@@ -284,7 +280,7 @@ function mountReflexPalette(h: PaletteHost) {
         const path = folder.path,
           m = h.pathMachine(path)
         if (!path || (machine && m !== scope())) continue
-        if (!ask && !matches([path, folder.name, folder.desc].join(' '), q)) continue
+        if (!ask && !matches([path, folder.name, folder.desc].join(' ').toLowerCase())) continue
         projects.push({
           id: 'f:' + path,
           group: 'Folders',
@@ -315,9 +311,7 @@ function mountReflexPalette(h: PaletteHost) {
     }
     if (ask) {
       for (const row of out) row.bp = ranked.find((r) => rowKey(r.action) === row.id)?.bp
-      out.sort(
-        (a, b) => Number(b.id === recommended) - Number(a.id === recommended) || (b.bp ?? -1) - (a.bp ?? -1),
-      )
+      out.sort((a, b) => Number(b.id === recommended) - Number(a.id === recommended) || (b.bp ?? -1) - (a.bp ?? -1))
     }
     return out
   }
@@ -330,10 +324,7 @@ function mountReflexPalette(h: PaletteHost) {
     if (pinnedFolder) items.push(['folder', leaf(pinnedFolder)])
     tokens.innerHTML =
       items
-        .map(
-          ([id, label]) =>
-            `<button data-remove="${id}" aria-label="Remove ${esc(label)}">${esc(label)} ×</button>`,
-        )
+        .map(([id, label]) => `<button data-remove="${id}" aria-label="Remove ${esc(label)}">${esc(label)} ×</button>`)
         .join('') +
       images
         .map(
@@ -697,7 +688,9 @@ function mountReflexPalette(h: PaletteHost) {
   query.addEventListener('compositionend', change)
   // Some iPad input paths deliver Return only as an editing operation.
   let multiline = false
-  query.onkeyup = () => { multiline = false }
+  query.onkeyup = () => {
+    multiline = false
+  }
   query.onbeforeinput = (e) => {
     if (e.isComposing || multiline || !['insertParagraph', 'insertLineBreak'].includes(e.inputType)) return
     e.preventDefault()
@@ -725,11 +718,7 @@ function mountReflexPalette(h: PaletteHost) {
       pick(Number(key) - 1)
       void activate(current())
     } else if (key === 'Enter') void activate(current(), cmd)
-    else if (
-      key === 'Tab' ||
-      ['ArrowDown', 'ArrowUp'].includes(key) ||
-      (e.ctrlKey && (key === 'p' || key === 'n'))
-    ) {
+    else if (key === 'Tab' || ['ArrowDown', 'ArrowUp'].includes(key) || (e.ctrlKey && (key === 'p' || key === 'n'))) {
       const up = key === 'ArrowUp' || (key === 'Tab' && e.shiftKey) || key === 'p'
       if (
         key.startsWith('Arrow') &&
@@ -802,16 +791,28 @@ function mountReflexPalette(h: PaletteHost) {
     }
   }
   window.addEventListener('pagehide', () => images.forEach((img) => URL.revokeObjectURL(img.url)))
-  void h
-    .api('/api/sessions')
-    .then((res) => {
-      past = (res.sessions || []).map(h.normSession)
-      refresh()
-    })
-    .catch(() => {
-      message = 'Could not load earlier sessions'
-      highlight()
-    })
+  let loading = false
+  function loadSessions() {
+    if (loading) return
+    loading = true
+    void h
+      .api('/api/sessions')
+      .then((res) => {
+        past = (res.sessions || []).map(h.normSession).map((a) => ({
+          ...a,
+          lookup: [a.title, a.cwd, a.short, spec(a.kind, a.profile), a.machine].join(' ').toLowerCase(),
+        }))
+        refresh()
+      })
+      .catch(() => {
+        message = 'Could not load earlier sessions'
+        highlight()
+      })
+      .finally(() => {
+        loading = false
+      })
+  }
+  loadSessions()
   function keyboard() {
     query.inputMode = window.reflexHardwareKeyboard ? 'none' : 'text'
   }
@@ -825,6 +826,13 @@ function mountReflexPalette(h: PaletteHost) {
   }
   keyboard()
   change()
-  query.focus()
+  window.reflexOpenPalette = () => {
+    query.focus({preventScroll: true})
+    // Render the live snapshot immediately. Refresh history off the key path.
+    loadSessions()
+    void h.refreshState().catch(() => {})
+    return true
+  }
+  if (!window.reflexDeferPaletteFocus) query.focus()
   return {refresh, keyboard, configure, escape}
 }

@@ -15,6 +15,7 @@ public struct MainShellView: View {
     @ObservedObject private var keyboard = HardwareKeyboardPresence.shared
     @AppStorage(PaletteShortcut.preference) private var shortcut = PaletteShortcut.doubleOption
     @State private var showingPalette = false
+    @State private var paletteGeneration = 0
     @State private var returnTab: MobileTab = .agents
     @State private var openTerminalAgent: AgentInfo?
     @State private var terminalSelection = 0
@@ -81,9 +82,16 @@ public struct MainShellView: View {
                     Spacer()
                 }
             }
-            if showingPalette && paletteAvailable {
+            // Prepare one paired document while the hardware keyboard is attached.
+            // Rebuild after dismissal so drafts and pending actions never leak.
+            if paletteAvailable && (keyboard.attached || showingPalette) {
                 PairedWebScreen(route: .palette, store: store, keyDeck: keyDeck,
                                 onExit: { showingPalette = false }, onPane: created)
+                    .id(paletteGeneration)
+                    .disabled(!showingPalette)
+                    .allowsHitTesting(showingPalette)
+                    .accessibilityHidden(!showingPalette)
+                    .opacity(showingPalette ? 1 : 0)
                     .accessibilityAddTraits(.isModal)
             }
         }
@@ -98,6 +106,9 @@ public struct MainShellView: View {
         }
         .onReceive(keyboard.doubleOption) {
             if !showingPalette && shortcut == .doubleOption { openPalette() }
+        }
+        .onChange(of: showingPalette) { _, visible in
+            if !visible { paletteGeneration += 1 }
         }
         .onChange(of: paletteAvailable) { _, available in
             if !available { showingPalette = false }
@@ -210,6 +221,7 @@ public struct MainShellView: View {
         } else {
             PairedWebScreen(route: .terminal(agent.pane), store: store, keyDeck: keyDeck,
                             terminalSelection: openTerminalAgent?.pane == agent.pane ? terminalSelection : nil,
+                            split: split,
                             onExit: back, onPane: { pane in
                 if pane != agent.pane, let next = store.state.agents.first(where: { $0.pane == pane }) {
                     selectAgent(next)
@@ -297,9 +309,13 @@ public struct MainShellView: View {
                 .padding(.bottom, useBottomLeftNavigation ? barHeight : 0)
                 .frame(width: usesSplit ? agentsWidth : nil)
                 if usesSplit {
-                    Divider()
                     if !previewClosed, let active = store.selectedAgent {
-                        terminal(active, split: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        let panel = RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        terminal(active, split: true)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipShape(panel)
+                            .overlay { panel.strokeBorder(.primary.opacity(0.09), lineWidth: 1).allowsHitTesting(false) }
+                            .padding(EdgeInsets(top: 6, leading: 0, bottom: 8, trailing: 8))
                     } else {
                         ContentUnavailableView("Select an Agent", systemImage: "terminal")
                     }

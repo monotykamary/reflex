@@ -103,7 +103,7 @@ final class EdgeReveal {
     var keys: () -> NSWindow? = { nil }
     var sliver: () -> NSWindow? = { nil }
     var tabShown: () -> Bool = { false }
-    var anchor: () -> (NSScreen, CGFloat)? = { nil }
+    var anchor: () -> NSScreen? = { nil }
     var keepOpen: () -> Bool = { false }
     /// A popup menu, submenu, or context menu owned by Reflex is open.
     var menuOpen: () -> Bool = { false }
@@ -154,7 +154,7 @@ final class EdgeReveal {
     }
 
     /// Screens a full-screen app covers, looked at twice a second.
-    private var covered: [NSScreen] = []
+    private var covered: [CGRect] = []
     private var coveredAt: TimeInterval = 0
     private var coveredAsking = false
 
@@ -180,8 +180,13 @@ final class EdgeReveal {
         }
     }
 
-    private func fallbackAnchor() -> (NSScreen, CGFloat)? {
-        anchor() ?? NSScreen.main.map { ($0, $0.visibleFrame.midY) }
+    func screensChanged() {
+        // Dwell, pointer bounds and fullscreen coverage all use global coordinates.
+        dwellStart = nil
+        tabHoverAt = nil
+        filterBounds = nil
+        RailModel.shared.dwell = 0
+        coveredAt = 0
     }
 
     private func tick() {
@@ -202,14 +207,14 @@ final class EdgeReveal {
                 self?.cover(full)
             }
         }
-        if let s = screen(at: p), covered.contains(where: { $0 === s }) {
+        if let s = screen(at: p), covered.contains(s.frame) {
             if rail.visible, !keepOpen() { hide(force: true) }
             if dwellStart != nil || rail.dwell != 0 { dwellStart = nil; rail.dwell = 0 }
             tabHoverAt = nil
             return
         }
         if Settings.shared.railAlways {
-            if !rail.visible, let (s, y) = fallbackAnchor(), !covered.contains(where: { $0 === s }) { show(on: s, y: y) }
+            if !rail.visible, let s = anchor(), !covered.contains(s.frame) { reveal() }
         }
         if rail.visible {
             let currentRects = rects()
@@ -247,7 +252,7 @@ final class EdgeReveal {
         // Hovering the tab opens the rail where the tab is.
         if tabShown(), let f = tabRect(), f.insetBy(dx: -2, dy: -4).contains(p) {
             if let t = tabHoverAt {
-                if now - t >= tabIntent, let s = screen(at: p) ?? NSScreen.main { show(on: s, y: f.midY) }
+                if now - t >= tabIntent { reveal() }
             } else {
                 tabHoverAt = now
             }
@@ -340,10 +345,10 @@ final class EdgeReveal {
         var merged = full
         for f in ownFullScreen() where !merged.contains(f) { merged.append(f) }
         let wasEmpty = covered.isEmpty
-        covered = NSScreen.screens.filter { merged.contains($0.frame) }
+        covered = NSScreen.screens.map(\.frame).filter { merged.contains($0) }
         if wasEmpty != covered.isEmpty { onCoverageChange(!covered.isEmpty) }
         for w in windows() {
-            let hidden = covered.contains { $0.frame.intersects(w.frame) }
+            let hidden = covered.contains { $0.intersects(w.frame) }
             if (w.alphaValue == 0) != hidden { w.alphaValue = hidden ? 0 : 1 }
         }
     }
@@ -379,6 +384,12 @@ final class EdgeReveal {
 
     func show(on s: NSScreen, y: CGFloat, hold: TimeInterval = 0) {
         place(s, y)
+        reveal(hold: hold)
+    }
+
+    // Reopening at the tab or for a notification must not overwrite the
+    // preferred display with a temporary mirror or a clamped tab position.
+    private func reveal(hold: TimeInterval = 0) {
         dwellStart = nil
         tabHoverAt = nil
         RailModel.shared.dwell = 0
@@ -411,8 +422,8 @@ final class EdgeReveal {
             holdUntil = max(holdUntil, now + 6)
             return
         }
-        guard let (s, y) = fallbackAnchor(), !covered.contains(where: { $0 === s }) else { return }
-        show(on: s, y: y, hold: 6)
+        guard let s = anchor(), !covered.contains(s.frame) else { return }
+        reveal(hold: 6)
     }
 }
 

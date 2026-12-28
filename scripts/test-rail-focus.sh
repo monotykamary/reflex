@@ -1,5 +1,5 @@
 #!/bin/sh
-# Regression tests for EdgeReveal focus/deadzone/popup-menu/search-shrink logic.
+# Regression tests for the edge rail's focus, hit testing and display changes.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -168,7 +168,42 @@ func runTests() {
     check(RailModel.shared.visible == false,
           "hide() with auto-hide rail closes the rail normally")
 
-    print("Rail focus & menu deadzone: all checks passed")
+    // A side display moves to a smaller mirrored surface, then returns at
+    // a different origin. No NSScreen or physical display changes required.
+    let original = CGRect(x: -1920, y: 80, width: 1920, height: 1000)
+    let mirrored = CGRect(x: 1440, y: -180, width: 800, height: 600)
+    let position = RailAnchor(display: 8, visibleFrame: original, y: 830)
+    check(position.screenIndex(in: [4, 8], mirror: { _ in 0 }) == 1,
+          "rail remains on the selected display when another has focus")
+    let resized = CGRect(x: -1280, y: -20, width: 1280, height: 800)
+    let separateTab = RailAnchor(display: 4, visibleFrame: original, y: 330)
+    check(position.offset(in: resized) == 200 && separateTab.offset(in: resized) == 600,
+          "a mode switch preserves independent rail and tab positions")
+    check(position.screenIndex(in: [4, 9], mirror: { _ in 9 }) == 1,
+          "temporary mirror resolves to its source rather than the unrelated main screen")
+    check(position.screenIndex(in: [4], mirror: { _ in 0 }) == nil,
+          "removed screen requests a live fallback")
+    check(position.offset(in: mirrored) == 150,
+          "quarter-height anchor follows a new mode and origin")
+    check(position.screenIndex(in: [8, 4], mirror: { _ in 0 }) == 0 &&
+          position.offset(in: original) == 250,
+          "restore finds the original display despite list reordering, with no drift")
+    let tab = RailAnchor.edgeWindow(in: mirrored, width: 30)
+    let side = RailAnchor.edgeWindow(in: mirrored, width: 560, inset: 60)
+    check(tab == CGRect(x: 2210, y: -180, width: 30, height: 600) &&
+          side == CGRect(x: 1620, y: -180, width: 560, height: 600),
+          "tab and side windows use the current visible right edge and height")
+    let small = CGRect(x: -960, y: 100, width: 960, height: 480)
+    let card = position.card(in: small, size: CGSize(width: 332, height: 600), gutter: 72)
+    check(small.contains(card) && card.maxX == -56,
+          "a resized pairing panel fits a short display")
+    check(RailAnchor(display: 8, visibleFrame: original, y: -500).offset(in: mirrored) == 600,
+          "a pointer below the visible frame clamps to the usable edge")
+    RailModel.shared.dwell = 0.7
+    reveal.screensChanged()
+    check(RailModel.shared.dwell == 0, "display change invalidates the former edge dwell")
+
+    print("Rail focus, menu deadzone and display changes: all checks passed")
 }
 
 @main
@@ -179,7 +214,9 @@ struct RailFocusTest {
 }
 EOF
 
-swiftc -parse-as-library \
+swiftc -parse-as-library -target "$(uname -m)-apple-macos26" \
+  app/Sources/Reflex/PermissionRail.swift \
+  app/Sources/Reflex/RailAnchor.swift \
   app/Sources/Reflex/EdgeReveal.swift \
   "$tmp/stub.swift" \
   "$tmp/main.swift" \

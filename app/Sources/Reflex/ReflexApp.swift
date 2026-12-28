@@ -588,8 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Rail
 
     private let edge = EdgeReveal()
-    private var railScreen: NSScreen?
-    private var railY: CGFloat?
+    private var railPosition = RailAnchor()
 
     private var tabShown: Bool {
         Settings.shared.showStrip && !Settings.shared.menuBar && (!Rail.active(Store.shared.state.railAgents).isEmpty || !Store.shared.starting.isEmpty)
@@ -635,6 +634,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sl.ignoresMouseEvents = true
         sliver = sl
 
+        railPosition = RailAnchor(display: NSScreen.main?.cgDirectDisplayID)
+        tabPosition = railPosition
         placeStrip()
         p.orderFrontRegardless()
         sp.orderFrontRegardless()
@@ -653,13 +654,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edge.tabRect = { [weak self] in self?.tabRect() }
         edge.sliver = { [weak self] in self?.sliver }
         edge.tabShown = { [weak self] in self?.tabShown ?? false }
-        edge.anchor = { [weak self] in
-            guard let self, let s = self.railScreen ?? NSScreen.main else { return nil }
-            return (s, self.railY ?? s.visibleFrame.midY)
-        }
+        edge.anchor = { [weak self] in self?.railPosition.screen }
         edge.place = { [weak self] screen, y in
-            self?.railScreen = screen
-            self?.railY = y
+            self?.railPosition = RailAnchor(display: screen.cgDirectDisplayID, visibleFrame: screen.visibleFrame, y: y)
             self?.placeStrip()
         }
         edge.keepOpen = { false }
@@ -724,8 +721,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RailModel.shared.$visible.removeDuplicates().sink { [weak self] open in
             guard let self else { return }
             if !open {
-                self.tabY = self.railY
-                self.tabScreen = self.railScreen
+                self.tabPosition = self.railPosition
             }
             DispatchQueue.main.async { self.placeStrip(); self.updateMouse() }
         }.store(in: &bag)
@@ -817,9 +813,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }.store(in: &bag)
         setupClickAway()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.placeStrip() }
+            Task { @MainActor in self?.screensChanged() }
         }
-        // No surface's window resizes or moves while it shows (macOS draws
+        // Except on display changes, windows stay fixed while shown (macOS draws
         // the old content shifted for a frame when it does — the jumps).
         // Each is as large as it can need and clear; the window takes the
         // mouse only over what it shows, and clicks elsewhere go through.
@@ -940,19 +936,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The edge tab's own window, and where it sits (it stays put while the
     /// rail opens elsewhere; it settles where the rail last was once closed).
     private var tabWindow: KeyPanel?
-    private var tabY: CGFloat?
-    private var tabScreen: NSScreen?
+    private var tabPosition = RailAnchor()
     private var railKeys: KeyPanel?
-    private var placeQueued = false
+    private var screenSettle: Task<Void, Never>?
 
-    /// Coalesce: many changes in one turn of the run loop, one placement.
-    private func schedulePlace() {
-        guard !placeQueued else { return }
-        placeQueued = true
-        DispatchQueue.main.async { [weak self] in
-            self?.placeQueued = false
-            self?.placeStrip()
+    private func screensChanged() {
+        screenSettle?.cancel()
+        edge.screensChanged()
+        placeScreenWindows()
+        // AppKit can reposition panels again while the Dock and mirrored
+        // display settle. Re-read the final geometry after the burst.
+        screenSettle = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            self?.placeScreenWindows()
         }
+    }
+
+    private func placeScreenWindows() {
+        placeStrip()
+        if pairing?.isVisible == true { placePairing() }
+        if desktops?.isVisible == true { placeDesktops() }
+        if inbox?.isVisible == true, let frame = railPosition.screen?.visibleFrame, !frame.isEmpty {
+            InboxModel.shared.maxList = inboxMaxHeight(in: frame) - 28
+            placeInbox(in: frame)
+        }
+        updateMouse()
     }
 
     /// The rail's windows: each spans its screen's height at the right edge
@@ -962,24 +970,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let sideWindowWidth: CGFloat = 560
 
     private func placeStrip() {
-        guard let p = strip else { return }
-        let s = (railScreen ?? NSScreen.main)?.visibleFrame ?? Panels.screen
+        guard let p = strip, let s = railPosition.screen?.visibleFrame, !s.isEmpty else { return }
         let rail = RailModel.shared
-        let anchor = (s.maxY - (railY ?? s.midY)).rounded()
+        let anchor = railPosition.offset(in: s)
         if rail.anchor != anchor { rail.anchor = anchor }
-        let column = NSRect(x: s.maxX - AppDelegate.columnWindowWidth, y: s.minY, width: AppDelegate.columnWindowWidth, height: s.height)
+        let column = RailAnchor.edgeWindow(in: s, width: AppDelegate.columnWindowWidth)
         if p.frame != column { p.setFrame(column, display: true) }
         if let sp = side {
-            let f = NSRect(x: s.maxX - Rail.columnWidth - AppDelegate.sideWindowWidth, y: s.minY,
-                           width: AppDelegate.sideWindowWidth, height: s.height)
+            let f = RailAnchor.edgeWindow(in: s, width: AppDelegate.sideWindowWidth, inset: Rail.columnWidth)
             if sp.frame != f { sp.setFrame(f, display: true) }
         }
-        if let tw = tabWindow {
-            let ts = (tabScreen ?? railScreen ?? NSScreen.main)?.visibleFrame ?? s
-            let ty = tabY ?? railY ?? ts.midY
-            let ta = (ts.maxY - ty).rounded()
+        if let tw = tabWindow, let ts = tabPosition.screen?.visibleFrame, !ts.isEmpty {
+            let ta = tabPosition.offset(in: ts)
             if rail.tabAnchor != ta { rail.tabAnchor = ta }
-            let f = NSRect(x: ts.maxX - 30, y: ts.minY, width: 30, height: ts.height)
+            let f = RailAnchor.edgeWindow(in: ts, width: 30)
             if tw.frame != f { tw.setFrame(f, display: true) }
         }
     }
@@ -1219,9 +1223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let w = pairing else { return }
         pairingTicket += 1
         let ticket = pairingTicket
-        let s = (railScreen ?? NSScreen.main)?.visibleFrame ?? Panels.screen
-        let y = min(max((railY ?? s.midY) - 300, s.minY), s.maxY - 600)
-        w.setFrame(NSRect(x: (s.maxX - sideGutter + 16 - 332).rounded(), y: y.rounded(), width: 332, height: 600), display: true)
+        placePairing()
         TailnetState.shared.refresh()
         Pairing.shared.start()
         w.contentView?.layoutSubtreeIfNeeded()
@@ -1234,6 +1236,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Pairing.shared.shown = true
             self.updateMouse()
         }
+    }
+
+    private func placePairing() {
+        guard let w = pairing, let frame = railPosition.screen?.visibleFrame, !frame.isEmpty else { return }
+        let target = railPosition.card(in: frame, size: CGSize(width: 332, height: 600), gutter: sideGutter)
+        if w.frame != target { w.setFrame(target, display: true) }
     }
 
     private func hidePairing() {
@@ -1276,9 +1284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let w = desktops else { return }
         desktopsTicket += 1
         let ticket = desktopsTicket
-        let s = (railScreen ?? NSScreen.main)?.visibleFrame ?? Panels.screen
-        let y = min(max((railY ?? s.midY) - 290, s.minY), s.maxY - 580)
-        w.setFrame(NSRect(x: (s.maxX - sideGutter + 16 - 412).rounded(), y: y.rounded(), width: 412, height: 580), display: true)
+        placeDesktops()
         DesktopsModel.shared.startPolling()
         w.ignoresMouseEvents = false
         w.orderFrontRegardless()
@@ -1288,6 +1294,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DesktopsModel.shared.shown = true
             self.updateMouse()
         }
+    }
+
+    private func placeDesktops() {
+        guard let w = desktops, let frame = railPosition.screen?.visibleFrame, !frame.isEmpty else { return }
+        let target = railPosition.card(in: frame, size: CGSize(width: 412, height: 580), gutter: sideGutter)
+        if w.frame != target { w.setFrame(target, display: true) }
     }
 
     private func hideDesktops() {
@@ -1342,7 +1354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let w = inbox else { return }
         inboxTicket += 1
         let ticket = inboxTicket
-        let s = (railScreen ?? NSScreen.main)?.visibleFrame ?? Panels.screen
+        let s = railPosition.screen?.visibleFrame ?? Panels.screen
         InboxModel.shared.maxList = inboxMaxHeight(in: s) - 28
         placeInbox(in: s)
         w.level = .floating

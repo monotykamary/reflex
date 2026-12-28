@@ -5,6 +5,39 @@ import XCTest
 @testable import Reflex
 
 final class ReflexiOSTests: XCTestCase {
+    func testPointerWaitsForLockAndReleasesHeldButtonsOnLoss() {
+        var pointer = CapturedPointer()
+        XCTAssertFalse(pointer.change(button: 0, down: true))
+        pointer.accumulate(20, -14, scrolling: false)
+        pointer.activate()
+        XCTAssertEqual(pointer.drain().motion, .zero)
+        XCTAssertFalse(pointer.change(button: 0, down: false))
+        XCTAssertTrue(pointer.change(button: 0, down: true))
+        XCTAssertFalse(pointer.change(button: 0, down: true))
+        XCTAssertTrue(pointer.change(button: 2, down: true))
+        XCTAssertTrue(pointer.change(button: 2, down: false))
+        XCTAssertEqual(pointer.release(), [0])
+        XCTAssertEqual(pointer.release(), [])
+        XCTAssertFalse(pointer.change(button: 0, down: false))
+    }
+
+    func testPointerDeltasAndScrollAreIndependentAndNeverReplay() {
+        var pointer = CapturedPointer()
+        pointer.activate()
+        pointer.accumulate(9, -12, scrolling: false)
+        pointer.accumulate(-4, 6, scrolling: false)
+        pointer.accumulate(-2, 4, scrolling: true)
+        pointer.accumulate(.nan, 8, scrolling: false)
+        let batch = pointer.drain()
+        XCTAssertEqual(batch.motion, CGPoint(x: 5, y: 6))
+        XCTAssertEqual(batch.wheel, CGPoint(x: -2, y: -4))
+        XCTAssertEqual(pointer.drain().motion, .zero)
+        pointer.accumulate(3, -6, scrolling: false)
+        _ = pointer.release()
+        pointer.activate()
+        XCTAssertEqual(pointer.drain().motion, .zero)
+    }
+
     func testDoubleOptionRequiresTwoCleanReleases() {
         var keys = DoubleOptionGesture()
         func press(_ key: GCKeyCode, _ time: TimeInterval) {

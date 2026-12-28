@@ -137,7 +137,7 @@ try {
           for (const type of ['pointermove','pointerdown','pointerup','wheel']) {
             surface.addEventListener(type, e => {
               received.push(e.type)
-              if (e.pointerType !== 'mouse') return
+              if (type !== 'wheel' && e.pointerType !== 'mouse') return
               // Voxl pointer.ts toDesk, with a 2x 1920x1200 Mac desktop.
               const r = surface.getBoundingClientRect()
               const pixel = (fraction, size) => Math.max(0, Math.min(size - 1, Math.round(fraction * size)))
@@ -289,6 +289,66 @@ try {
       await page.locator('#rx-keydeck-host').waitFor()
       await page.evaluate(() => window.reflexSetHardwareKeyboard(true))
       assert.equal(await page.locator('#rx-keydeck-host').isVisible(), false)
+    }
+    if (width === 744) {
+      await page.addInitScript(() => {
+        window.actions = []
+        window.webkit = {messageHandlers: {reflexNative: {postMessage: m => actions.push(m.action)}}}
+      })
+      await page.reload()
+      await bar.waitFor()
+      const clickDesktop = () => page.mouse.click(width / 2, height / 2)
+      const lockState = (locked, available = true) => page.evaluate(
+        state => window.__reflexNativePointer(state), {type: 'state', available, locked},
+      )
+      await page.evaluate(() => window.__reflexNativeFullscreen(true, false))
+      assert.equal(await page.evaluate(() => actions.at(-1)), 'pointerState')
+      await lockState(false, false)
+      await clickDesktop()
+      assert.equal(await page.evaluate(() => actions.includes('capturePointer')), false)
+      await lockState(false)
+      await clickDesktop()
+      assert.equal(await page.evaluate(() => actions.at(-1)), 'capturePointer')
+      assert.equal(await touchCursor.isVisible(), false, 'absolute mode until confirmed')
+      await lockState(true)
+      assert.match(await page.locator('#rx-cam-toast').innerText(), /Control \+ Option \+ Esc/)
+      assert.equal(await touchCursor.isVisible(), true)
+      await page.evaluate(() => {
+        received.length = 0
+        window.blurs = 0
+        window.addEventListener('blur', () => blurs++)
+        window.__reflexNativePointer({type: 'move', dx: -1000, dy: 0})
+        for (const down of [true, true, false]) window.__reflexNativePointer({type: 'button', button: 2, down})
+        window.__reflexNativePointer({type: 'wheel', dx: 2, dy: -3})
+      })
+      await page.mouse.move(width - 2, 15)
+      await clickDesktop()
+      await page.mouse.wheel(0, 1)
+      assert.deepEqual(await page.evaluate(() => received), ['pointermove', 'pointerdown', 'pointerup', 'wheel'])
+      assert.deepEqual(await page.evaluate(() => deskPoint), [0, 1200], 'scroll preserves the fractional pointer location')
+      await page.keyboard.press('Control+Alt+Escape')
+      assert.equal(await page.evaluate(() => actions.at(-1)), 'releasePointer')
+      assert.equal(await page.evaluate(() => blurs), 1)
+      assert.equal(await touchCursor.isVisible(), false)
+      await lockState(false)
+      await page.evaluate(() => window.__reflexOverlayApi.setPointerMode('direct-touch'))
+      await clickDesktop()
+      await lockState(true)
+      assert.equal(await touchCursor.isVisible(), true, 'locked cursor in direct mode')
+      await page.evaluate(() => {
+        window.__reflexNativePointer({type: 'move', dx: 186, dy: 0})
+        received.length = 0
+      })
+      assert.equal(await touchCursor.evaluate(el => el.style.left), '75%')
+      await page.touchscreen.tap(width / 2, height / 2)
+      assert.equal(await page.evaluate(() => actions.at(-1)), 'releasePointer')
+      assert.equal(await page.evaluate(() => received.includes('pointerdown')), false)
+      await clickDesktop()
+      await lockState(true)
+      await page.evaluate(() => window.__reflexNativeFullscreen(false, false))
+      assert.equal(await page.evaluate(() => actions.at(-1)), 'releasePointer')
+      await page.mouse.move(width / 4, height / 2)
+      assert.deepEqual(await page.evaluate(() => deskPoint), [960, 1200])
     }
     assert.deepEqual(errors, [])
     console.log('Stream controls passed', width, height)

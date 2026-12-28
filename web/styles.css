@@ -2010,6 +2010,24 @@ button:disabled {
   flex: none;
 }
 
+/* The agent sidebar already identifies and switches sessions. Keep options
+   available without reserving a row or intercepting the terminal underneath. */
+.split-terminal #session > .bar {
+  position: absolute;
+  inset: 2px 2px auto auto;
+  padding: 0;
+  background: none;
+  border: none;
+  z-index: 9;
+}
+.split-terminal #session > .bar > :not(.more) { display: none; }
+.split-terminal #sMore {
+  color: inherit;
+  background: radial-gradient(circle, var(--chrome) 44%, transparent 48%);
+  opacity: .55;
+}
+.split-terminal #sMore:is(:hover, :focus-visible, :active) { opacity: 1; }
+
 .bar .back:active,
 .bar .kbd-toggle:active,
 .bar .more:active {
@@ -6938,8 +6956,10 @@ button.reel-opt:hover {
     top: 0;
     width: calc(100% - var(--discussion));
     height: 100%;
-    border-radius: 0;
+    border-radius: 0 18px 18px 0;
+    --media-border: 0px;
   }
+  .feed-stage:not(.hud-hidden) .reel.has-media { background: var(--bg); }
   .feed-stage:not(.hud-hidden) .has-media:not(.comments-open) .feed-slide:not([data-slide-kind="image"]) {
     padding-block: calc(var(--header-top) + 64px) 24px;
   }

@@ -48,4 +48,14 @@ test('input is sent once and only a paint of the confirmed row releases the late
   expect(view._echoEl.hidden).toBe(true)
   expect(paints.size).toBe(0)
   expect(sent).toEqual(['a', 'b', '\x7f', 'c', 'd'])
+
+  // A failed screen read during reflow cannot swallow or replay input.
+  let resets = 0
+  view._echo = {
+    onInput() { throw new Error('screen unavailable') },
+    reset() { resets++ },
+  }
+  view.sendInput('e')
+  expect(resets).toBe(1)
+  expect(sent.join('')).toBe('ab\x7fcde')
 })

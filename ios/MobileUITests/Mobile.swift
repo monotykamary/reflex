@@ -64,6 +64,8 @@ final class Mobile: XCTestCase {
     app.buttons["⌘⇧P"].tap()
     app.typeKey("p", modifierFlags: [.command, .shift])
     XCTAssertTrue(field.waitForExistence(timeout: 10))
+    app.typeKey("w", modifierFlags: [])
+    XCTAssertEqual(field.value as? String, "w", "Reopening must start with a clean, focused query")
     app.buttons["Close command palette"].firstMatch.tap()
     XCTAssertTrue(field.waitForNonExistence(timeout: 5))
     option.tap()
@@ -100,9 +102,11 @@ final class Mobile: XCTestCase {
     // Use the fixture's terminal WebSocket log to check the typed sequence
     // across initial focus, palette dismissal, direct touch and reselection.
     app.typeKey("x", modifierFlags: [])
+    // The simulator's special .return key doesn't synthesize the modifier.
+    app.typeKey("\n", modifierFlags: .shift)
     app.typeKey("a", modifierFlags: [])
     let first = try await fixtureInput()
-    XCTAssertEqual(first, String((initial + "xa").suffix(4096)))
+    XCTAssertEqual(first, String((initial + "x\na").suffix(4096)))
     app.typeKey("k", modifierFlags: .command)
     let close = app.buttons["Close command palette"].firstMatch
     XCTAssertTrue(close.waitForExistence(timeout: 10))
@@ -119,7 +123,7 @@ final class Mobile: XCTestCase {
       app.typeKey("v", modifierFlags: [])
     }
     let received = try await fixtureInput()
-    let expected = UIDevice.current.userInterfaceIdiom == .pad ? "xayzv" : "xayz"
+    let expected = UIDevice.current.userInterfaceIdiom == .pad ? "x\nayzv" : "x\nayz"
     XCTAssertEqual(received, String((initial + expected).suffix(4096)))
   }
 
@@ -258,7 +262,8 @@ final class Mobile: XCTestCase {
     let original = XCUIDevice.shared.orientation
     defer { XCUIDevice.shared.orientation = original }
     let app = XCUIApplication()
-    app.launchArguments = ["--server-url=http://127.0.0.1:19645", "--server-token=" + token, "--screen=agents"]
+    app.launchArguments = ["--server-url=http://127.0.0.1:19645", "--server-token=" + token,
+                           "--screen=agents", "--e2e-software-keyboard"]
     func capture(_ name: String) {
       let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
       shot.name = name
@@ -277,7 +282,8 @@ final class Mobile: XCTestCase {
       if orientation.isLandscape {
         XCTAssertTrue(web.waitForExistence(timeout: 10))
         sleep(2)
-        XCTAssertEqual(web.frame.maxY, app.frame.maxY, accuracy: 1)
+        XCTAssertEqual(web.frame.maxY, app.frame.maxY - 8, accuracy: 1)
+        XCTAssertEqual(web.frame.maxX, app.frame.maxX - 8, accuracy: 1)
       }
       XCTAssertGreaterThanOrEqual(feed.frame.height, 44)
       XCTAssertEqual(feed.frame.maxY, app.frame.maxY - 6, accuracy: 1)

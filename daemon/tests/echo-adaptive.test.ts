@@ -931,3 +931,78 @@ test('split cursor and cell writes never uncover a stale editor frame', () => {
   echo.onInput('z')
   expect(renders.at(-1)?.text).toBe('z')
 })
+
+test('a tall alternate screen follows a middle editor and its caret across a newline', () => {
+  for (const hidden of [false, true]) {
+    const {screen, echo, advance} = makeHarness()
+    screen.isAlternate = true
+    screen.cursorHidden = hidden
+    const place = (row: number, col: number) => {
+      if (hidden) screen.put(row, col, ' ', {isInverse: true})
+      else { screen.cursorY = row; screen.cursorX = col }
+    }
+    screen.put(5, 0, '› draft')
+    place(5, 7)
+    echo.onInput('!')
+    expect(echo.getOverlayState()).toMatchObject({row: 5, col: 7, text: '!'})
+    echo.onInput('\n')
+    echo.onInput('a')
+    advance(510)
+    echo.onInput('b')
+    screen.put(5, 7, '!')
+    screen.put(6, 2, 'a')
+    place(6, 3)
+    echo.onOutputApplied()
+    expect(echo.getOverlayState()).toMatchObject({row: 6, col: 3, text: 'b'})
+    echo.onInput('c')
+    expect(echo.getOverlayState()?.text).toBe('bc')
+  }
+})
+
+test('a coalesced soft wrap drains the previous row and keeps the unseen suffix in order', () => {
+  const {screen, echo, advance} = makeHarness()
+  const line = '› ' + 'a'.repeat(74)
+  screen.put(6, 0, line)
+  screen.cursorY = 6
+  screen.cursorX = line.length
+  for (const c of 'bcdefg') echo.onInput(c)
+  advance(140)
+  screen.put(6, 76, 'bc')
+  screen.put(7, 2, 'de')
+  screen.cursorY = 7
+  screen.cursorX = 4
+  echo.onOutputApplied()
+  expect(echo.getOverlayState()).toMatchObject({row: 7, col: 4, text: 'fg'})
+  echo.onInput('h')
+  expect(echo.getOverlayState()?.text).toBe('fgh')
+  screen.put(7, 4, 'fgh')
+  screen.cursorX = 7
+  echo.onOutputApplied()
+  expect(echo.getOverlayState()).toBeNull()
+})
+
+test('a middle fake caret needs an unambiguous prompt, never a menu or secret', () => {
+  for (const prompt of ['notes', '› Password: ', '› 1. choose', '› API key: ']) {
+    const {screen, echo} = makeHarness()
+    screen.cursorHidden = screen.isAlternate = true
+    screen.put(4, 0, prompt)
+    screen.put(4, prompt.length, ' ', {isInverse:true})
+    echo.onInput('x')
+    expect(echo.getOverlayState()).toBeNull()
+  }
+})
+
+test('a paused burst promotes overflow as the first acknowledged cells arrive', () => {
+  const {echo, screen, advance} = makeHarness()
+  screen.put(5, 0, '› ')
+  screen.cursorY = 5
+  screen.cursorX = 2
+  const text = 'a'.repeat(64) + 'bcd'
+  for (const c of text) echo.onInput(c)
+  advance(510)
+  screen.put(5, 2, text.slice(0, 10))
+  screen.cursorX = 12
+  echo.onOutputApplied()
+  echo.onInput('e')
+  expect(echo.getOverlayState()?.text).toBe(text.slice(10) + 'e')
+})

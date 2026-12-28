@@ -21,8 +21,14 @@ type NativeSurfaceEvent = {event: 'haptic' | 'terminalFocus'} | {pane: string} |
   terminal: boolean
   pane?: string
 }
+type NativePointerEvent =
+  | {type: 'state'; available: boolean; locked: boolean; reason?: string}
+  | {type: 'move' | 'wheel'; dx: number; dy: number}
+  | {type: 'button'; button: 0 | 1 | 2; down: boolean}
 interface Window {
   reflexHardwareKeyboard?: boolean
+  reflexDeferPaletteFocus?: boolean
+  reflexOpenPalette?: () => boolean
   reflexTerminalFocusAllowed?: boolean
   reflexFocusHardwareTerminal?: (reclaim?: boolean) => boolean
   reflexSetHardwareKeyboard?: (connected: boolean) => void
@@ -46,6 +52,7 @@ interface Window {
   __reflexVoxlOverlay?: boolean
   __reflexShowStats?: boolean
   __reflexNativeFullscreen?: (enabled: boolean, captured: boolean) => void
+  __reflexNativePointer?: (event: NativePointerEvent) => void
   __reflexNativeCanCapture?: (x: number, y: number) => boolean
   __reflexNativeCapture?: (state: 'captured' | 'released' | 'unavailable') => void
   __reflexNativeKey?: (

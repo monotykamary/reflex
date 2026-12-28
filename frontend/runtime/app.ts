@@ -66,6 +66,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   if (embedded) {
     try {
       const prefs = JSON.parse(params.get('terminalPrefs') || '{}')
+      if (terminalOnly && prefs.split === true) document.documentElement.classList.add('split-terminal')
       if (['system', 'light', 'dark'].includes(prefs.appearance))
         previewPrefs.set('reflex.appearance', prefs.appearance)
       if (['auto', 'single', 'bytes', 'raw'].includes(prefs.stream))
@@ -4778,6 +4779,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     })
     window.__reflexNativeKey = (...args) => streamFrame?.contentWindow?.__reflexNativeKey?.(...args)
     window.__reflexNativeFullscreen = (...args) => streamFrame?.contentWindow?.__reflexNativeFullscreen?.(...args)
+    if (host === 'desktops') window.__reflexNativePointer = event => {
+      if (streamFrame?.contentDocument?.location.origin === location.origin) {
+        streamFrame.contentWindow?.__reflexNativePointer?.(event)
+      }
+    }
   }
 
   function reportTerminalPane(pane: string) {
@@ -6001,6 +6007,13 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   // ---------- Event Delegation ----------
   $('sBack').onclick = () => closeSession()
+  if (document.documentElement.classList.contains('split-terminal')) {
+    const hide = document.createElement('button')
+    hide.type = 'button'
+    hide.textContent = 'Hide preview'
+    hide.onclick = () => closeSession()
+    $('sMenu').prepend(hide)
+  }
   $('sTitleBtn').onclick = (e) => {
     e.stopPropagation()
     $('sMenu').hidden = true

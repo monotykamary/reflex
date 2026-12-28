@@ -82,6 +82,7 @@ final class HardwareKeyboardPresence: ObservableObject {
         var present = keyboard != nil
         #if DEBUG && targetEnvironment(simulator)
         present = present || ProcessInfo.processInfo.arguments.contains("--e2e-hardware-keyboard")
+        if ProcessInfo.processInfo.arguments.contains("--e2e-software-keyboard") { present = false }
         #endif
         if attached != present { attached = present }
         input = keyboard?.keyboardInput

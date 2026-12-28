@@ -238,6 +238,8 @@ try {
   await page.waitForFunction(hasTerminalFocus)
   assert.ok(await page.evaluate(() => window.focusRequests > 0))
   await page.keyboard.press('a')
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.press('Enter')
   await page.locator('#sMore').click()
   assert.equal(await page.evaluate(() => {
     window.reflexTerminalFocusAllowed = true
@@ -278,8 +280,15 @@ try {
   assert.deepEqual(previewSockets.filter(url => url.pathname === '/ws/term').map(url => url.searchParams.get('pane')), [previewPane, 'demo', previewPane])
   assert.ok(previewSockets.filter(url => url.pathname === '/ws/term').every(url => url.searchParams.get('stream') === 'v1'))
   assert.ok(!previewMessages.includes('take'))
-  assert.deepEqual(inputs.splice(0), ['\x1b[1;2D', 'a', 'b', '\x1b[D'])
+  assert.deepEqual(inputs.splice(0), ['\x1b[1;2D', 'a', '\n', '\r', 'b', '\x1b[D'])
   assert.equal(await page.evaluate(() => window.reflexTerminalInput('blocked')), false)
+  const split = encodeURIComponent(JSON.stringify({split: true}))
+  await page.goto('https://reflex.test/?terminalPrefs=' + split + '#terminal/demo')
+  await page.waitForSelector('#session.on .xterm')
+  assert.equal(await page.locator('#sTitleBtn').isVisible(), false)
+  assert.equal(await page.locator('#termStage').evaluate(el => el.offsetTop), 0)
+  await page.locator('#sMore').click()
+  await page.getByText('Hide preview', {exact:true}).click()
   previewActive = false
   page.off('request', trackApi)
   await page.evaluate(() => {

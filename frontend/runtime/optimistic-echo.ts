@@ -1,3 +1,5 @@
+import {init, step} from '../src/echo-continuation.generated'
+
 // Reflex Optimistic Typing — non-destructive cell-grid predictive echo for
 // high-latency terminals (remote Macs, Instabox/Boat cloud sandboxes, and
 // phones over Tailscale/cellular).
@@ -36,6 +38,7 @@
   const POPPED_TTL_MS = 600
   const POPPED_MAX_TTL_MS = 2_000
   const MAX_PENDING = 64
+  const emptyQueue = init()
 
   const SENSITIVE_TERM =
     '(?:password|passphrase|passcode|pin|secret(?:\\s+access)?(?:\\s+key)?|api[\\s_-]?key|access[\\s_-]?key|private[\\s_-]?key|signing[\\s_-]?key|recovery[\\s_-]?(?:key|code)|token|otp|totp|(?:2fa|mfa|auth(?:entication|orization)?|verification|security|one[-\\s]?time|6[-\\s]?digit)\\s+code|enter\\s+(?:key|pass))'
@@ -197,10 +200,22 @@
     return false
   }
 
+  // Tall displays can put a live agent composer well above the bottom
+  // band. Outside that band require a real prompt, not just shaded output.
+  function editorStart(screen, row) {
+    for (let r = row; r >= Math.max(0, row - 12); r--) {
+      const line = screen.getRowText(r)
+      if (MENU_ROW_RE.test(line) || isRuleLine(line) || matchesSensitiveText(line.trimEnd())) return -1
+      if (TUI_GLYPH_PROMPT_RE.test(line)) return r
+      if (r !== row && !line.trim()) break
+    }
+    return -1
+  }
+
   function isInsideInputBox(screen, row) {
     const text = screen.getRowText(row)
     if (MENU_ROW_RE.test(text)) return false
-    if (row < Math.max(0, screen.rows - 16)) return false
+    if (row < Math.max(0, screen.rows - 16)) return editorStart(screen, row) >= 0
 
     // 1. Rule-sandwiched input box (pi, Claude Code, Codex, agy, amp):
     //    horizontal rule within 1..6 rows above AND within 1..6 rows below.
@@ -365,7 +380,7 @@
       if (looksLikePagerOrEditor(screen)) return null
       const inBox = isInsideInputBox(screen, row)
       const nearBottomPrompt = row >= Math.max(0, screen.rows - 12) && rowHasPromptContext(screen, row, false)
-      if (!inBox && !nearBottomPrompt) return null
+      if (!inBox && !nearBottomPrompt && editorStart(screen, row) < 0) return null
     }
 
     const atCell = screen.getCell(row, col)
@@ -483,10 +498,10 @@
     }
 
     // Hidden hardware cursor (?25l), or TUI that parked the hardware cursor outside its input box:
-    // locate the unique isolated fake cursor (SGR 7 inverse or cursor-block bg) in a bottom input box.
-    const minRow = Math.max(0, screen.rows - 16)
-    for (let r = screen.rows - 1; r >= minRow; r--) {
+    // locate the unique isolated fake cursor (SGR 7 inverse or cursor-block bg) in a recognized input box.
+    for (let r = screen.rows - 1; r >= 0; r--) {
       if (!screen.cursorHidden && r === screen.cursorY) continue
+      if (r < screen.rows - 16 && editorStart(screen, r) < 0) continue
       const found = findIsolatedCursorCol(screen, r)
       if (!found) continue
       if (!rowHasPromptContext(screen, r, !screen.isAlternate)) continue
@@ -698,7 +713,11 @@
       const found = findIsolatedCursorCol(screen, r)
       if (found) return {row: r, col: found.col}
     }
-    return !screen.cursorHidden ? {row: screen.cursorY, col: screen.cursorX} : null
+    if (!screen.cursorHidden) return {row: screen.cursorY, col: screen.cursorX}
+    // The physical cursor may be parked on a status row while a TUI draws
+    // its caret elsewhere. Never treat a status glyph as a continuation.
+    const anchor = findTypingAnchor(screen)
+    return anchor ? {row: anchor.row, col: anchor.col} : null
   }
 
   function cursorPast(liveCursor, row, col) {
@@ -938,6 +957,29 @@
       return 0
     }
 
+    // Only the ordered, already-transmitted tail can move to a new anchor.
+    // The generated transition also handles zero room and partial redraws.
+    _continueAt(queue, matched, fresh, now) {
+      const {confirmed, paint, wait} = step({}, emptyQueue, {
+        depth: queue.length, matched, safe: !!fresh && now >= this.cooldownUntilMs,
+        capacity: fresh?.maxLen ?? 0,
+      })
+      if (!paint) return false
+      this.suspended = false
+      this.untrackedChars = []
+      this.suspendSnap = null
+      this.silentProbe = null
+      this.probePending = false
+      this.anchor = fresh
+      this.pending = queue.slice(confirmed, confirmed + paint)
+      this.overflowChars = queue.slice(confirmed + paint, confirmed + paint + wait)
+      this.recentlyPopped = []
+      this.lastProgressMs = now
+      this._rearmWatchdog()
+      this._emitRender()
+      return true
+    }
+
     _tryReleaseSuspend(screen, now) {
       if (!this.suspended) return
       if (!screen) return
@@ -961,23 +1003,8 @@
           // so rapid delete-then-type catches up on the very first echoed character.
           if (now >= this.cooldownUntilMs && this._shouldPredictImmediately(now)) {
             const fresh = findTypingAnchor(screen)
-            if (fresh) {
-              this.suspended = false
-              this.untrackedChars = []
-              this.suspendSnap = null
-              this.silentProbe = null
-              this.probePending = false
-              this.anchor = fresh
-              const fit = Math.min(MAX_PENDING, fresh.maxLen)
-              this.pending = remaining.slice(0, fit)
-              this.overflowChars = remaining.slice(fit, fit + MAX_PENDING)
-              this._prunePopped(now)
-              this.recentlyPopped = this.recentlyPopped.filter((p) => p.row === fresh.row)
-              this.lastProgressMs = now
-              this._rearmWatchdog()
-              this._emitRender()
-              return
-            }
+            if (fresh && fresh.row === live.row && fresh.col === live.col &&
+                this._continueAt(this.untrackedChars, matched, fresh, now)) return
           }
           this.untrackedChars = remaining
           if (live) this.suspendSnap = {row: live.row, col: live.col, rowText: screen.getRowText(live.row)}
@@ -1101,7 +1128,11 @@
       if (this.disposed || !this.enabled || !chunk) return
       const now = this.now()
       const burstStart = now - this.lastInputMs > BURST_IDLE_MS
-      if (burstStart && !this._hasActiveSpan() && !this.frozen) {
+      // A typing pause isn't evidence that the remote editor consumed the
+      // text after a newline. Retain that barrier until a frame or hard expiry.
+      const oldestWaiting = this.untrackedChars[0]
+      if (burstStart && !this._hasActiveSpan() && !this.frozen &&
+          (!oldestWaiting || now - oldestWaiting.sentAt >= MAX_SPAN_AGE_MS)) {
         this.suspended = false
         this.suspendSnap = null
         this.untrackedChars = []
@@ -1247,7 +1278,7 @@
       if (this._hasActiveSpan()) {
         const editCol = this.anchor.col - this.deletedCells.length
         const limit = Math.min(MAX_PENDING, Math.max(0, this.anchor.stopCol - editCol - 1))
-        if (this.pending.length >= limit) {
+        if (this.overflowChars.length || this.pending.length >= limit) {
           if (this.overflowChars.length < MAX_PENDING) this.overflowChars.push({ch: chunk, sentAt: now})
           return
         }
@@ -1626,6 +1657,41 @@
       return indent
     }
 
+    // A word wrap can move the caret down, or scroll the entire editor up
+    // under a stationary cursor. Verify both sides of the break before
+    // carrying a suffix across it. A matching prompt alone is not a receipt.
+    _followWrap(screen, live, now) {
+      const a = this.anchor
+      if (!live || !this.pending.length || this.deletedCells.length || this.recentlyPopped.length ||
+          live.row < 1 || live.col >= a.col || Math.abs(live.row - a.row) > 4 ||
+          !a.prefixBeforeCol.trim() || editorStart(screen, live.row - 1) < 0) return false
+      const previous = screen.getRowText(live.row - 1)
+      if (previous.slice(a.prefixStart, a.col) !== a.prefixBeforeCol) return false
+      const queue = this.pending.concat(this.overflowChars)
+      const end = previous.replace(/[│┃║]?\s*$/, '').trimEnd().length
+      if (end < a.col || end - a.col > queue.length) return false
+      let matched = 0
+      for (let c = a.col; c < end; c++) {
+        const cell = screen.getCell(live.row - 1, c)
+        if (isCellMuted(cell) || cellChar(cell) !== queue[matched].ch) return false
+        matched++
+      }
+      const line = screen.getRowText(live.row).slice(0, live.col)
+      const indent = line.match(/^\s*/)[0].length
+      if (indent > 8 || indent === live.col) return false
+      for (let c = indent; c < live.col; c++) {
+        const cell = screen.getCell(live.row, c)
+        if (isCellMuted(cell) || cellChar(cell) !== queue[matched]?.ch) return false
+        matched++
+      }
+      const fresh = findTypingAnchor(screen)
+      if (!fresh || fresh.row !== live.row || fresh.col !== live.col) return false
+      this._recordEcho(now - queue[matched - 1].sentAt, now)
+      if (matched === queue.length) this._clearPrediction()
+      else if (!this._continueAt(queue, matched, fresh, now)) return false
+      return true
+    }
+
     onOutputApplied() {
       if (this.disposed) return
       const now = this.now()
@@ -1654,6 +1720,7 @@
 
       const oldRow = this.anchor.row
       const liveCursor = locateLiveCursor(screen, oldRow, this.anchor.wasFakeCursor)
+      if (this._followWrap(screen, liveCursor, now)) return
       if (!this._trackPromptRowShift(screen, liveCursor)) {
         const hadDeletes = this.deletedCells.length > 0
         const remaining = hadDeletes ? this.pending.slice(0, MAX_PENDING) : []
@@ -1783,6 +1850,10 @@
         }
         this.pending.splice(0, confirmed)
 
+        // Immediately refill slots freed by partial acknowledgments. New
+        // keystrokes must never jump ahead of an older overflow character.
+        if (this.overflowChars.length && this.anchor.maxLen > this.pending.length &&
+            this._continueAt(this.pending.concat(this.overflowChars), 0, this.anchor, now)) return
         if (this.pending.length === 0) {
           const overflow = this.overflowChars.slice()
           this._clearPrediction(a.row)
