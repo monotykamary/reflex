@@ -16,6 +16,7 @@ public struct MainShellView: View {
     public var initialOpenTerminal: Bool
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
     @ObservedObject private var keyboard = HardwareKeyboardPresence.shared
     @AppStorage(PaletteShortcut.preference) private var shortcut = PaletteShortcut.doubleOption
@@ -268,7 +269,7 @@ public struct MainShellView: View {
         let floating = useBottomLeftNavigation
         let left = floating && active == .agents
         let inset = floating ? barHeight + menuMargin : 0
-        return ZStack(alignment: vertical ? (leading ? .leading : .trailing) : (left ? .bottomLeading : .bottom)) {
+        return ZStack(alignment: vertical ? (leading ? .leading : .trailing) : .bottom) {
             // Stable per-pairing identities preserve scroll, drafts and loaded
             // documents. Size each tab as it will appear, even during preload.
             ForEach(MobileTab.allCases) { tab in
@@ -294,15 +295,36 @@ public struct MainShellView: View {
             // Feed and streams use the whole window without unloading the menu.
             navigation(vertical: vertical, active: active, hidden: !showNavigation)
                 .frame(width: floating ? agentsWidth - 2 * menuMargin : nil)
+                .background {
+                    if floating && showNavigation { selection(for: active) }
+                }
                 .clipped()
                 .glassEffect(floating && showNavigation ? .regular : .identity, in: .capsule)
                 .padding(.horizontal, floating ? menuMargin : 0)
                 .padding(.bottom, floating ? menuMargin : 0)
+                .frame(maxWidth: floating ? .infinity : nil, alignment: left ? .leading : .center)
+                .animation(floating && showNavigation && !reduceMotion ? .smooth(duration: 0.32) : nil, value: active)
                 .allowsHitTesting(showNavigation)
                 .accessibilityHidden(!showNavigation)
                 .transaction { $0.animation = nil }
         }
         .id(ObjectIdentifier(store.webDataStore))
+    }
+
+    // The floating React tabs share the space inside a 6pt inset equally.
+    // Move the highlight and the glass together in one native transaction.
+    private func selection(for tab: MobileTab) -> some View {
+        let tabs = MobileTab.allCases
+        let index = CGFloat(tabs.firstIndex(of: tab) ?? 0)
+        return GeometryReader { proxy in
+            let width = proxy.size.width / CGFloat(tabs.count)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.accentColor.opacity(scheme == .dark ? 0.21 : 0.12))
+                .frame(width: width + 4)
+                .offset(x: index * width - 2)
+        }
+        .padding(6)
+        .allowsHitTesting(false)
     }
 
     private func navigation(vertical: Bool, active: MobileTab, hidden: Bool) -> some View {

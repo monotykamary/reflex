@@ -12,7 +12,12 @@ function render(name, markup, anchor) {
   const start = markup.indexOf(anchor)
   const svg = markup.slice(start).match(/<svg\b[\s\S]*?<\/svg>/)?.[0]
   if (start < 0 || !svg) throw new Error('Missing web icon for ' + name)
-  const input = svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"').replaceAll('currentColor', '#000')
+  const input = svg
+    .replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"')
+    .replaceAll('currentColor', '#000')
+    .replaceAll('strokeWidth=', 'stroke-width=')
+    .replaceAll('strokeLinecap=', 'stroke-linecap=')
+    .replaceAll('strokeLinejoin=', 'stroke-linejoin=')
   execFileSync('rsvg-convert', ['-w', '84', '-h', '84', '-o', path(name)], {input})
 }
 for (const tab of ['agents', 'feed', 'desktops', 'profiles', 'settings'])

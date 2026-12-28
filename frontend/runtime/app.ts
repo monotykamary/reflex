@@ -443,6 +443,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   function advanceFeed(reelId: string) {
+    // An outgoing sheet must not cover the next post or keep its header hidden.
+    if (splitFeed.matches && reelId !== feedActiveReelId && feedRepliesOpen.size) {
+      feedRepliesOpen.clear()
+      syncFeedCommentsUi()
+    }
     feedActiveReelId = reelId
     if (host === 'feed') saveFeedPosition()
     readingOrder.visit(reelId)
@@ -4091,7 +4096,20 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const index = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
     const item = renderedReels.get(reels[index]?.dataset.reelId || '')
     // The pinned discussion must switch together with playback and the counter.
-    for (const reel of reels) reel.toggleAttribute('data-current', reel === reels[index])
+    for (const [i, reel] of reels.entries()) {
+      reel.toggleAttribute('data-current', i === index)
+      const adjacent = Math.abs(i - index) === 1
+      if (adjacent && !reel.hasAttribute('data-neighbor')) {
+        // Warm just the visible slide of each neighbor, never an entire album.
+        const slide = feedCarouselIdx.get(reel.dataset.postId) || 0
+        const image = reel.querySelector<HTMLImageElement>(`.feed-slide[data-slide-idx="${slide}"] img.feed-img`)
+        if (image) {
+          image.loading = 'eager'
+          void image.decode?.().catch(() => {})
+        }
+      }
+      reel.toggleAttribute('data-neighbor', adjacent)
+    }
     stage?.classList?.toggle('has-story-bar', hasStoryBar(item))
     syncNewPosts(stage)
     syncPlayControl(reels[index])
@@ -4170,26 +4188,32 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       }
       track.addEventListener?.('touchstart', onUserScrollIntent, {passive: true})
       track.addEventListener?.('wheel', onUserScrollIntent, {passive: true})
-      track.addEventListener?.(
-        'scroll',
-        () => {
-          if (isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
-          clearTimeout(feedScrollSettleTimer)
-          feedScrollSettleTimer = setTimeout(() => {
-            if (!current() || isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
-            const visId = detectVisibleReelId(track)
-            if (visId && visId !== feedActiveReelId) {
-              advanceFeed(visId)
-              updateFeedPlayback(track)
-            }
-          }, 120)
-        },
-        {passive: true},
-      )
+      const settle = () => {
+        clearTimeout(feedScrollSettleTimer)
+        if (!current() || isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
+        const visible = detectVisibleReelId(track)
+        if (!visible || visible === feedActiveReelId) return
+        if (splitFeed.matches) {
+          // A pause halfway through a swipe is not a new selection. WebKit
+          // can also finish a canceled smooth scroll as the next one begins.
+          const reel = track.querySelector(`[data-reel-id="${CSS.escape(visible)}"]`)
+          const top = reelOffsetInTrack(track, reel)
+          if (top === null || Math.abs(track.scrollTop - top) > 2) return
+        }
+        advanceFeed(visible)
+        updateFeedPlayback(track)
+      }
+      track.addEventListener('scrollend', settle, {passive: true})
+      track.addEventListener('scroll', () => {
+        clearTimeout(feedScrollSettleTimer)
+        feedScrollSettleTimer = setTimeout(settle, 120)
+      }, {passive: true})
     }
     const observer = new IntersectionObserver(
       (entries) => {
-        if (isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
+        // A pinned panel changes only at the snap point. A threshold crossing
+        // would briefly show intermediate posts or undo an explicit key step.
+        if (splitFeed.matches || isFeedVideoFullscreen() || Date.now() < feedScrollRestoreUntil) return
         if (!current() || feedObserver !== observer) return
         let best = null
         for (const e of entries) {
@@ -4266,7 +4290,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const target = reels[nextIdx]
     if (target) {
       advanceFeed(target.dataset.reelId || '')
-      target.scrollIntoView?.({behavior: 'smooth', block: 'start'})
+      clearTimeout(feedScrollSettleTimer)
+      target.scrollIntoView?.({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start'})
       updateFeedPlayback(track)
     }
   }

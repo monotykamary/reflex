@@ -6964,6 +6964,18 @@ button.reel-opt:hover {
     box-shadow: none;
     --media-border: 0px;
   }
+  /* Crop the four corners in viewport coordinates. Insetting the shadow
+     clip to the frame keeps the rounded cutout off the discussion panel. */
+  .feed-stage:not(.hud-hidden):has(.reel.has-media[data-current])::after {
+    content: "";
+    position: absolute;
+    inset: 0 var(--discussion) 0 0;
+    border-radius: var(--panel-radius);
+    box-shadow: 0 0 0 var(--panel-radius) var(--bg);
+    clip-path: inset(0);
+    pointer-events: none;
+    z-index: 10;
+  }
   /* The snap track only moves the media. Keep the active controls in their
      own article for event delegation, draft state and player identity. */
   .feed-stage .reel.has-media {
@@ -6972,6 +6984,13 @@ button.reel-opt:hover {
   }
   .feed-stage .reel.has-media > .reel-chrome { position: fixed; }
   .feed-stage .reel.has-media:not([data-current]) > .reel-chrome { display: none; }
+  /* Lay out adjacent captions and actions before they become visible.
+     ResizeObserver can measure line clamps without flashing "Read more". */
+  .feed-stage .reel.has-media[data-neighbor]:not([data-current]) > .reel-chrome {
+    display: block;
+    visibility: hidden;
+  }
+  .feed-stage .reel.has-media:not([data-current]) .reel-comments-layer { display: none; }
   .feed-stage .reel.has-media .reel-overlay,
   .feed-stage .reel.has-media .reel-comments-sheet {
     inset: calc(var(--header-top) + var(--panel-gap)) var(--panel-gap) var(--panel-gap) auto;

@@ -134,6 +134,22 @@ export async function verifyNativeSurfaces(browser) {
       const track = page.locator('#feedTrack')
       const panel = page.locator('.reel[data-current] .reel-overlay')
       const frame = await panel.boundingBox()
+      const mask = () => page.locator('#feedStage').evaluate(stage => {
+        const style = getComputedStyle(stage, '::after')
+        return [style.position, style.borderRadius, style.width, style.height, style.pointerEvents]
+      })
+      const corners = await mask()
+      assert.deepEqual(corners, ['absolute', '18px', '778px', '756px', 'none'])
+      assert.equal(await page.locator('[data-neighbor] .feed-img').first().getAttribute('loading'), 'eager')
+      await track.evaluate(el => {
+        window.panelChanges = []
+        const observer = new MutationObserver(() => {
+          const visible = [...el.querySelectorAll('.reel-overlay')].filter(node =>
+            node.getClientRects().length && getComputedStyle(node).visibility === 'visible')
+          window.panelChanges.push(visible.map(node => node.closest('.reel').dataset.reelId))
+        })
+        observer.observe(el, {subtree:true, attributes:true, attributeFilter:['data-current']})
+      })
       assert.ok(frame.x > width - 380 && frame.x + frame.width < width && frame.y > 0)
       await track.evaluate(el => {
         el.dispatchEvent(new Event('touchstart'))
@@ -142,16 +158,27 @@ export async function verifyNativeSurfaces(browser) {
       })
       await page.waitForFunction(() => document.querySelector('.reel-media').getBoundingClientRect().top < -200)
       assert.deepEqual(await panel.boundingBox(), frame, 'discussion frame moved during scroll')
+      assert.deepEqual(await mask(), corners)
+      // Rock across the midpoint and pause long enough to trigger both the
+      // intersection observer and the fallback settle timer, then cancel.
+      for (const fraction of [0.68, 0.32, 0]) {
+        await track.evaluate((el, f) => { el.scrollTop = el.clientHeight * f }, fraction)
+        await page.waitForTimeout(165)
+      }
+      assert.deepEqual(await page.evaluate(() => window.panelChanges), [])
       await track.evaluate(el => { el.scrollTop = el.clientHeight })
       await page.waitForSelector('[data-reel-id="second"][data-current]')
       assert.deepEqual(await panel.boundingBox(), frame)
+      assert.deepEqual(await page.evaluate(() => window.panelChanges), [['second']])
       await panel.locator('.reel-rbtn[data-reel-thread]').first().click()
       const sheet = page.locator('.reel[data-current] .reel-comments-sheet')
       await sheet.waitFor()
       assert.deepEqual(await sheet.boundingBox(), frame)
-      await sheet.locator('.reel-sheet-close').click()
       await track.evaluate(el => { el.scrollTop = 0; el.style.scrollSnapType = '' })
       await page.waitForSelector('[data-reel-id="first"][data-current]')
+      assert.equal(await page.locator('.reel-comments-sheet:visible').count(), 0)
+      assert.ok(await page.locator('[data-feed-back]').isVisible())
+      assert.deepEqual(await page.evaluate(() => window.panelChanges), [['second'], ['first']])
     }
     await page.evaluate(() => document.documentElement.style.setProperty('--vvh', '710px'))
     const layout = await page.locator('[data-feed-back]').evaluate(button => {

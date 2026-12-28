@@ -44,8 +44,7 @@ export function Navigation({data}: {data: Snapshot}) {
             style={({pressed}) => [
               styles.tab,
               vertical ? styles.verticalTab : styles.bottomTab,
-              data.floating && {borderRadius: 24},
-              {backgroundColor: selected ? c.blue + '1f' : pressed ? c.raised : 'transparent'},
+              {backgroundColor: selected && !data.floating ? c.blue + '1f' : pressed ? c.raised : 'transparent'},
             ]}
           >
             <Image source={icon} style={{width: 21, height: 21, tintColor: color}} />
@@ -54,7 +53,7 @@ export function Navigation({data}: {data: Snapshot}) {
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.8}
-                style={{fontWeight: '600', fontSize: 11, color}}
+                style={{fontWeight: '600', fontSize: 11, color, paddingHorizontal: data.floating ? 6 : 0}}
               >
                 {title}
               </Text>
@@ -142,7 +141,8 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   rail: {paddingHorizontal: 6, borderLeftWidth: StyleSheet.hairlineWidth},
-  floating: {backgroundColor: 'transparent', borderTopWidth: 0, paddingHorizontal: 6, gap: 2},
+  // SwiftUI draws the sliding selection under these five equal-width buttons.
+  floating: {backgroundColor: 'transparent', borderTopWidth: 0, paddingHorizontal: 6, gap: 0},
   tab: {alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 14},
   bottomTab: {flex: 1, height: '100%'},
   verticalTab: {width: '100%', height: 48},

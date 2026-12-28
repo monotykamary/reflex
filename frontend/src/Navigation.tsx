@@ -31,8 +31,8 @@ export function Navigation() {
           strokeLinecap="round"
           strokeLinejoin="round"
         >
-          <rect x="3" y="4" width="18" height="14" rx="3" />
-          <path d="m8 9 3 3-3 3M13 15h4" />
+          <rect x="3" y="5" width="18" height="14" rx="3" />
+          <path d="m7.5 9 3 3-3 3M12.5 15h4" />
         </svg>
         <span>Agents</span>
         <Badge id="tabNeedsBadge" count={questions} />
