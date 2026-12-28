@@ -21,6 +21,9 @@ public struct ProfilesScreen: View {
             }
         }
         .task { await store.loadLiveProfiles() }
+        .onChange(of: store.selectedTab) { _, tab in
+            if tab == .profiles, !store.profilesLoading { Task { await store.loadLiveProfiles() } }
+        }
     }
 
     private var snapshot: [String: Any] {

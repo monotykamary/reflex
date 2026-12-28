@@ -73,6 +73,12 @@ export function Card({children}: React.PropsWithChildren) {
   return <View style={[s.card, {backgroundColor: c.card, borderColor: c.line}]}>{children}</View>
 }
 
+// Scroll behind floating navigation and leave the final row fully tappable.
+// A fixed composer already reserves the same space outside the scroll view.
+export function scrollContent({menuInset, composer}: Snapshot) {
+  return menuInset && !composer ? [s.content, {paddingBottom: menuInset + 16}] : s.content
+}
+
 export const s = StyleSheet.create({
   content: {padding: 14, paddingBottom: 36, width: '100%', maxWidth: 760, alignSelf: 'center'},
   heading: {fontWeight: '700', fontSize: 24, letterSpacing: -0.7},

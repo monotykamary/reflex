@@ -6928,7 +6928,11 @@ button.reel-opt:hover {
   padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
 }
 :root.split-feed.feed-mode .feed-desk-wrap .feed-stage {
+  /* Contain the fixed discussion within this stage, including desktop insets. */
+  contain: paint;
   --discussion: clamp(260px, 42%, 380px);
+  --panel-gap: clamp(6px, 1vh, 10px);
+  --panel-radius: 18px;
   --control-inset: 10px;
   width: 100%;
   min-width: 0;
@@ -6956,10 +6960,39 @@ button.reel-opt:hover {
     top: 0;
     width: calc(100% - var(--discussion));
     height: 100%;
-    border-radius: 0 18px 18px 0;
+    border-radius: 0;
+    box-shadow: none;
     --media-border: 0px;
   }
-  .feed-stage:not(.hud-hidden) .reel.has-media { background: var(--bg); }
+  /* The snap track only moves the media. Keep the active controls in their
+     own article for event delegation, draft state and player identity. */
+  .feed-stage .reel.has-media {
+    contain: none;
+    background: var(--bg);
+  }
+  .feed-stage .reel.has-media > .reel-chrome { position: fixed; }
+  .feed-stage .reel.has-media:not([data-current]) > .reel-chrome { display: none; }
+  .feed-stage .reel.has-media .reel-overlay,
+  .feed-stage .reel.has-media .reel-comments-sheet {
+    inset: calc(var(--header-top) + var(--panel-gap)) var(--panel-gap) var(--panel-gap) auto;
+    width: calc(var(--discussion) - 2 * var(--panel-gap));
+    height: auto;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--panel-radius);
+    background: var(--surface);
+    box-shadow: none;
+    color: var(--ink);
+  }
+  .feed-stage .reel.has-media .reel-comments-sheet {
+    transform: none;
+    opacity: 0;
+    transition: opacity .16s ease, visibility 0s linear .16s;
+  }
+  .feed-stage .reel.has-media.comments-open .reel-comments-sheet {
+    opacity: 1;
+    transition-delay: 0s;
+  }
   .feed-stage:not(.hud-hidden) .has-media:not(.comments-open) .feed-slide:not([data-slide-kind="image"]) {
     padding-block: calc(var(--header-top) + 64px) 24px;
   }
@@ -6982,12 +7015,8 @@ button.reel-opt:hover {
     padding-bottom: 10px;
   }
   .feed-stage .reel.has-media .reel-overlay {
-    inset: 0 0 0 auto;
-    width: var(--discussion);
     max-height: none;
-    padding: calc(12px + var(--header-top)) 12px 10px;
-    background: var(--bg);
-    color: var(--ink);
+    padding: 12px 12px 10px;
   }
   .feed-stage .reel.has-media .reel-draft-time { color: var(--ink2); }
   .reel.has-media .reel-details {
@@ -7009,13 +7038,6 @@ button.reel-opt:hover {
   .reel.has-media .reel-rlabel { display: none; }
   .reel.has-media .reel-rbtn { justify-content: center; }
   .reel.has-media .reel-attach-tray { margin-right: 0; }
-  .reel.has-media .reel-comments-sheet {
-    left: auto;
-    width: var(--discussion);
-    height: 100%;
-    padding-top: var(--header-top);
-    border-radius: 0;
-  }
   .reel.has-media .reel-sheet-mute {
     top: calc(var(--header-top) + 18px);
     right: calc(var(--discussion) + 12px);

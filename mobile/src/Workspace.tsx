@@ -7,14 +7,15 @@ import {Agents} from './Agents'
 
 import {Navigation, Pairing} from './Shell'
 import {Composer} from './Composer'
-import {Button, Card, dark, light, Palette, Surface, s, useSend} from './ui'
+import {Button, Card, dark, light, Palette, Surface, s, scrollContent, useSend} from './ui'
 export function Workspace({snapshot}: {snapshot: string}) {
   const data: Snapshot = useMemo(() => JSON.parse(snapshot), [snapshot])
   const colors = data.dark ? dark : light
+  const backgroundColor = data.screen !== 'navigation' ? colors.bg : data.floating ? 'transparent' : colors.card
   return (
     <Surface.Provider value={data.screen}>
       <Palette.Provider value={colors}>
-        <View style={{flex: 1, backgroundColor: data.screen === 'navigation' ? colors.card : colors.bg}}>
+        <View style={{flex: 1, backgroundColor, paddingBottom: data.composer ? data.menuInset : 0}}>
           {data.screen === 'navigation' && <Navigation data={data} />}
           {data.screen === 'pairing' && <Pairing data={data} />}
           {data.screen === 'agents' && (
@@ -116,7 +117,7 @@ function Preference({row}: {row: Setting}) {
 function Settings({data}: {data: Snapshot}) {
   const c = useContext(Palette)
   return (
-    <ScrollView contentContainerStyle={s.content}>
+    <ScrollView contentContainerStyle={scrollContent(data)}>
       <Text style={[s.heading, {color: c.ink}]}>Settings</Text>
       {data.sections?.map((section) => (
         <View key={section.title}>

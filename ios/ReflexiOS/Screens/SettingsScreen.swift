@@ -55,6 +55,9 @@ public struct SettingsScreen: View {
             row.apply(action["value"] ?? "")
         }
         .task { await refreshNotificationStatus() }
+        .onChange(of: store.selectedTab) { _, tab in
+            if tab == .settings { Task { await refreshNotificationStatus() } }
+        }
         .sheet(isPresented: $editingShortcuts) {
             ShortcutBuilderSheet(state: keyDeck, mode: .desktop) { shortcut in
                 if store.activeDesktop != nil {

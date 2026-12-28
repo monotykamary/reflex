@@ -21,7 +21,12 @@ export function Navigation({data}: {data: Snapshot}) {
   if (data.active === 'feed') return null
   return (
     <View
-      style={[styles.bar, {backgroundColor: c.card, borderColor: c.line}, vertical ? styles.rail : styles.bottom]}
+      style={[
+        styles.bar,
+        {backgroundColor: c.card, borderColor: c.line},
+        vertical ? styles.rail : styles.bottom,
+        data.floating && styles.floating,
+      ]}
     >
       {tabs.map(({id, title, icon}) => {
         const selected = data.active === id
@@ -39,6 +44,7 @@ export function Navigation({data}: {data: Snapshot}) {
             style={({pressed}) => [
               styles.tab,
               vertical ? styles.verticalTab : styles.bottomTab,
+              data.floating && {borderRadius: 24},
               {backgroundColor: selected ? c.blue + '1f' : pressed ? c.raised : 'transparent'},
             ]}
           >
@@ -136,6 +142,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   rail: {paddingHorizontal: 6, borderLeftWidth: StyleSheet.hairlineWidth},
+  floating: {backgroundColor: 'transparent', borderTopWidth: 0, paddingHorizontal: 6, gap: 2},
   tab: {alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 14},
   bottomTab: {flex: 1, height: '100%'},
   verticalTab: {width: '100%', height: 48},

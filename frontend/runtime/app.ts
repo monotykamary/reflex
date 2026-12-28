@@ -60,6 +60,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   const host = route === 'feed' || route === 'desktops' || route === 'new' || route === 'palette' ? route : null
   const terminalOnly = !host && location.hash.startsWith(terminalPrefix)
   const embedded = Boolean(host || terminalOnly)
+  // A retained WKWebView can have a visible document while its tab is hidden.
+  const pageHidden = () => document.hidden || window.reflexPageVisible === false
   if (host) document.documentElement.dataset.reflexHost = host
   // Native preferences belong to this WebView, separate from the paired PWA.
   const previewPrefs = new Map<string, string>()
@@ -351,7 +353,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     if (feedFullscreen?.native) return false
     const fullscreen = feedFullscreen?.vid || getNativeFullscreenVideo()
     if (fullscreen) return fullscreen === media
-    if (document.hidden) return false
+    if (pageHidden()) return false
     const reel = media.closest<HTMLElement>('.reel')
     if (!reel || reel.dataset.reelId !== feedActiveReelId) return false
     const slide = media.closest<HTMLElement>('.feed-slide')
@@ -425,7 +427,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   let readKey = ''
 
   function observeFeedPost() {
-    const post = activeTab === 'feed' && !openPane && !openingFeed && !document.hidden && renderedReels.has(feedActiveReelId)
+    const post = activeTab === 'feed' && !openPane && !openingFeed && !pageHidden() && renderedReels.has(feedActiveReelId)
       ? findFeedPostById(feedActiveReelId) : null
     const replies = post?.replies?.map(r => r.id) ?? []
     const key = post?.status === 'open' && !post.read ? JSON.stringify([post.id, ...replies]) : ''
@@ -434,7 +436,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     readKey = key
     if (!key) return
     readTimer = setTimeout(() => {
-      if (key === readKey && !document.hidden && activeTab === 'feed' && feedActiveReelId === post.id) {
+      if (key === readKey && !pageHidden() && activeTab === 'feed' && feedActiveReelId === post.id) {
         void markFeedRead(post.id, replies)
       }
     }, 1500)
@@ -956,7 +958,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   // ---------- Live State WebSocket & Polling ----------
   function connectStateWs() {
-    if (!authed) return
+    if (!authed || window.reflexPageVisible === false) return
     clearTimeout(stateWsRetry)
     if (stateWs && (stateWs.readyState === WebSocket.OPEN || stateWs.readyState === WebSocket.CONNECTING)) return
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -1716,14 +1718,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   // ---------- Desktops (Voxl) API ----------
+  let desktopRequest = 0
   async function refreshDesktops(quiet = false) {
     if (!authed) return
+    const request = ++desktopRequest
     if (!quiet) {
       desktopsLoading = true
       if (activeTab === 'desktops') render()
     }
     try {
       const [res, sRes] = await Promise.all([api('/api/desktops'), api('/api/desktops/settings').catch(() => null)])
+      if (request !== desktopRequest) return
       if (sRes && sRes.ok && sRes.settings) {
         desktopSettings = sRes.settings
         desktopSettingsArgs = Array.isArray(sRes.args) ? sRes.args : []
@@ -1734,7 +1739,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           if (d.phase === 'running') {
             api(`/api/desktops/stats?machine=${encodeURIComponent(d.id)}`)
               .then((st) => {
-                if (st.ok && st.stats) {
+                if (request === desktopRequest && st.ok && st.stats) {
                   desktopStats[d.id] = st.stats
                   if (activeTab === 'desktops') render()
                 }
@@ -1744,6 +1749,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         }
       }
     } catch {}
+    if (request !== desktopRequest) return
     desktopsLoading = false
     renderAskControls()
     if (askPickerMode === 'machine' || (askAcTrigger && askAcTrigger.type === 'machine')) renderAskAutocomplete()
@@ -3619,7 +3625,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function isStoryAutoplayPaused(reel) {
     if (!feedMounted || reel?.isConnected === false || reel?.dataset?.reelId !== feedActiveReelId) return true
-    if (document.hidden || !authed || activeTab !== 'feed' || openPane) return true
+    if (pageHidden() || !authed || activeTab !== 'feed' || openPane) return true
     if (isFeedVideoFullscreen()) return true
     if ($('mediaLightbox') && !$('mediaLightbox').hidden) return true
     if (docReaderOpen || ($('docReader') && !$('docReader').hidden)) return true
@@ -4084,6 +4090,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const stage = track.parentElement
     const index = Math.max(0, reels.findIndex((r) => r.dataset.reelId === feedActiveReelId))
     const item = renderedReels.get(reels[index]?.dataset.reelId || '')
+    // The pinned discussion must switch together with playback and the counter.
+    for (const reel of reels) reel.toggleAttribute('data-current', reel === reels[index])
     stage?.classList?.toggle('has-story-bar', hasStoryBar(item))
     syncNewPosts(stage)
     syncPlayControl(reels[index])
@@ -4389,7 +4397,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       void refreshFeed(Boolean(feedData))
     } else if (next === 'desktops') {
       void refreshDesktops()
-      desktopListTimer = setInterval(() => void refreshDesktops(true), 4000)
+      desktopListTimer = setInterval(() => {
+        if (!pageHidden()) void refreshDesktops(true)
+      }, 4000)
     }
     render(true)
     // Embedded surfaces already animate when their native host reveals them.
@@ -4779,11 +4789,6 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     })
     window.__reflexNativeKey = (...args) => streamFrame?.contentWindow?.__reflexNativeKey?.(...args)
     window.__reflexNativeFullscreen = (...args) => streamFrame?.contentWindow?.__reflexNativeFullscreen?.(...args)
-    if (host === 'desktops') window.__reflexNativePointer = event => {
-      if (streamFrame?.contentDocument?.location.origin === location.origin) {
-        streamFrame.contentWindow?.__reflexNativePointer?.(event)
-      }
-    }
   }
 
   function reportTerminalPane(pane: string) {
@@ -6859,11 +6864,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
   window.addEventListener('hashchange', handleHash)
 
-  document.addEventListener('visibilitychange', () => {
+  function updatePageVisibility() {
     observeFeedPost()
-    if (document.hidden && !isActiveFeedVideoFullscreen()) playback.release()
-    if (document.hidden && host === 'feed') saveFeedPosition()
-    if (document.visibilityState === 'visible' && authed) {
+    if (pageHidden() && !isActiveFeedVideoFullscreen()) playback.release()
+    if (pageHidden() && host === 'feed') saveFeedPosition()
+    if (!pageHidden() && authed) {
       void refreshState()
       if (!embedded || host === 'new') void refreshConfig()
       connectStateWs()
@@ -6873,7 +6878,22 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       }
       if (activeTab === 'desktops') void refreshDesktops(true)
     }
-  })
+  }
+  document.addEventListener('visibilitychange', updatePageVisibility)
+  if (host === 'feed' || host === 'desktops') {
+    window.reflexSetPageVisible = (visible) => {
+      if (window.reflexPageVisible === visible) return
+      window.reflexPageVisible = visible
+      if (visible) {
+        // Back ends a presentation. The paired document survives for re-entry.
+        exited = false
+        syncViewport()
+      } else {
+        stateWs?.close()
+      }
+      if (activeTab === host) updatePageVisibility()
+    }
+  }
 
   // ---------- Boot ----------
   async function boot() {
@@ -6924,7 +6944,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     // Gentle fallback poll when WS is down
     setInterval(() => {
       if (stateWs?.readyState === WebSocket.OPEN && Date.now() - stateReceived > 12000) stateWs.close()
-      if (authed && (!stateWs || stateWs.readyState !== WebSocket.OPEN)) {
+      if (window.reflexPageVisible !== false && authed && (!stateWs || stateWs.readyState !== WebSocket.OPEN)) {
         void refreshState()
       }
     }, 8000)

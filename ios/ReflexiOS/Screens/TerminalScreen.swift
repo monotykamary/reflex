@@ -189,6 +189,8 @@ private final class FeedWebView: TerminalWebView {
 }
 
 private struct PairedWebView: UIViewRepresentable {
+    @Environment(\.tabVisible) private var tabVisible
+    @Environment(\.floatingMenuInset) private var menuInset
     let url: URL
     let route: PairedRoute
     let dataStore: WKWebsiteDataStore
@@ -231,17 +233,12 @@ private struct PairedWebView: UIViewRepresentable {
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.scrollView.bounces = false
         coordinator.start(web)
-        if route == .palette {
+        if route == .palette || route == .feed || route == .desktops || route.surface == "terminal" {
             // WebKit can still expose a hidden page to VoiceOver. Preload
-            // off-hierarchy and attach only while the palette is visible.
-            coordinator.palette = web
+            // off-hierarchy and attach only while the tab is visible.
+            coordinator.retainedWeb = web
             web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             return UIView()
-        }
-        if desktop {
-            let host = DesktopPointerHost(web: web)
-            coordinator.pointerHost = host
-            return host
         }
         return web
     }
@@ -251,11 +248,21 @@ private struct PairedWebView: UIViewRepresentable {
         let changed = context.coordinator.parent.foreground != foreground
         let selected = terminalSelection != nil && context.coordinator.parent.terminalSelection != terminalSelection
         context.coordinator.parent = self
-        if route == .palette {
-            if foreground && web.superview == nil {
+        if route == .desktops {
+            // Let the list scroll behind the floating bar, including on older
+            // paired Macs. Inline and fullscreen streams own the whole view.
+            let inset = context.coordinator.presentation == .closed ? menuInset : 0
+            if web.scrollView.contentInset.bottom != inset {
+                web.scrollView.contentInset.bottom = inset
+                web.scrollView.verticalScrollIndicatorInsets.bottom = inset
+            }
+        }
+        if context.coordinator.retainedWeb != nil {
+            let attached = route == .palette ? foreground : tabVisible
+            if attached && web.superview == nil {
                 web.frame = view.bounds
                 view.addSubview(web)
-            } else if !foreground && web.superview != nil {
+            } else if !attached && web.superview != nil {
                 web.endEditing(true)
                 web.removeFromSuperview()
             }
@@ -281,7 +288,7 @@ private struct PairedWebView: UIViewRepresentable {
     static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
         coordinator.stop()
         guard let web = coordinator.webView(in: view) else { return }
-        coordinator.palette = nil
+        coordinator.retainedWeb = nil
         web.endEditing(true)
         web.navigationDelegate = nil
         web.uiDelegate = nil
@@ -299,15 +306,12 @@ private struct PairedWebView: UIViewRepresentable {
         private var stopped = false
         private var keyboardSubscription: AnyCancellable?
         private var paletteDismissal: AnyCancellable?
-        weak var pointerHost: DesktopPointerHost?
-        var palette: WKWebView?
+        var retainedWeb: WKWebView?
 
         func webView(in view: UIView) -> WKWebView? {
-            palette ?? (view as? DesktopPointerHost)?.web ?? view as? WKWebView
+            retainedWeb ?? view as? WKWebView
         }
-        private var presentation = DesktopPresentation.closed {
-            didSet { pointerHost?.setFullscreen(presentation == .fullscreen) }
-        }
+        private(set) var presentation = DesktopPresentation.closed
         private weak var previousEditor: UIView?
         private var terminalReady = false
         private var feedReady = false
@@ -323,9 +327,15 @@ private struct PairedWebView: UIViewRepresentable {
                 web.evaluateJavaScript("window.reflexOpenPalette?.() ?? document.getElementById('paletteQuery')?.focus({preventScroll:true})")
                 return
             }
-            if !parent.foreground { pointerHost?.release() }
-            if parent.route == .feed {
-                if parent.foreground { focusFeed(web) }
+            if parent.route == .feed || parent.route == .desktops {
+                syncPageVisibility(web)
+                // A preloaded Feed can be attached before the previous tab
+                // relinquishes its text input. Wait for the view update to end.
+                if parent.route == .feed && parent.foreground {
+                    DispatchQueue.main.async { [weak self, weak web] in
+                        if let web { self?.focusFeed(web) }
+                    }
+                }
                 return
             }
             guard case .terminal = parent.route, !parent.classic else { return }
@@ -350,6 +360,14 @@ private struct PairedWebView: UIViewRepresentable {
                     self.focusTerminal(web, restoring: true)
                 }
             }
+        }
+
+        private func syncPageVisibility(_ web: WKWebView) {
+            guard !stopped, paired(web.url) else { return }
+            web.evaluateJavaScript("""
+                if (window.reflexSetPageVisible) window.reflexSetPageVisible(\(parent.foreground));
+                else window.reflexPageVisible = \(parent.foreground);
+                """)
         }
 
         private func focusFeed(_ web: WKWebView) {
@@ -410,6 +428,10 @@ private struct PairedWebView: UIViewRepresentable {
                 let scripts = web.configuration.userContentController
                 scripts.removeAllUserScripts()
                 let gate = self.parent.route.surface == "terminal" ? "window.reflexTerminalFocusAllowed = false;" : ""
+                if self.parent.route == .desktops || self.parent.route == .feed {
+                    scripts.addUserScript(WKUserScript(source: "window.reflexPageVisible = \(self.parent.foreground)",
+                        injectionTime: .atDocumentStart, forMainFrameOnly: true))
+                }
                 if self.parent.route == .palette {
                     scripts.addUserScript(WKUserScript(source: "window.reflexDeferPaletteFocus = true",
                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -454,7 +476,6 @@ private struct PairedWebView: UIViewRepresentable {
         }
 
         func stop() {
-            pointerHost?.setFullscreen(false)
             stopped = true
             keyboardSubscription?.cancel()
             paletteDismissal?.cancel()
@@ -549,17 +570,8 @@ private struct PairedWebView: UIViewRepresentable {
                   let payload = message.body as? [String: Any] else { return }
             if message.name == "reflexNative" {
                 guard parent.route == .desktops, !message.frameInfo.isMainFrame,
-                      url.path.hasPrefix("/desktop/"), let action = payload["action"] as? String else { return }
-                switch action {
-                case "pointerState": pointerHost?.sendState(); return
-                case "releasePointer": pointerHost?.release(); return
-                case "capturePointer":
-                    guard parent.foreground, presentation == .fullscreen else { pointerHost?.sendState(); return }
-                    pointerHost?.capture()
-                    return
-                case "toggleFullscreen" where presentation != .closed: break
-                default: return
-                }
+                      url.path.hasPrefix("/desktop/"), payload["action"] as? String == "toggleFullscreen",
+                      presentation != .closed else { return }
                 presentation.toggleFullscreen()
                 parent.onPresentation(presentation)
                 let enabled = presentation == .fullscreen
@@ -581,7 +593,7 @@ private struct PairedWebView: UIViewRepresentable {
                     terminalReady = true
                     (web as? TerminalWebView)?.showingTerminal = true
                     focusTerminal(web, userInitiated: parent.terminalSelection != nil)
-                    parent.onPane(pane)
+                    if parent.foreground { parent.onPane(pane) }
                 }
                 return
             }
@@ -593,6 +605,8 @@ private struct PairedWebView: UIViewRepresentable {
                 timeout?.cancel()
                 reveal(message.webView)
                 (message.webView as? FeedWebView)?.showingTerminal = payload["terminal"] as? Bool == true
+                if payload["event"] as? String == "ready", let web = message.webView,
+                   parent.route == .feed || parent.route == .desktops { syncPageVisibility(web) }
                 if parent.route == .feed, !feedReady, let web = message.webView {
                     feedReady = true
                     focusFeed(web)
@@ -609,7 +623,7 @@ private struct PairedWebView: UIViewRepresentable {
                     }
                     parent.onPresentation(presentation)
                 }
-            case "exit": parent.onExit()
+            case "exit": if parent.foreground { parent.onExit() } else { fail() }
             case "created":
                 switch parent.route {
                 case .new, .palette: parent.onPane(payload["pane"] as? String ?? "")

@@ -42,6 +42,8 @@ export type Snapshot = {
   screen: 'agents' | 'settings' | 'profiles' | 'navigation' | 'pairing'
   active?: Tab
   vertical?: boolean
+  floating?: boolean
+  menuInset?: number
   hideSearch?: boolean
   questions?: number
   feed?: number

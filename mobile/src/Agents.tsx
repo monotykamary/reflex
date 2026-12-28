@@ -2,7 +2,7 @@ import {useContext, useEffect, useRef, useState, type ReactNode} from 'react'
 import {Image, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native'
 import {agentModel, initialSelection, statusWords} from '../../frontend/src/agentModel'
 import type {Item, Snapshot} from './contract'
-import {Button, Card, Palette, s, useSend} from './ui'
+import {Button, Card, Palette, s, scrollContent, useSend} from './ui'
 
 import {profileColors, profileName} from './appearance'
 import {desktopIcon, logos, reflexIcon} from './logos'
@@ -128,7 +128,7 @@ export function Agents({data}: {data: Snapshot}) {
   const offline = !data.connected && !data.loading
   return (
     <ScrollView
-      contentContainerStyle={s.content}
+      contentContainerStyle={scrollContent(data)}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       onScrollBeginDrag={() => arm('')}

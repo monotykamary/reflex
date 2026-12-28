@@ -5,6 +5,8 @@ import SwiftUI
 // The payload deliberately excludes credentials, desktop URLs and terminal data.
 struct MobileSurface: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.tabVisible) private var tabVisible
+    @Environment(\.floatingMenuInset) private var menuInset
     let snapshot: [String: Any]
     var hidden = false
     var onEditing: ((UIView?) -> Void)? = nil
@@ -14,11 +16,12 @@ struct MobileSurface: View {
         #if SWIFT_PACKAGE
         ContentUnavailableView("Requires the Reflex iOS workspace", systemImage: "iphone")
         #else
-        if let data = try? JSONSerialization.data(withJSONObject: snapshot, options: .sortedKeys) {
+        let payload = menuInset > 0 ? snapshot.merging(["menuInset": menuInset]) { _, value in value } : snapshot
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: .sortedKeys) {
             ReactSurface(json: String(decoding: data, as: UTF8.self),
-                         animate: snapshot["screen"] as? String != "navigation", hidden: hidden,
+                         animate: snapshot["screen"] as? String != "navigation", hidden: hidden || !tabVisible,
                          onEditing: onEditing, dispatch: dispatch)
-                .background(hidden ? Color.clear : MeniscusPalette.canvasBg(scheme))
+                .background(hidden || snapshot["floating"] as? Bool == true ? Color.clear : MeniscusPalette.canvasBg(scheme))
         }
         #endif
     }

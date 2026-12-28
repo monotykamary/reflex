@@ -1,6 +1,11 @@
 import ReflexShared
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var tabVisible = true
+    @Entry var floatingMenuInset: CGFloat = 0
+}
+
 public struct MainShellView: View {
     @ObservedObject public var store: ReflexMobileStore
     @ObservedObject public var postureEngine: DuoPostureEngine
@@ -19,6 +24,7 @@ public struct MainShellView: View {
     @State private var returnTab: MobileTab = .agents
     @State private var openTerminalAgent: AgentInfo?
     @State private var terminalSelection = 0
+    @State private var retainedPane: String?
     @State private var previewClosed = false
     @State private var showRemoteSettingsSheet = false
 
@@ -140,6 +146,7 @@ public struct MainShellView: View {
         .onChange(of: store.needsPairing) { _, needsPairing in
             if needsPairing {
                 openTerminalAgent = nil
+                retainedPane = nil
                 desktopPresentation = .closed
                 store.selectedTab = .agents
             }
@@ -245,6 +252,7 @@ public struct MainShellView: View {
     }
 
     private var barHeight: CGFloat { isTabletWorkspace ? 57 : 66 }
+    private let menuMargin: CGFloat = 12
 
     private var workspace: some View {
         let fullTerminal = !usesSplit || store.selectedTab == .feed ? openTerminalAgent : nil
@@ -252,20 +260,39 @@ public struct MainShellView: View {
         let vertical = (usesSplit && !useBottomLeftNavigation) || posture == .foldedCover
         let leading = postureEngine.geometry.resolvedVerticalBarEdge == .leading
         let active = store.selectedTab == .feed ? returnTab : store.selectedTab
-        let docked = useBottomLeftNavigation && active == .agents
-        return ZStack(alignment: vertical ? (leading ? .leading : .trailing) : .bottomLeading) {
+        let floating = useBottomLeftNavigation
+        let left = floating && active == .agents
+        let inset = floating ? barHeight + menuMargin : 0
+        return ZStack(alignment: vertical ? (leading ? .leading : .trailing) : (left ? .bottomLeading : .bottom)) {
+            // Stable per-pairing identities preserve scroll, drafts and loaded
+            // documents. Size each tab as it will appear, even during preload.
+            ForEach(MobileTab.allCases) { tab in
+                let visible = tab == store.selectedTab && fullTerminal == nil
+                let hasMenu = tab != .feed && (tab != .desktops || desktopPresentation == .closed)
+                if visible || !store.isDemoMode {
+                    tabContent(tab)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .environment(\.tabVisible, visible)
+                        .environment(\.floatingMenuInset, inset)
+                        .padding(leading ? .leading : .trailing, hasMenu && vertical ? 64 : 0)
+                        .padding(.bottom, hasMenu && !vertical && !floating ? barHeight : 0)
+                        .disabled(!visible)
+                        .allowsHitTesting(visible)
+                        .accessibilityHidden(!visible)
+                        .opacity(visible ? 1 : 0)
+                }
+            }
             if let fullTerminal {
                 terminal(fullTerminal, split: false)
-            } else {
-                tabContent.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(leading ? .leading : .trailing, showNavigation && vertical ? 64 : 0)
-                    .padding(.bottom, showNavigation && !vertical && !docked ? barHeight : 0)
             }
             // Keep the React root independent of the changing tab hierarchy.
             // Feed and streams use the whole window without unloading the menu.
             navigation(vertical: vertical, active: active, hidden: !showNavigation)
-                .frame(width: docked ? agentsWidth : nil)
+                .frame(width: floating ? agentsWidth - 2 * menuMargin : nil)
                 .clipped()
+                .glassEffect(floating && showNavigation ? .regular : .identity, in: .capsule)
+                .padding(.horizontal, floating ? menuMargin : 0)
+                .padding(.bottom, floating ? menuMargin : 0)
                 .allowsHitTesting(showNavigation)
                 .accessibilityHidden(!showNavigation)
                 .transaction { $0.animation = nil }
@@ -276,6 +303,7 @@ public struct MainShellView: View {
     private func navigation(vertical: Bool, active: MobileTab, hidden: Bool) -> some View {
         MobileSurface(snapshot: [
             "screen": "navigation", "active": active.rawValue.lowercased(),
+            "floating": useBottomLeftNavigation,
             "dark": scheme == .dark, "connected": store.connected, "vertical": vertical,
             "questions": store.livePrompts.count, "feed": store.feed.open + store.livePrompts.count,
         ], hidden: hidden) { action in
@@ -289,8 +317,8 @@ public struct MainShellView: View {
     }
 
     @ViewBuilder
-    private var tabContent: some View {
-        switch store.selectedTab {
+    private func tabContent(_ tab: MobileTab) -> some View {
+        switch tab {
         case .agents:
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
@@ -306,12 +334,14 @@ public struct MainShellView: View {
                         showingNew = true
                     })
                 }
-                .padding(.bottom, useBottomLeftNavigation ? barHeight : 0)
                 .frame(width: usesSplit ? agentsWidth : nil)
                 if usesSplit {
-                    if !previewClosed, let active = store.selectedAgent {
+                    if !previewClosed, let active = store.selectedAgent,
+                       store.selectedTab == .agents || active.pane == retainedPane {
                         let panel = RoundedRectangle(cornerRadius: 15, style: .continuous)
                         terminal(active, split: true)
+                            .onAppear { retainedPane = active.pane }
+                            .onChange(of: active.pane) { _, pane in retainedPane = pane }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .clipShape(panel)
                             .overlay { panel.strokeBorder(.primary.opacity(0.09), lineWidth: 1).allowsHitTesting(false) }
@@ -339,11 +369,12 @@ public struct MainShellView: View {
             if store.isDemoMode {
                 #if DEBUG
                 DesktopsScreen(store: store)
+                    .padding(.bottom, useBottomLeftNavigation ? barHeight + menuMargin : 0)
                 #endif
             } else {
                 PairedWebScreen(route: .desktops, store: store, keyDeck: keyDeck,
                                 onExit: { store.selectedTab = .agents },
-                                onPresentation: { desktopPresentation = $0 })
+                                onPresentation: { if store.selectedTab == .desktops { desktopPresentation = $0 } })
             }
         case .profiles:
             ProfilesScreen(store: store) { profile in

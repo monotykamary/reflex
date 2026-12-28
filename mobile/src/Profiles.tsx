@@ -4,7 +4,7 @@ import {groupLimits, tokenLife, type Profile} from '../../frontend/src/profileMo
 import type {Snapshot} from './contract'
 import {profileColors, profileName} from './appearance'
 import {logos} from './logos'
-import {Button, Card, dark, Palette, s, useSend} from './ui'
+import {Button, Card, dark, Palette, s, scrollContent, useSend} from './ui'
 
 const date = new Intl.DateTimeFormat(undefined, {
   month: 'short',
@@ -115,7 +115,7 @@ export function Profiles({data}: {data: Snapshot}) {
   const refresh = () => send({type: 'refresh'})
   return (
     <ScrollView
-      contentContainerStyle={[s.content, {gap: 14}]}
+      contentContainerStyle={[scrollContent(data), {gap: 14}]}
       refreshControl={<RefreshControl refreshing={!!data.loading} onRefresh={refresh} tintColor={c.dim} />}
     >
       <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}}>

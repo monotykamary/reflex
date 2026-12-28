@@ -544,7 +544,8 @@ try {
       })
       await page.waitForFunction(() => {
         const panel = document.querySelector('.reel.has-media .reel-overlay')
-        return panel && getComputedStyle(panel).backgroundColor === getComputedStyle(document.body).backgroundColor &&
+        return panel && getComputedStyle(panel).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+          getComputedStyle(panel).borderRadius === '18px' && getComputedStyle(panel.parentElement).position === 'fixed' &&
           panel.closest('.reel').classList.contains('adaptive')
       })
       const blocked = await page.evaluate(() => {

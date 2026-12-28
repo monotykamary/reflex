@@ -121,9 +121,16 @@ final class Mobile: XCTestCase {
       XCTAssertTrue(row.waitForExistence(timeout: 5))
       row.tap()
       app.typeKey("v", modifierFlags: [])
+      for (tab, key) in [("profiles", "p"), ("settings", "s")] {
+        app.buttons["tab-" + tab].firstMatch.tap()
+        XCTAssertTrue(options.waitForNonExistence(timeout: 5))
+        app.buttons["tab-agents"].firstMatch.tap()
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        app.typeKey(XCUIKeyboardKey(rawValue: key), modifierFlags: [])
+      }
     }
     let received = try await fixtureInput()
-    let expected = UIDevice.current.userInterfaceIdiom == .pad ? "x\nayzv" : "x\nayz"
+    let expected = UIDevice.current.userInterfaceIdiom == .pad ? "x\nayzvps" : "x\nayz"
     XCTAssertEqual(received, String((initial + expected).suffix(4096)))
   }
 
@@ -284,9 +291,13 @@ final class Mobile: XCTestCase {
         sleep(2)
         XCTAssertEqual(web.frame.maxY, app.frame.maxY - 8, accuracy: 1)
         XCTAssertEqual(web.frame.maxX, app.frame.maxX - 8, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(app.buttons["Agents"].firstMatch.frame.minX, 12)
+        XCTAssertGreaterThanOrEqual(web.frame.minX - app.buttons["Settings"].firstMatch.frame.maxX, 12)
       }
       XCTAssertGreaterThanOrEqual(feed.frame.height, 44)
-      XCTAssertEqual(feed.frame.maxY, app.frame.maxY - 6, accuracy: 1)
+      let bottom = app.frame.maxY - (orientation.isLandscape ? 18 : 6)
+      let tabWidth = feed.frame.width
+      XCTAssertEqual(feed.frame.maxY, bottom, accuracy: 1)
       XCTAssertTrue(feed.isHittable)
       capture("workspace-" + name)
       feed.tap()
@@ -301,7 +312,8 @@ final class Mobile: XCTestCase {
       desktops.tap()
       XCTAssertTrue(app.buttons["Refresh Macs"].firstMatch.waitForExistence(timeout: 10))
       XCTAssertEqual(desktops.frame.midX, app.frame.midX, accuracy: 2)
-      XCTAssertEqual(desktops.frame.maxY, app.frame.maxY - 6, accuracy: 1)
+      XCTAssertEqual(desktops.frame.maxY, bottom, accuracy: 1)
+      XCTAssertEqual(desktops.frame.width, tabWidth, accuracy: 1)
       capture("desktops-" + name)
       app.buttons["Agents"].firstMatch.tap()
       let ask = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Ask your agents")).firstMatch
@@ -377,6 +389,10 @@ final class Mobile: XCTestCase {
     app.launch()
     let agents = app.buttons["+ New / Resume"]
     XCTAssertTrue(agents.waitForExistence(timeout: 15))
+    let center = app.buttons["tab-desktops"].firstMatch
+    XCTAssertTrue(center.waitForExistence(timeout: 5))
+    let originalFrame = center.frame
+    var previous = agents
     for (label, content) in [
       ("Settings", app.switches["Use images for routing"]),
       ("Profiles", app.buttons["Refresh"]),
@@ -384,16 +400,44 @@ final class Mobile: XCTestCase {
       ("Agents", agents),
       ("Feed", app.buttons["Comments"]),
       ("Back", agents),
+      ("Profiles", app.buttons["Refresh"]),
+      ("Feed", app.buttons["Comments"]),
+      ("Back", app.buttons["Refresh"]),
     ] {
       let action = app.buttons[label].firstMatch
       XCTAssertTrue(action.waitForExistence(timeout: 8))
       action.tap()
       XCTAssertTrue(content.firstMatch.waitForExistence(timeout: 10))
+      XCTAssertTrue(previous.waitForNonExistence(timeout: 3), "Inactive content remained accessible after \(label)")
+      previous = content.firstMatch
       if label == "Feed" {
         XCTAssertFalse(app.buttons["tab-agents"].exists)
       } else {
         XCTAssertTrue(app.buttons["tab-agents"].firstMatch.isHittable)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+          let left = label == "Agents" || (label == "Back" && agents.exists)
+          XCTAssertEqual(center.frame.width, originalFrame.width, accuracy: 1)
+          XCTAssertEqual(center.frame.midX, left ? originalFrame.midX : app.frame.midX, accuracy: 1)
+          if label == "Settings" {
+            let last = app.switches["Match Viewer Resolution"].firstMatch
+            for _ in 0..<6 where !last.isHittable || last.frame.maxY >= center.frame.minY { app.swipeUp() }
+            XCTAssertTrue(last.isHittable)
+            XCTAssertLessThan(last.frame.maxY, center.frame.minY)
+            previous = last
+          }
+          let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+          shot.name = "menu-" + label
+          shot.lifetime = .keepAlways
+          add(shot)
+        }
       }
+    }
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      app.buttons["tab-settings"].firstMatch.tap()
+      let last = app.switches["Match Viewer Resolution"].firstMatch
+      XCTAssertTrue(last.waitForExistence(timeout: 5))
+      XCTAssertTrue(last.isHittable, "Returning to a preloaded page must preserve scroll position")
+      XCTAssertLessThan(last.frame.maxY, center.frame.minY)
     }
   }
 

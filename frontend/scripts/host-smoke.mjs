@@ -13,9 +13,11 @@ export async function verifyNativeSurfaces(browser) {
   const posts = ['first', 'second'].map(id => ({id, title: id, body: 'Review', kind: 'review', status: 'open',
     authorName: 'Demo', authorPane: 'demo', at: Date.now(), media: [], options: [], replies: []}))
   posts[0].media = ['wide', 'tall'].map(name => ({kind: 'image', path: '/' + name + '.png'}))
+  posts[1].media = [posts[0].media[1]]
   await page.context().addCookies([{name: 'reflex_session', value: 'test-cookie', url: origin, httpOnly: true}])
   await page.addInitScript(() => {
     window.reflexDeferPaletteFocus = location.search.includes("prewarm=1")
+    if (location.search.includes('cached=1')) window.reflexPageVisible = false
     window.events = []
     window.iosEvents = []
     localStorage.setItem('reflex.token', 'stale')
@@ -81,6 +83,22 @@ export async function verifyNativeSurfaces(browser) {
     assert.equal((await events())[0].surface, surface)
     assert.equal(await page.locator('#tabbar:visible, .desktop-tabs:visible, #dock:visible, .top:visible').count(), 0)
   }
+  await enter('feed', '&cached=1')
+  await page.waitForSelector('[data-reel-id="first"]')
+  await page.waitForTimeout(1650)
+  assert.ok(!requests.some(r => r.path === '/api/feed/read'))
+  await page.evaluate(() => window.reflexSetPageVisible(true))
+  await page.locator('[data-feed-back]').click()
+  const before = requests.filter(r => r.path === '/api/feed').length
+  assert.equal(await page.evaluate(() => {
+    const post = document.querySelector('[data-reel-id="first"]')
+    window.reflexSetPageVisible(false)
+    window.reflexSetPageVisible(true)
+    return post.isConnected && post.offsetHeight > 0
+  }), true)
+  await page.locator('[data-feed-back]').click()
+  assert.equal((await events()).filter(e => e.event === 'exit').length, 2)
+  assert.ok(requests.filter(r => r.path === '/api/feed').length > before)
   await enter('feed')
   await page.waitForSelector('[data-reel-id="second"]')
   assert.equal(await page.locator('#feedStage').evaluate(node => node.clientHeight), 844)
@@ -93,7 +111,7 @@ export async function verifyNativeSurfaces(browser) {
         await page.waitForFunction(() => document.documentElement.classList.contains('split-feed'))
         await page.waitForFunction(() => {
           const images = document.querySelectorAll('[data-reel-id="first"] .feed-img')
-          return images.length === 2 && getComputedStyle(images[0].closest('.reel-media')).borderTopRightRadius === '18px' && [...images].every(img => img.complete && img.naturalWidth > 0)
+          return images.length === 2 && getComputedStyle(images[0].closest('.reel-media')).borderTopRightRadius === '0px' && getComputedStyle(document.querySelector('.reel[data-current] .reel-overlay')).borderRadius === '18px' && Math.abs(images[0].closest('.reel-media').clientWidth - (innerWidth - 380)) < 1 && [...images].every(img => img.complete && img.naturalWidth > 0)
         })
         assert.deepEqual(await page.locator('[data-reel-id="first"] .feed-carousel').evaluate(carousel => {
           const rect = carousel.getBoundingClientRect()
@@ -111,6 +129,29 @@ export async function verifyNativeSurfaces(browser) {
           return [r.left, r.right, getComputedStyle(stage).boxShadow, document.querySelector('.feed-desk-nav').offsetWidth]
         }), [0, width, 'none', 0])
       }
+    }
+    if (width === 1158) {
+      const track = page.locator('#feedTrack')
+      const panel = page.locator('.reel[data-current] .reel-overlay')
+      const frame = await panel.boundingBox()
+      assert.ok(frame.x > width - 380 && frame.x + frame.width < width && frame.y > 0)
+      await track.evaluate(el => {
+        el.dispatchEvent(new Event('touchstart'))
+        el.style.scrollSnapType = 'none'
+        el.scrollTop = el.clientHeight / 3
+      })
+      await page.waitForFunction(() => document.querySelector('.reel-media').getBoundingClientRect().top < -200)
+      assert.deepEqual(await panel.boundingBox(), frame, 'discussion frame moved during scroll')
+      await track.evaluate(el => { el.scrollTop = el.clientHeight })
+      await page.waitForSelector('[data-reel-id="second"][data-current]')
+      assert.deepEqual(await panel.boundingBox(), frame)
+      await panel.locator('.reel-rbtn[data-reel-thread]').first().click()
+      const sheet = page.locator('.reel[data-current] .reel-comments-sheet')
+      await sheet.waitFor()
+      assert.deepEqual(await sheet.boundingBox(), frame)
+      await sheet.locator('.reel-sheet-close').click()
+      await track.evaluate(el => { el.scrollTop = 0; el.style.scrollSnapType = '' })
+      await page.waitForSelector('[data-reel-id="first"][data-current]')
     }
     await page.evaluate(() => document.documentElement.style.setProperty('--vvh', '710px'))
     const layout = await page.locator('[data-feed-back]').evaluate(button => {
@@ -135,7 +176,7 @@ export async function verifyNativeSurfaces(browser) {
   const second = page.locator('[data-reel-id="second"]')
   const draft = second.locator('.reel-overlay [data-feed-draft]').first()
   await draft.fill('Keep this draft')
-  await second.locator('[data-reel-thread="second"]').first().click()
+  await second.locator('.reel-rbtn[data-reel-thread="second"]').first().click()
   await second.locator('.reel-comments-sheet').waitFor()
   await back()
   assert.equal((await events()).length, 1)
