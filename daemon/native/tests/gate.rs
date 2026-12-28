@@ -1059,3 +1059,37 @@ async fn workspace_document_scope_requires_a_stable_local_target() -> Result<()>
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn agy_intent_uses_only_the_canonical_session_log() -> Result<()> {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let brain = dir.path().join(".gemini/antigravity-cli/brain");
+    let logs = brain.join("primary/.system_generated/logs");
+    std::fs::create_dir_all(&logs)?;
+    let canonical = logs.join("transcript.jsonl");
+    let auxiliary = logs.join("transcript_full.jsonl");
+    let turn = json!({"type":"USER_INPUT","source":"USER_EXPLICIT",
+        "content":"<USER_REQUEST>Review the change locally.</USER_REQUEST>"}).to_string();
+    std::fs::write(&auxiliary, &turn)?;
+    let server = Server::start_in(dir, "intent", "on").await?;
+    let request = json!({"op":"eval","harness":"agy","pane":"test","session":"primary",
+        "tool":"run_command","command":"ls","truncated":true,"transcriptPath":auxiliary,
+        "lastUserInput":"Review the change locally."});
+    for (content, expected) in [
+        (None, false),
+        (Some(turn.replace("USER_EXPLICIT", "MODEL")), false),
+        (Some(turn), true),
+    ] {
+        if let Some(text) = content {
+            std::fs::write(&canonical, text)?;
+        }
+        let result = server.rpc("gate.sock", request.clone()).await?;
+        assert_eq!(result["hasVerifiedIntent"], expected, "{result}");
+        assert_eq!(result["verdict"], "ask");
+    }
+    let mut other = request;
+    other["session"] = json!("other");
+    other["transcriptPath"] = json!(canonical);
+    assert_eq!(server.rpc("gate.sock", other).await?["hasVerifiedIntent"], false);
+    Ok(())
+}
