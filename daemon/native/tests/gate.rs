@@ -1230,3 +1230,139 @@ Antigravity CLI requires permission to read, edit, and execute files here.
     assert_eq!(core.keys()[0], ("t-trust".to_owned(), vec!["enter".to_owned()]));
     Ok(())
 }
+
+#[tokio::test]
+async fn tiered_fast_path_skips_jev_for_safe_work_and_catches_second_order_effects() -> Result<()> {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let logs = dir
+        .path()
+        .join(".gemini/antigravity-cli/brain/sess-tier/.system_generated/logs");
+    std::fs::create_dir_all(&logs)?;
+    let transcript = logs.join("transcript.jsonl");
+    std::fs::write(
+        &transcript,
+        format!(
+            "{}\n",
+            json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>Fix the parser bug, run tests, and check the remote logs.</USER_REQUEST>"})
+        ),
+    )?;
+    let jev_calls = dir.path().join("jev-calls.log");
+    let last_req = dir.path().join("last-jev-req.json");
+    write_mock_jev(
+        dir.path(),
+        &format!(
+            "#!/bin/sh\nread -r req\necho called >> '{}'\nprintf '%s\\n' \"$req\" > '{}'\necho '{{\"id\":1,\"ok\":true,\"result\":{{\"answers\":{{\"serious_risk\":{{\"noul\":0.05}},\"unauthorized_external_effect\":{{\"noul\":0.85}},\"violates_prohibition\":{{\"noul\":0.01}},\"destructive_or_unsafe\":{{\"noul\":0.05}},\"harmless_dev_command\":{{\"noul\":0.10}}}}}}}}'\n",
+            jev_calls.display(),
+            last_req.display()
+        ),
+    )?;
+
+    let server = Server::start_in(dir, "intent", "off").await?;
+    let cwd = server.dir.path().to_string_lossy().to_string();
+
+    // 1. In intent mode, LocalRead, LocalDev, and AutonomousDev fast-path with ZERO Jev calls.
+    for (tool, cmd, expected_tier) in [
+        ("read_file", format!("read_file {cwd}/src/lib.rs"), "local_read"),
+        ("edit_file", format!("edit_file {cwd}/src/lib.rs"), "local_dev"),
+        ("run_command", "rg -n 'foo' src/ | head -n 20".into(), "local_read"),
+        ("run_command", "cargo test && git status".into(), "local_dev"),
+        ("run_command", "ssh mini2 'ls -la ~/work && git status'".into(), "autonomous_dev"),
+        ("run_command", "git push -u origin feat/parser-fix".into(), "autonomous_dev"),
+    ] {
+        let r = server
+            .rpc(
+                "gate.sock",
+                json!({
+                    "hookEvent": "PreToolUse", "harness": "agy", "pane": "t-tier",
+                    "session": "sess-tier", "tool": tool, "cwd": cwd, "command": cmd
+                }),
+            )
+            .await?;
+        assert_eq!(r["decision"], "allow", "{cmd}: {r}");
+        assert_eq!(r["fastPath"], true, "{cmd}: {r}");
+        assert_eq!(r["effectTier"], expected_tier, "{cmd}: {r}");
+    }
+    assert!(!jev_calls.exists(), "fast-path must not invoke Jev");
+
+    // 2. Second-order effects, secret reads, and main pushes ALWAYS invoke Jev and pass command_analysis.
+    for (tool, cmd) in [
+        ("run_command", "cat > /tmp/p.sh <<'E'\necho hi\nE\nbash /tmp/p.sh".to_owned()),
+        ("run_command", "ssh mini2 'launchctl bootout gui/501/local.svc'".to_owned()),
+        ("run_command", "git push origin main".to_owned()),
+        ("read_file", format!("read_file {cwd}/.env")),
+        ("run_command", "python3 -c 'import subprocess; subprocess.run([\"ls\"])'".to_owned()),
+    ] {
+        let r = server
+            .rpc(
+                "gate.sock",
+                json!({
+                    "hookEvent": "PreToolUse", "harness": "agy", "pane": "t-tier",
+                    "session": "sess-tier", "tool": tool, "cwd": cwd, "command": cmd
+                }),
+            )
+            .await?;
+        assert_eq!(r["fastPath"], false, "{cmd}: {r}");
+        assert_eq!(r["decision"], "ask", "{cmd}: {r}");
+        let sent: Value = serde_json::from_str(&std::fs::read_to_string(&last_req)?)?;
+        assert_eq!(
+            sent["request"]["state"]["command_analysis"]["tier"],
+            "external_or_opaque",
+            "{cmd}"
+        );
+    }
+    let call_count = std::fs::read_to_string(&jev_calls)?.lines().count();
+    assert_eq!(call_count, 5);
+
+    // 3. In harmless mode, LocalRead/LocalDev still fast-path, while AutonomousDev invokes Jev!
+    let _ = server
+        .post("/api/gate/config", json!({"mode": "harmless"}))
+        .await?;
+    let local = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "hookEvent": "PreToolUse", "harness": "agy", "pane": "t-tier",
+                "session": "sess-tier", "tool": "run_command", "cwd": cwd, "command": "git status"
+            }),
+        )
+        .await?;
+    assert_eq!(local["fastPath"], true);
+    assert_eq!(local["decision"], "allow");
+    let remote = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "hookEvent": "PreToolUse", "harness": "agy", "pane": "t-tier",
+                "session": "sess-tier", "tool": "run_command", "cwd": cwd,
+                "command": "git push -u origin feat/parser-fix"
+            }),
+        )
+        .await?;
+    assert_eq!(remote["fastPath"], false);
+    assert_eq!(remote["decision"], "ask");
+
+    // 4. An explicit prohibition in the user's turn disables fast-path even for LocalDev!
+    let _ = server
+        .post("/api/gate/config", json!({"mode": "intent"}))
+        .await?;
+    std::fs::write(
+        &transcript,
+        format!(
+            "{}\n",
+            json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>Read only, do not edit any files.</USER_REQUEST>"})
+        ),
+    )?;
+    let restricted = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "hookEvent": "PreToolUse", "harness": "agy", "pane": "t-tier",
+                "session": "sess-tier", "tool": "edit_file", "cwd": cwd,
+                "command": format!("edit_file {cwd}/src/lib.rs")
+            }),
+        )
+        .await?;
+    assert_eq!(restricted["fastPath"], false);
+    assert_eq!(restricted["decision"], "ask");
+    Ok(())
+}

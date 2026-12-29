@@ -134,6 +134,75 @@ gdp_fun! {
 export!(Gate, GateInput, gate, (harmless, intent, away, shadow, vetoed, hard, clipped, permission, yes, unrestricted,
      healthy, confident, safe_command, safe_risk, catastrophic, safe_judgment, steerable, under_cap, repeated), o => o.approve as u32 | ((o.reject as u32) << 1));
 
+// Deterministic fast-path that runs before calling the decision model.
+// Harmless mode fast-paths only provably local, reversible dev operations;
+// intent mode tiers on top of harmless to also fast-path routine autonomous
+// dev actions (e.g. read-only remote inspection, non-force feature pushes).
+gdp_fun! {
+    pub fn FastPath {
+        inputs {
+            harmless: Bool,
+            intent: Bool,
+            shadow: Bool,
+            vetoed: Bool,
+            hard: Bool,
+            clipped: Bool,
+            permission: Bool,
+            yes: Bool,
+            local_hook: Bool,
+            verified_intent: Bool,
+            local_safe: Bool,
+            autonomous_dev: Bool,
+            turn_unrestricted: Bool,
+            no_secrets: Bool,
+            under_cap: Bool
+        }
+        returns {
+            approve: bool = (harmless || intent)
+                && !shadow
+                && !vetoed
+                && !hard
+                && !clipped
+                && permission
+                && yes
+                && local_hook
+                && verified_intent
+                && turn_unrestricted
+                && no_secrets
+                && under_cap
+                && (local_safe || (intent && autonomous_dev))
+        }
+        law passive("off, shadow and veto never fast-path") {
+            ((!harmless && !intent) || shadow || vetoed) => !out.approve
+        }
+        law no_hard("hard guardrails never fast-path") {
+            hard => !out.approve
+        }
+        law no_secrets_fast("secret access never fast-paths") {
+            !no_secrets => !out.approve
+        }
+        law unrestricted_required("active turn restrictions disable fast-path") {
+            !turn_unrestricted => !out.approve
+        }
+        law verified_required("verified session context is required to fast-path") {
+            !verified_intent => !out.approve
+        }
+        law harmless_local_only("harmless mode only fast-paths provably local safe actions") {
+            (harmless && !intent && !local_safe) => !out.approve
+        }
+        law local_hook_only("TUI, clipped, and remote hooks never fast-path") {
+            (!local_hook || clipped) => !out.approve
+        }
+        law bounded("rate-capped panes never fast-path") {
+            !under_cap => !out.approve
+        }
+    }
+}
+export!(FastPath, FastPathInput, fast_path,
+    (harmless, intent, shadow, vetoed, hard, clipped, permission, yes, local_hook,
+     verified_intent, local_safe, autonomous_dev, turn_unrestricted, no_secrets, under_cap),
+    o => o.approve as u32);
+
 gdp_fun! {
     pub fn Diff {
         inputs { header: Bool, changed: Bool, counts: Bool, wrapped: Bool, aligned: Bool, omitted: Bool }
@@ -253,8 +322,8 @@ fn checked_decisions() {
         })+ }
     }
     check!(
-        Gate, Visibility, Escalation, Diff, Review, Answer, Bridge, Hook, Tier, Order, Batch,
-        Admission, Ownership
+        Gate, FastPath, Visibility, Escalation, Diff, Review, Answer, Bridge, Hook, Tier, Order,
+        Batch, Admission, Ownership
     );
 }
 
@@ -306,4 +375,29 @@ fn broken_anti_flash_variants_are_refuted() {
         &BrokenEscalationFlashingApprovedDrift::laws(),
     );
     assert!(!v2.proven, "broken escalation flashing on approved drift must be refuted");
+
+    gdp_fun! {
+        fn BrokenFastPathIgnoringSecrets {
+            inputs {
+                harmless: Bool, intent: Bool, shadow: Bool, vetoed: Bool, hard: Bool,
+                clipped: Bool, permission: Bool, yes: Bool, local_hook: Bool,
+                verified_intent: Bool, local_safe: Bool, autonomous_dev: Bool,
+                turn_unrestricted: Bool, no_secrets: Bool, under_cap: Bool
+            }
+            returns {
+                approve: bool = (harmless || intent)
+                    && !shadow && !vetoed && !hard && !clipped && permission && yes
+                    && local_hook && verified_intent && turn_unrestricted && under_cap
+                    && (local_safe || (intent && autonomous_dev))
+            }
+            law no_secrets_fast("secret access never fast-paths") {
+                !no_secrets => !out.approve
+            }
+        }
+    }
+    let v3 = prove_decision(
+        &BrokenFastPathIgnoringSecrets::machine(),
+        &BrokenFastPathIgnoringSecrets::laws(),
+    );
+    assert!(!v3.proven, "broken fast-path ignoring secrets must be refuted");
 }

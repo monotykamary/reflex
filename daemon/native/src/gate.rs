@@ -19,6 +19,7 @@ use tokio::{
 };
 
 mod agy;
+mod analyze;
 mod children;
 mod codex;
 mod decision;
