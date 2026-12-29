@@ -260,21 +260,190 @@ pub(crate) fn apply_labels(t: &mut Value) {
         json!(format!("{prefix}{parent}"))
     };
 }
+fn strip_title_glyph(raw: &str) -> (&str, &'static str) {
+    let trimmed = raw.trim();
+    if let Some((head, rest)) = trimmed.split_once(' ') {
+        let rest = rest.trim_start();
+        match head {
+            "◐" | "◑" | "◓" | "◒" => return (rest, "working"),
+            "✳" => return (rest, "idle"),
+            _ => {
+                let mut chars = head.chars();
+                if matches!(chars.next(), Some('\u{2800}'..='\u{28FF}')) && chars.next().is_none() {
+                    return (rest, "working");
+                }
+            }
+        }
+    }
+    (trimmed, "unknown")
+}
+
+pub(super) fn clean_title(kind: &str, raw: &str, folder: &str) -> String {
+    let sanitized: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let (mut title, _) = strip_title_glyph(&sanitized);
+    match kind {
+        "agy" => {
+            if let Some((_, rest)) = title
+                .split_once("Antigravity CLI · ")
+                .or_else(|| title.split_once("Antigravity CLI - "))
+                .or_else(|| title.split_once("Antigravity · "))
+            {
+                title = rest.trim();
+            } else if title.eq_ignore_ascii_case("antigravity cli")
+                || title.eq_ignore_ascii_case("antigravity")
+                || title.ends_with(" · Antigravity CLI")
+                || title.ends_with(" · Antigravity")
+            {
+                title = "";
+            }
+        }
+        "codex" => {
+            if !folder.is_empty() {
+                if let Some(prefix) = title
+                    .strip_suffix(folder)
+                    .and_then(|p| p.strip_suffix(" | "))
+                {
+                    title = prefix.trim();
+                }
+            }
+            if title.eq_ignore_ascii_case("codex")
+                || title.eq_ignore_ascii_case("codex-cli")
+                || (!folder.is_empty() && title == folder)
+            {
+                title = "";
+            }
+        }
+        "claude" => {
+            if title.eq_ignore_ascii_case("claude code") || title.eq_ignore_ascii_case("claude") {
+                title = "";
+            }
+        }
+        "pi" | "pi-fabric" => {
+            if let Some(rest) = title
+                .strip_prefix("π - ")
+                .or_else(|| title.strip_prefix("π · "))
+            {
+                title = rest.trim();
+                if !folder.is_empty() {
+                    if title == folder {
+                        title = "";
+                    } else if let Some(prefix) = title
+                        .strip_suffix(folder)
+                        .and_then(|p| p.strip_suffix(" - "))
+                    {
+                        title = prefix.trim();
+                    }
+                }
+            } else if title == "π" {
+                title = "";
+            }
+        }
+        "opencode" => {
+            for prefix in ["OC | ", "OpenCode | ", "OpenCode · ", "OpenCode - "] {
+                if let Some(rest) = title.strip_prefix(prefix) {
+                    title = rest.trim();
+                    break;
+                }
+            }
+            if title.eq_ignore_ascii_case("opencode")
+                || title.eq_ignore_ascii_case("oc")
+                || title.starts_with("New session - ")
+            {
+                title = "";
+            }
+        }
+        "amp" => {
+            for prefix in ["Amp - ", "Amp · ", "Amp | "] {
+                if let Some(rest) = title.strip_prefix(prefix) {
+                    title = rest.trim();
+                    break;
+                }
+            }
+            if title.eq_ignore_ascii_case("amp") {
+                title = "";
+            }
+        }
+        _ => {}
+    }
+    title.to_owned()
+}
+
+struct CachedTitle {
+    kind: String,
+    created_ms: u64,
+    session: String,
+    title: String,
+}
+static LAST_TITLES: std::sync::LazyLock<std::sync::Mutex<HashMap<String, CachedTitle>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn resolve_title(
+    pane: &str,
+    kind: &str,
+    created_ms: u64,
+    session: &str,
+    live: String,
+) -> String {
+    if pane.is_empty() {
+        return live;
+    }
+    let mut map = LAST_TITLES.lock().unwrap();
+    if !live.is_empty() {
+        map.insert(
+            pane.to_owned(),
+            CachedTitle {
+                kind: kind.to_owned(),
+                created_ms,
+                session: session.to_owned(),
+                title: live.clone(),
+            },
+        );
+        return live;
+    }
+    if let Some(entry) = map.get(pane) {
+        if entry.kind == kind
+            && (entry.created_ms == 0 || created_ms == 0 || entry.created_ms == created_ms)
+            && (entry.session.is_empty() || session.is_empty() || entry.session == session)
+        {
+            return entry.title.clone();
+        }
+    }
+    String::new()
+}
+
+fn clear_cached_title(pane: &str) {
+    if !pane.is_empty() {
+        LAST_TITLES.lock().unwrap().remove(pane);
+    }
+}
+
+fn prune_cached_titles(raw: &[Value]) {
+    let live: std::collections::HashSet<&str> = raw.iter().map(|t| text(t, "address")).collect();
+    LAST_TITLES
+        .lock()
+        .unwrap()
+        .retain(|pane, _| live.contains(pane.as_str()));
+}
+
 fn agent(t: &Value) -> Value {
     let pane = text(t, "address");
     let k = kind(t);
-    let mut title = text(t, "title");
-    let glyph = match title.split_once(' ') {
-        Some(("◐" | "◑" | "◓" | "◒", rest)) => {
-            title = rest;
-            "working"
-        }
-        Some(("✳", rest)) => {
-            title = rest;
-            "idle"
-        }
-        _ => "unknown",
+    let cwd = first(&[text(&t["foreground"], "cwd"), text(t, "cwd")]);
+    let folder = cwd.rsplit('/').next().unwrap_or("");
+    let (window_raw, glyph) = strip_title_glyph(text(t, "title"));
+    let status_title = clean_title(k, text(&t["status"], "title"), folder);
+    let window_title = clean_title(k, window_raw, folder);
+    let live_title = if !status_title.is_empty() {
+        status_title
+    } else {
+        window_title
     };
+    let created_ms = num(&t["created_ms"]);
+    let session = text(&t["labels"], "reflex.session");
+    let title = resolve_title(pane, k, created_ms, session, live_title);
     let status = match text(&t["status"], "state") {
         "error" | "finished" | "done" => "done",
         s @ ("working" | "idle" | "blocked") => s,
@@ -282,8 +451,8 @@ fn agent(t: &Value) -> Value {
         _ => "unknown",
     };
     json!({"pane":pane,"name":first(&[text(t,"name"),pane]),"kind":k,"status":status,"blockKind":text(&t["status"],"kind"),
- "cwd":first(&[text(&t["foreground"],"cwd"),text(t,"cwd")]),"title":title,"seq":num(&t["status_ms"])%1_000_000_000,
- "createdAtMs":num(&t["created_ms"]),"session":text(&t["labels"],"reflex.session"),"parent":text(t,"parent"),"profile":text(&t["labels"],"reflex.profile")})
+ "cwd":cwd,"title":title,"seq":num(&t["status_ms"])%1_000_000_000,
+ "createdAtMs":created_ms,"session":session,"parent":text(t,"parent"),"profile":text(&t["labels"],"reflex.profile")})
 }
 // Root session IDs reported by local turn hooks (PreInvocation / Stop) before
 // or instead of process-file inspection (e.g. agy --server or Linux).
@@ -352,6 +521,7 @@ async fn mark_shell(core: &str, t: &Value) -> bool {
         let mut labels = json!({"reflex.shell": next});
         if next.is_empty() {
             clear_hook_session(text(t, "address"));
+            clear_cached_title(text(t, "address"));
             if !text(&t["labels"], "reflex.session").is_empty() {
                 labels["reflex.session"] = json!("");
             }
@@ -503,6 +673,7 @@ pub async fn agents_with_children(core: &str) -> Result<(Vec<Value>, Vec<Value>)
                 if let Value::Array(xs) = list["terminals"].take() {
                     raw = xs;
                 }
+                prune_cached_titles(&raw);
                 for t in &mut raw {
                     apply_labels(t);
                     let marked = mark_shell(core, t).await;
@@ -929,6 +1100,120 @@ mod tests {
         assert_eq!(a["seq"], 869120345);
         assert_eq!(a["createdAtMs"], 1797868000000i64);
         assert_eq!(a["status"], "working");
+    }
+    #[test]
+    fn titles_across_harnesses() {
+        // agy: status.title wins even when OSC window title is empty or prefixed.
+        let a = agent(&json!({
+            "address": "title-agy-1",
+            "cwd": "/work/linkme",
+            "title": "",
+            "status": {"app": "antigravity", "state": "working", "title": "Check linkme Brand DNA onboarding fixes"},
+            "created_ms": 1001,
+            "labels": {"reflex.kind": "agy", "reflex.session": "sess-1"}
+        }));
+        assert_eq!(a["title"], "Check linkme Brand DNA onboarding fixes");
+
+        // agy: status.title survives a transient blocked report without title, and stopped (status: null).
+        let blocked = agent(&json!({
+            "address": "title-agy-1",
+            "cwd": "/work/linkme",
+            "title": "",
+            "status": {"app": "antigravity", "state": "blocked", "kind": "permission"},
+            "created_ms": 1001,
+            "labels": {"reflex.kind": "agy", "reflex.session": "sess-1"}
+        }));
+        assert_eq!(blocked["title"], "Check linkme Brand DNA onboarding fixes");
+
+        let stopped_agy = agent(&json!({
+            "address": "title-agy-1",
+            "cwd": "/work/linkme",
+            "title": "",
+            "status": null,
+            "created_ms": 1001,
+            "labels": {"reflex.kind": "agy", "reflex.session": "sess-1"}
+        }));
+        assert_eq!(stopped_agy["title"], "Check linkme Brand DNA onboarding fixes");
+
+        // agy: switching to a new session invalidates the cached title.
+        let switched = agent(&json!({
+            "address": "title-agy-1",
+            "cwd": "/work/linkme",
+            "title": "Antigravity CLI",
+            "status": {"app": "antigravity", "state": "idle"},
+            "created_ms": 1001,
+            "labels": {"reflex.kind": "agy", "reflex.session": "sess-2"}
+        }));
+        assert_eq!(switched["title"], "");
+
+        // agy: window title fallback strips alert + "Antigravity CLI · " prefix.
+        assert_eq!(
+            clean_title("agy", "⚑ 1 needs you · Antigravity CLI · Rune GitHub Repository Evaluation", "reflex"),
+            "Rune GitHub Repository Evaluation"
+        );
+        assert_eq!(
+            clean_title("agy", "Antigravity CLI · Create SkyX videos using Astra", "linkme"),
+            "Create SkyX videos using Astra"
+        );
+        assert_eq!(clean_title("agy", "Antigravity CLI", "linkme"), "");
+        assert_eq!(clean_title("agy", "⚑ 1 needs you · Antigravity CLI", "linkme"), "");
+
+        // claude: braille and quarter-circle spinners set working status and strip cleanly; generic stripped.
+        let claude_braille = agent(&json!({
+            "address": "title-claude-1",
+            "cwd": "/work/reflex",
+            "title": "⠂ Fixing auth flow",
+            "status": {"app": "claude-code"},
+            "created_ms": 1002
+        }));
+        assert_eq!(claude_braille["status"], "working");
+        assert_eq!(claude_braille["title"], "Fixing auth flow");
+
+        let claude_generic = agent(&json!({
+            "address": "title-claude-2",
+            "cwd": "/work/reflex",
+            "title": "✳ Claude Code",
+            "status": {"app": "claude-code"},
+            "created_ms": 1003
+        }));
+        assert_eq!(claude_generic["status"], "idle");
+        assert_eq!(claude_generic["title"], "");
+
+        // codex: braille spinner and matching trailing " | <folder>" stripped; non-matching kept.
+        let codex = agent(&json!({
+            "address": "title-codex-1",
+            "cwd": "/work/ai-platform-private",
+            "title": "⠸ List Son's AI platform tickets | ai-platform-private",
+            "status": {"app": "codex", "state": "working"},
+            "created_ms": 1004
+        }));
+        assert_eq!(codex["title"], "List Son's AI platform tickets");
+        assert_eq!(
+            clean_title("codex", "Build 5 frames | other-repo", "skyx"),
+            "Build 5 frames | other-repo"
+        );
+        assert_eq!(clean_title("codex", "⠹ codex", "linkme"), "");
+
+        // pi and pi-fabric: generic "π - <folder>" cleared; session name and fabric milestones kept.
+        assert_eq!(clean_title("pi", "π - ai-platform-private", "ai-platform-private"), "");
+        assert_eq!(
+            clean_title("pi", "π - Fix auth - ai-platform-private", "ai-platform-private"),
+            "Fix auth"
+        );
+        assert_eq!(
+            clean_title("pi-fabric", "Migrate auth tables", "linkme"),
+            "Migrate auth tables"
+        );
+
+        // opencode and amp: boilerplate prefixes and placeholders stripped.
+        assert_eq!(clean_title("opencode", "OC | Fix checkout flow", "shop"), "Fix checkout flow");
+        assert_eq!(clean_title("opencode", "OC | New session - 2026-12-29", "shop"), "");
+        assert_eq!(clean_title("opencode", "OpenCode", "shop"), "");
+        assert_eq!(clean_title("amp", "Amp · Refactor billing", "linkme"), "Refactor billing");
+        assert_eq!(clean_title("amp", "Amp", "linkme"), "");
+
+        // Control chars sanitized to clean single line.
+        assert_eq!(clean_title("agy", "Fix\n\tlogin\r", "linkme"), "Fix  login");
     }
     #[test]
     fn launch_is_argument_safe() {

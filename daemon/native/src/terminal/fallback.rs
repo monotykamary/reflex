@@ -50,10 +50,13 @@ pub(super) async fn agents(machine: &str) -> Result<Vec<Value>> {
         if !machine.is_empty() {
             pane = format!("{machine}/{pane}")
         }
+        let cwd = first(&[text(a, "foreground_cwd"), text(a, "cwd")]);
+        let folder = cwd.rsplit('/').next().unwrap_or("");
+        let kind = text(a, "agent");
         out.push(json!({
-            "pane":pane, "name":text(a,"name"), "kind":text(a,"agent"),
-            "status":text(a,"agent_status"),"cwd":first(&[text(a,"foreground_cwd"),text(a,"cwd")]),
-            "title":text(a,"terminal_title_stripped"),"seq":num(&a["state_change_seq"]),
+            "pane":pane, "name":text(a,"name"), "kind":kind,
+            "status":text(a,"agent_status"),"cwd":cwd,
+            "title":clean_title(kind, text(a,"terminal_title_stripped"), folder),"seq":num(&a["state_change_seq"]),
             "session":text(&a["agent_session"],"value"),"parent":"","profile":""
         }));
     }
