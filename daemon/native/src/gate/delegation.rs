@@ -65,10 +65,11 @@ impl Evidence {
 }
 
 fn open(base: &Path, id: &str) -> Option<(Snapshot, BufReader<File>, Value)> {
-    let path = crate::feed::locate(base, &format!("-{id}.jsonl"), 4)?
+    let base = base.canonicalize().ok()?;
+    let path = crate::feed::locate(&base, &format!("-{id}.jsonl"), 4)?
         .canonicalize()
         .ok()?;
-    if !path.starts_with(base) {
+    if !path.starts_with(&base) {
         return None;
     }
     let file = OpenOptions::new()

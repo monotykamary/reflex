@@ -638,14 +638,6 @@ private struct LoginCard: View {
         return "\(Int(s / 86400))d left"
     }
 
-    // Older reflex-keys versions and cached cards can use either wording.
-    private var inlineWarnings: [String] {
-        (login.warnings ?? []).filter { warning in
-            guard login.loginEnds != nil else { return true }
-            return !["Login ends ", "Login ended ", "the login ends "].contains { warning.hasPrefix($0) }
-        }
-    }
-
     private func expiryIcon(_ ms: Double) -> some View {
         let date = Date(timeIntervalSince1970: ms / 1000)
         let expired = date <= .now
@@ -707,14 +699,6 @@ private struct LoginCard: View {
             Label("Refresh owner · \(owner)", systemImage: "desktopcomputer")
                 .font(.system(size: 11, weight: .medium))
                 .fixedSize(horizontal: false, vertical: true)
-            ForEach(inlineWarnings, id: \.self) { w in
-                Label(w, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Tone.blocked)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(w)
-            }
             UsageBars(usage: usage, harness: login.harness)
             Spacer(minLength: 0)
             FlowChips(chips: chips)

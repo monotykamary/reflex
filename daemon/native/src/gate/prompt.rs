@@ -771,8 +771,7 @@ impl Gate {
             // The hook timer is pane-wide, but a settled review belongs to
             // a specific live menu. Parallel work cannot withdraw that card.
             let hook_review = p.hook_review(&session, &prompt, at, s(agent, "kind"));
-            let retained = s(agent, "kind") == "agy"
-                && p.review.as_ref() == Some(&prompt.id);
+            let retained = p.review.as_ref() == Some(&prompt.id);
             let waiting = !hook_review && !retained && p.pending_prompt(&session, &prompt, at);
             let approved_recently = p.recently_approved(&session, &prompt, at, is_claude);
             let redraw = p.manual_redraw(&session, &prompt, at, s(agent, "kind"))

