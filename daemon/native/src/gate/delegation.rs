@@ -22,7 +22,7 @@ gdp_fun! {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Snapshot {
     path: PathBuf,
     stat: std::fs::Metadata,
@@ -33,6 +33,8 @@ impl Snapshot {
         m.dev() == self.stat.dev()
             && m.ino() == self.stat.ino()
             && m.len() == self.stat.len()
+            && m.ctime() == self.stat.ctime()
+            && m.ctime_nsec() == self.stat.ctime_nsec()
             && m.mtime() == self.stat.mtime()
             && m.mtime_nsec() == self.stat.mtime_nsec()
     }
@@ -94,6 +96,121 @@ fn open(base: &Path, id: &str) -> Option<(Snapshot, BufReader<File>, Value)> {
     Some((Snapshot { path, stat }, input, header["payload"].take()))
 }
 
+// Keep offsets, never user text or a decision. Metadata identifies an unchanged
+// snapshot. On growth, verify the old prefix before indexing the suffix:
+// a rewrite followed by an append must not hide a new restriction.
+#[derive(Clone)]
+struct Index {
+    start: u64,
+    end: u64,
+    hash: [u8; 32],
+    records: Vec<(u64, usize)>,
+}
+
+static INTEREST: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+    regex::bytes::Regex::new(r#""(?:UserMessage|SubAgentActivity)""#).unwrap()
+});
+
+fn index(input: &mut BufReader<File>, parent: &Snapshot) -> Option<Index> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Seek, SeekFrom};
+    use std::sync::Mutex;
+    static CACHE: Mutex<Vec<(Snapshot, Index)>> = Mutex::new(Vec::new());
+    let start = input.stream_position().ok()?;
+    let end = parent.stat.len();
+    let mut hash = Sha256::new();
+    let mut records = Vec::new();
+    let mut offset = start;
+    let previous = {
+        let cache = CACHE.lock().ok()?;
+        let entry = cache.iter().find(|(old, idx)| {
+            old.path == parent.path
+                && old.stat.dev() == parent.stat.dev()
+                && old.stat.ino() == parent.stat.ino()
+                && idx.start == start
+        });
+        if let Some((old, idx)) = entry {
+            if old.same(parent.stat.clone()) {
+                return Some(idx.clone());
+            }
+        }
+        entry
+            .filter(|(_, idx)| idx.end < end)
+            .map(|(_, idx)| idx.clone())
+    };
+    if let Some(old) = previous {
+        let mut prefix = (&mut *input).take(old.end.checked_sub(start)?);
+        while prefix.limit() > 0 {
+            let buf = prefix.fill_buf().ok()?;
+            if buf.is_empty() {
+                return None;
+            }
+            hash.update(buf);
+            let n = buf.len();
+            prefix.consume(n);
+        }
+        if hash.clone().finalize()[..] == old.hash {
+            offset = old.end;
+            records = old.records;
+        } else {
+            input.seek(SeekFrom::Start(start)).ok()?;
+            hash = Sha256::new();
+        }
+    }
+    let mut line = Vec::new();
+    while offset < end {
+        line.clear();
+        // Bound a single allocation independently of the length of the session.
+        (&mut *input)
+            .take((end - offset).min(64 * 1024 * 1024))
+            .read_until(b'\n', &mut line)
+            .ok()?;
+        if line.last() != Some(&b'\n') {
+            return None;
+        }
+        hash.update(&line);
+        if INTEREST.is_match(&line) {
+            if records.len() >= 65536 {
+                return None;
+            }
+            records.push((offset, line.len()));
+        }
+        offset += line.len() as u64;
+    }
+    if offset != end || !parent.same(input.get_ref().metadata().ok()?) {
+        return None;
+    }
+    let idx = Index {
+        start,
+        end,
+        hash: hash.finalize().into(),
+        records,
+    };
+    let mut cache = CACHE.lock().ok()?;
+    cache.retain(|(old, _)| old.path != parent.path);
+    if cache.len() >= 8 {
+        cache.remove(0);
+    }
+    cache.push((parent.clone(), idx.clone()));
+    Some(idx)
+}
+
+fn indexed_events(input: &mut BufReader<File>, parent: &Snapshot) -> Option<Vec<u8>> {
+    use std::io::{Seek, SeekFrom};
+    let mut events = Vec::new();
+    for (offset, len) in index(input, parent)?.records {
+        input.seek(SeekFrom::Start(offset)).ok()?;
+        let start = events.len();
+        let end = start.checked_add(len)?;
+        if end > 32 * 1024 * 1024 {
+            return None;
+        }
+        events.resize(end, 0);
+        input.read_exact(&mut events[start..]).ok()?;
+    }
+    Some(events)
+}
+
 pub(super) fn lookup(
     roots: &[PathBuf],
     root: &str,
@@ -135,12 +252,19 @@ pub(super) fn lookup(
             && header["session_id"] == root
             && header["thread_source"] == "user"
             && header["parent_thread_id"].is_null();
-        if !direct || parent.stat.len() > 256 * 1024 * 1024 {
+        if !direct {
             return None;
         }
+        let events = indexed_events(&mut input, &parent)?;
         let active = active_turn(input_child, now);
-        let (messages, prior, resumed) =
-            extract(&mut input, root, child, now, direct, active.as_ref())?;
+        let (messages, prior, resumed) = extract(
+            &mut events.as_slice(),
+            root,
+            child,
+            now,
+            direct,
+            active.as_ref(),
+        )?;
         if !parent.same(std::fs::symlink_metadata(&parent.path).ok()?) {
             return None;
         }
@@ -233,9 +357,6 @@ fn extract(
     active: Option<&ActiveTurn>,
 ) -> Option<(Vec<String>, Vec<String>, bool)> {
     // Search for candidate records before allocating JSON for large tool results.
-    static INTEREST: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
-        regex::bytes::Regex::new(r#""(?:UserMessage|SubAgentActivity)""#).unwrap()
-    });
     let mut started = false;
     let mut ended = false;
     let mut resumed = false;
@@ -352,6 +473,56 @@ mod tests {
     }
     fn activity(kind: &str) -> String {
         event(json!({"type":"SubAgentActivity","kind":kind,"agent_thread_id":CHILD}))
+    }
+
+    #[test]
+    fn large_history_replays_only_events_and_invalidates_on_rewrite() -> anyhow::Result<()> {
+        use std::io::{Seek, SeekFrom, Write};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(format!("rollout-{ROOT}.jsonl"));
+        let mut file = File::create(&path)?;
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"session_meta","payload":{"id":ROOT}})
+        )?;
+        let start = file.stream_position()?;
+        let job = user("Review");
+        let spawn = activity("started");
+        write!(file, "{job}{spawn}")?;
+        let noise = format!("{{\"output\":\"{}\"}}\n", "x".repeat(1024 * 1024));
+        for _ in 0..256 {
+            file.write_all(noise.as_bytes())?;
+        }
+        let read = || {
+            let (parent, mut input, _) = open(dir.path(), ROOT)?;
+            let events = indexed_events(&mut input, &parent)?;
+            extract(&mut events.as_slice(), ROOT, CHILD, 101, true, None).map(|r| r.0)
+        };
+        assert_eq!(read().unwrap(), ["Review"]);
+        assert_eq!(read().unwrap(), ["Review"]);
+        file.write_all(user("Stop").as_bytes())?;
+        assert_eq!(read().unwrap(), ["Review", "Stop"]);
+        // A new restriction at an unindexed offset must survive simultaneous growth.
+        file.seek(SeekFrom::Start(start + (job.len() + spawn.len()) as u64))?;
+        let restriction = user("Never ship");
+        file.write_all(restriction.as_bytes())?;
+        file.write_all(&vec![b' '; noise.len() - restriction.len() - 1])?;
+        file.write_all(b"\n")?;
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(user("Inspect only").as_bytes())?;
+        assert_eq!(
+            read().unwrap(),
+            ["Review", "Never ship", "Stop", "Inspect only"]
+        );
+        let end = file.stream_position()?;
+        file.write_all(b"partial")?;
+        assert!(read().is_none());
+        file.set_len(end)?;
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(activity("completed").as_bytes())?;
+        assert!(read().is_none());
+        Ok(())
     }
 
     #[test]
