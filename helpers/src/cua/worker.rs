@@ -5,7 +5,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command as Child;
 use tokio::time::timeout;
 
-pub const VERSION: &str = "0.87.0";
+pub const VERSION: &str = "0.88.0";
 
 struct Scratch(PathBuf);
 impl Scratch {
@@ -23,9 +23,9 @@ impl Drop for Scratch {
 
 fn install(target: &str, dest: &Path) -> Result<()> {
     let digest = match target {
-        "darwin-universal" => "e76bb4bda0a75246a23b89bf8145975d622545f9a0c79b6e00ef2eba7d34a24d",
-        "linux-x86_64" => "80206d5a4573f9f8ed033dcadb5b2ceb35fc0b74bfd3074756f609b5c8bed131",
-        "linux-arm64" => "3891e5b76ecb86f8247401942aecf3a82b31945206a0191abf8e8754fc104003",
+        "darwin-universal" => "acfeea079a922a19365e61ecca1f61633d8e2263f960b1268a22f67a83869f16",
+        "linux-x86_64" => "44585fb79cc717f5fb336ebf3c62c60dfc6e656ef522fe65f9bfe2e096bf3610",
+        "linux-arm64" => "bbebfdf1d8426045f975826513cef30d98cc0d56d6a7455b42d3bdac3e535298",
         _ => bail!("unsupported desktop architecture"),
     };
     let parent = dest.parent().context("missing driver directory")?;
@@ -179,7 +179,16 @@ impl Host {
         );
         if matches!(name, "apps" | "computer") {
             if self.live.is_none() {
-                self.live = Some(live::Live::connect(&self.socket, self.foreground).await?)
+                let mut cmd = driver(&self.bin, &self.dir.0)?;
+                // `cua-driver mcp --socket` serves the packed live surface unless
+                // CUA_DRIVER_EMBEDDED=1 is set on the client process.
+                cmd.env_remove("CUA_DRIVER_EMBEDDED")
+                    .args(["mcp", "--socket"])
+                    .arg(&self.socket);
+                if self.foreground {
+                    cmd.arg("--allow-foreground");
+                }
+                self.live = Some(live::Live::spawn(cmd).await?);
             }
             return self.live.as_mut().unwrap().call(name, &b["args"]).await;
         }

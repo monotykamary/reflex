@@ -375,13 +375,18 @@ impl Driver {
                 ensure!(m.path.exists(), "Signed desktop driver unavailable");
                 if matches!(name, "apps" | "computer") {
                     if m.live.is_none() {
-                        m.live = Some(
-                            timeout(
-                                Duration::from_secs(30),
-                                Live::connect(&m.path, m.foreground),
-                            )
-                            .await??,
-                        )
+                        let mut c = Command::new(scripts().join("../cua-driver"));
+                        c.env_clear()
+                            .arg("mcp")
+                            .arg("--socket")
+                            .arg(&m.path)
+                            .env("HOME", env::var_os("HOME").unwrap_or_default())
+                            .env("CUA_DRIVER_RS_HOME", &m.dir)
+                            .env("DO_NOT_TRACK", "1");
+                        if m.foreground {
+                            c.arg("--allow-foreground");
+                        }
+                        m.live = Some(timeout(Duration::from_secs(30), Live::spawn(c)).await??);
                     }
                     return timeout(
                         Duration::from_secs(130),
@@ -941,33 +946,32 @@ mod tests {
     }
     #[tokio::test]
     async fn packed_stream_matches_response_ids() -> Result<()> {
-        let dir = tempfile::tempdir_in("/tmp")?;
-        let path = dir.path().join("driver.sock");
-        let server = UnixListener::bind(&path)?;
+        let (client_io, server_io) = tokio::io::duplex(8192);
         let peer = tokio::spawn(async move {
-            let mut io = BufReader::new(server.accept().await?.0);
-            assert_eq!(read(&mut io, None).await?["method"], "packed_mcp_stream");
-            write(io.get_mut(), &success("ready")).await?;
+            let (r, mut w) = tokio::io::split(server_io);
+            let mut io = BufReader::new(r);
             assert_eq!(read(&mut io, None).await?["method"], "initialize");
-            write(io.get_mut(), &json!({"id":1,"result":{}})).await?;
+            write(&mut w, &json!({"id":1,"result":{}})).await?;
             assert_eq!(
                 read(&mut io, None).await?["method"],
                 "notifications/initialized"
             );
             let request = read(&mut io, None).await?;
             assert_eq!(request["params"]["name"], "list_windows");
-            write(io.get_mut(), &json!({"method":"progress"})).await?;
-            write(io.get_mut(), &json!({"id":1,"result":"old"})).await?;
+            write(&mut w, &json!({"method":"progress"})).await?;
+            write(&mut w, &json!({"id":1,"result":"old"})).await?;
             write(
-                io.get_mut(),
+                &mut w,
                 &json!({"id":request["id"],"result":"current"}),
             )
             .await
         });
         timeout(Duration::from_secs(5), async {
-            let mut client = Live::connect(&path, false).await?;
+            let (r, mut w) = tokio::io::split(client_io);
+            let mut reader = BufReader::new(r);
+            live::handshake(&mut w, &mut reader).await?;
             assert_eq!(
-                client.call("list_windows", &json!({})).await?["result"],
+                live::call_io(&mut w, &mut reader, 2, "list_windows", &json!({})).await?["result"],
                 "current"
             );
             peer.await?
