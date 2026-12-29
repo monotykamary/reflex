@@ -1,9 +1,9 @@
-use anyhow::{ensure, Result};
+use anyhow::{Context, ensure, Result};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::process::Stdio;
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
-    net::UnixStream,
+    process::{Child, ChildStdin, ChildStdout, Command},
 };
 pub(crate) const MAX: u64 = 16 * 1024 * 1024;
 pub(crate) async fn write(w: &mut (impl AsyncWrite + Unpin), v: &Value) -> Result<()> {
@@ -26,42 +26,73 @@ pub(crate) async fn read(r: &mut (impl AsyncBufRead + Unpin), id: Option<u64>) -
     }
 }
 pub(crate) struct Live {
-    channel: BufReader<UnixStream>,
+    _child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
     next: u64,
 }
 impl Live {
-    pub(crate) async fn connect(path: &Path, foreground: bool) -> Result<Self> {
-        let mut channel = BufReader::new(UnixStream::connect(path).await?);
-        write(
-            channel.get_mut(),
-            &json!({"method":"packed_mcp_stream","args":{"foreground":foreground}}),
-        )
-        .await?;
-        ensure!(
-            read(&mut channel, None).await?["ok"] == true,
-            "Live stream unavailable"
-        );
-        write(channel.get_mut(),&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"reflex","version":"0.87.0"}}})).await?;
-        ensure!(
-            read(&mut channel, Some(1)).await?["error"].is_null(),
-            "Live initialization failed"
-        );
-        write(
-            channel.get_mut(),
-            &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-        )
-        .await?;
-        Ok(Self { channel, next: 2 })
+    /// Connect to a running Cua Driver 0.88+ daemon's live packed surface (`apps`,
+    /// `computer`) by spawning `cua-driver mcp --socket <path>`. The proxy handles
+    /// the v1 `session_begin` lanes handshake and shared-memory frame ring (`SCM_RIGHTS`)
+    /// and speaks standard MCP JSON-RPC 2.0 over stdio.
+    pub(crate) async fn spawn(mut cmd: Command) -> Result<Self> {
+        cmd.kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn().context("Failed to start live driver proxy")?;
+        let mut stdin = child.stdin.take().context("Missing live driver stdin")?;
+        let mut stdout = BufReader::new(child.stdout.take().context("Missing live driver stdout")?);
+        handshake(&mut stdin, &mut stdout).await?;
+        Ok(Self {
+            _child: child,
+            stdin,
+            stdout,
+            next: 2,
+        })
     }
     pub(crate) async fn call(&mut self, name: &str, args: &Value) -> Result<Value> {
         let id = self.next;
         self.next += 1;
-        write(self.channel.get_mut(),&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}})).await?;
-        let msg = read(&mut self.channel, Some(id)).await?;
-        ensure!(
-            msg["error"].is_null() && !msg["result"].is_null() && msg["result"]["isError"] != true,
-            "Driver refused the call"
-        );
-        Ok(json!({"ok":true,"result":msg["result"]}))
+        call_io(&mut self.stdin, &mut self.stdout, id, name, args).await
     }
+}
+pub(crate) async fn handshake(
+    w: &mut (impl AsyncWrite + Unpin),
+    r: &mut (impl AsyncBufRead + Unpin),
+) -> Result<()> {
+    write(
+        w,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"reflex","version":"0.88.0"}}}),
+    )
+    .await?;
+    ensure!(
+        read(r, Some(1)).await?["error"].is_null(),
+        "Live initialization failed"
+    );
+    write(
+        w,
+        &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+    )
+    .await
+}
+pub(crate) async fn call_io(
+    w: &mut (impl AsyncWrite + Unpin),
+    r: &mut (impl AsyncBufRead + Unpin),
+    id: u64,
+    name: &str,
+    args: &Value,
+) -> Result<Value> {
+    write(
+        w,
+        &json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}}),
+    )
+    .await?;
+    let msg = read(r, Some(id)).await?;
+    ensure!(
+        msg["error"].is_null() && !msg["result"].is_null() && msg["result"]["isError"] != true,
+        "Driver refused the call"
+    );
+    Ok(json!({"ok":true,"result":msg["result"]}))
 }
