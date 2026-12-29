@@ -299,6 +299,28 @@ check(agyTrust.shouldSurface(seen: nil, lastAsked: nil, now: now), "lost agy tru
 check(!agyTrust.shouldSurface(seen: [agyTrust.id], lastAsked: now, now: now), "duplicate agy trust")
 check(Asks.fromScreen(agyTrust, agyTrust.body)?.code == "/private/tmp/project", "missing agy trust path")
 
+let agyRealTrustScreen = """
+Accessing workspace:
+
+/Users/monotykamary/VCS/working-remote/open-source/supercomputer
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm                              Gemini Neon · high
+"""
+let agyRealTrust = makeItem([("1", "Yes, I trust this folder"), ("2", "No, exit")], body: agyRealTrustScreen)
+check(agyRealTrust.isArrowFolderAccess, "real agy trust prompt must match isArrowFolderAccess")
+check(agyRealTrust.shouldSurface(seen: nil, lastAsked: nil, now: now), "lost real agy trust at startup")
+let agyRealDetail = Asks.fromScreen(agyRealTrust, agyRealTrustScreen)
+check(agyRealDetail?.header == "Folder access", "real agy trust header: \(String(describing: agyRealDetail?.header))")
+check(agyRealDetail?.question == "Do you trust the contents of this project?", "real agy trust question: \(String(describing: agyRealDetail?.question))")
+check(agyRealDetail?.code == "/Users/monotykamary/VCS/working-remote/open-source/supercomputer", "real agy trust path: \(String(describing: agyRealDetail?.code))")
+
 // 6. Claude multi-select AskUserQuestion fallback
 let multiScreen = """
 ←  ☒ Season  ☐ Fruits  ✔ Submit  →
@@ -460,6 +482,15 @@ EOF
 
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$d/clang-cache}"
 mkdir -p "$CLANG_MODULE_CACHE_PATH"
+python3 - "$d/models-ext.swift" <<'PY'
+import pathlib, re, sys
+src = pathlib.Path("app/Sources/ReflexShared/Models.swift").read_text()
+m_item = re.search(r"extension ItemInfo: Identifiable \{.*?\n\}", src, re.S)
+m_rail = re.search(r"    public var railAgents: \[AgentInfo\] \{.*?\n    \}", src, re.S)
+assert m_item and m_rail, "failed to extract ItemInfo / StateInfo.railAgents from ReflexShared/Models.swift"
+out = "import Foundation\n\n" + m_item.group(0).replace("extension ItemInfo: Identifiable", "extension ItemInfo") + "\n\nextension StateInfo {\n" + m_rail.group(0) + "\n}\n"
+pathlib.Path(sys.argv[1]).write_text(out)
+PY
 swiftc -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
-  app/Sources/Reflex/Asks.swift "$d/stubs.swift" "$d/main.swift" -o "$d/test-asks"
+  app/Sources/Reflex/Asks.swift "$d/stubs.swift" "$d/models-ext.swift" "$d/main.swift" -o "$d/test-asks"
 "$d/test-asks"

@@ -1151,3 +1151,82 @@ async fn agy_intent_uses_only_the_canonical_session_log() -> Result<()> {
     assert_eq!(server.rpc("gate.sock", other).await?["hasVerifiedIntent"], false);
     Ok(())
 }
+
+#[tokio::test]
+async fn agy_folder_trust_surfaces_as_ask_without_auto_approving_and_answers() -> Result<()> {
+    let agy_trust = "\
+Accessing workspace:
+
+/Users/monotykamary/VCS/working-remote/open-source/supercomputer
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm                              Gemini Neon · high";
+
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let core = MockCore::start(&dir.path().join("core.sock"))?;
+    let mut term = agy_terminal("t-trust", "unknown", "", 401);
+    term["labels"]["reflex.session"] = json!("");
+    core.set_terminal(term, vec![agy_trust.to_owned()]);
+    let server = Server::start_in(dir, "intent", "on").await?;
+
+    let state = timeout(Duration::from_secs(6), async {
+        loop {
+            let st = server.get("/api/state").await?;
+            if st["inbox"]
+                .as_array()
+                .is_some_and(|xs| xs.iter().any(|i| i["pane"] == "t-trust" && i["kind"] == "ask"))
+            {
+                break Ok::<_, anyhow::Error>(st);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+
+    // Permission Guard must NEVER auto-approve folder trust even in intent+away mode.
+    assert!(core.keys().is_empty(), "folder trust must require human approval");
+    let agent = state["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["pane"] == "t-trust")
+        .unwrap();
+    assert_eq!(agent["status"], "blocked");
+    let ask = state["inbox"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["pane"] == "t-trust" && i["kind"] == "ask")
+        .unwrap();
+    let opts = ask["options"].as_array().unwrap();
+    assert_eq!(opts.len(), 2);
+    assert_eq!(opts[0]["key"], "1");
+    assert_eq!(opts[0]["label"], "Yes, I trust this folder");
+    assert_eq!(opts[0]["action"]["key"], "enter");
+    assert_eq!(opts[1]["key"], "2");
+    assert_eq!(opts[1]["label"], "No, exit");
+    assert_eq!(opts[1]["action"]["key"], "down enter");
+
+    // Answering choice 1 via Reflex delivers `enter` to the terminal.
+    let ans = server
+        .post("/api/answer", json!({"item": ask["id"], "key": "1"}))
+        .await?;
+    assert_eq!(ans["ok"], true);
+    timeout(Duration::from_secs(6), async {
+        loop {
+            if !core.keys().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    assert_eq!(core.keys()[0], ("t-trust".to_owned(), vec!["enter".to_owned()]));
+    Ok(())
+}
