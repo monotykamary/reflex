@@ -582,16 +582,16 @@ impl Pane {
 }
 impl Gate {
     // Antigravity (and Claude/Codex) can keep reporting state=working while a
-    // parallel tool runs alongside a live, focused permission modal. Probe the
-    // visible screen without holding the state lock and promote only live menus.
+    // parallel tool runs alongside a live, focused permission modal, or sit in
+    // state=unknown/idle at startup on an interactive folder-trust prompt. Probe
+    // the visible screen without holding the state lock and promote only live menus.
     async fn probe_working(&self, agents: &mut [Value]) {
         use futures_util::{stream, StreamExt};
         let core = self.core.clone();
         stream::iter(agents.iter_mut().filter(|a| {
-            (a["status"] == "working" && matches!(s(a, "kind"), "agy" | "claude" | "codex"))
-                || (a["status"] == "unknown"
-                    && s(a, "kind") == "agy"
-                    && s(a, "title").contains("needs you"))
+            matches!(s(a, "kind"), "agy" | "claude" | "codex")
+                && (matches!(s(a, "status"), "working" | "unknown")
+                    || (a["status"] == "idle" && s(a, "session").is_empty()))
         }))
         .for_each_concurrent(8, |a| {
             let core = core.clone();
@@ -613,7 +613,14 @@ impl Gate {
                 }
                 let kind = s(a, "kind");
                 let pane = s(a, "pane");
-                if kind == "codex" && codex_question(&screen, pane).is_some() {
+                let status = s(a, "status");
+                if folder_trust_prompt(&screen) {
+                    a["status"] = json!("blocked");
+                    a["blockKind"] = json!("question");
+                    a["screen"] = json!(screen);
+                } else if status == "idle" {
+                    return;
+                } else if kind == "codex" && codex_question(&screen, pane).is_some() {
                     a["screen"] = json!(screen);
                 } else if focused_permission(kind, &screen, pane) {
                     a["status"] = json!("blocked");
@@ -700,15 +707,19 @@ impl Gate {
                 p.evaluating = None;
                 p.first_seen = None;
                 if s(agent, "status") == "blocked" {
+                    let is_trust = folder_trust_prompt(s(agent, "screen"));
+                    if is_trust {
+                        agent["blockKind"] = json!("question");
+                    }
                     let block_kind = s(agent, "blockKind");
-                    let is_perm =
-                        block_kind == "permission" || (block_kind.is_empty() && hook_busy);
-                    let is_question = block_kind == "question" || !is_perm;
+                    let is_perm = !is_trust
+                        && (block_kind == "permission" || (block_kind.is_empty() && hook_busy));
+                    let is_question = is_trust || block_kind == "question" || !is_perm;
                     if !Visibility::run(&VisibilityInput {
                         permission: is_perm,
                         parsed: false,
                         recognized: false,
-                        evaluating: hook_busy,
+                        evaluating: !is_trust && hook_busy,
                         recently_approved: false,
                         question: is_question,
                         escalated: false,
@@ -1681,8 +1692,167 @@ pub fn focused_question(screen: &str, pane: &str) -> bool {
     agy::focused_question(screen, pane)
 }
 
+fn folder_trust_parse(screen: &str, pane: &str) -> Option<(String, Vec<Value>)> {
+    let mut lines: Vec<_> = screen
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if let Some(at) = lines
+        .iter()
+        .rposition(|l| l.contains("Queued") && l.contains("ctrl+enter to send now"))
+    {
+        lines.drain(..=at);
+    }
+    let rows = &lines[lines.len().saturating_sub(24)..];
+    if rows.is_empty() {
+        return None;
+    }
+    let q_idx = rows.iter().rposition(|l| {
+        *l == "Do you trust the contents of this project?"
+            || *l == "Trust this folder?"
+            || *l == "Do you trust this folder?"
+            || (l.starts_with("Quick safety check:") && l.to_ascii_lowercase().contains("trust"))
+    })?;
+    let after_q = &rows[q_idx + 1..];
+    if after_q.len() < 3 {
+        return None;
+    }
+    let parse_choice = |row: &str| -> Option<(bool, Option<char>, &'static str)> {
+        let mut rest = row.trim();
+        let marked = if let Some(first) = rest.chars().next() {
+            if matches!(first, '❯' | '›' | '>' | '▶' | '●') {
+                rest = rest[first.len_utf8()..].trim_start();
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let mut numbered = None;
+        let mut chars = rest.chars();
+        if let (Some(d @ ('1' | '2')), Some('.' | ')')) = (chars.next(), chars.next()) {
+            let after = chars.as_str();
+            if let Some(lbl) = after.strip_prefix(char::is_whitespace) {
+                numbered = Some(d);
+                rest = lbl.trim();
+            }
+        }
+        let canonical = match rest {
+            "Yes, I trust this folder" => "Yes, I trust this folder",
+            "No, exit" => "No, exit",
+            "Trust and continue" => "Trust and continue",
+            "Back to Agent Command Center" => "Back to Agent Command Center",
+            _ => return None,
+        };
+        Some((marked, numbered, canonical))
+    };
+    let mut found: Vec<(usize, bool, Option<char>, &'static str)> = Vec::new();
+    for (offset, row) in after_q.iter().enumerate() {
+        if let Some((marked, numbered, label)) = parse_choice(row) {
+            found.push((q_idx + 1 + offset, marked, numbered, label));
+        }
+    }
+    if found.len() != 2 || found[1].0 != found[0].0 + 1 {
+        return None;
+    }
+    let pair = (found[0].3, found[1].3);
+    let valid_pair = matches!(
+        pair,
+        ("Yes, I trust this folder", "No, exit")
+            | ("No, exit", "Yes, I trust this folder")
+            | ("Trust and continue", "Back to Agent Command Center")
+            | ("Back to Agent Command Center", "Trust and continue")
+    );
+    if !valid_pair {
+        return None;
+    }
+    let cursor = match (found[0].1, found[1].1) {
+        (true, false) => 0usize,
+        (false, true) => 1usize,
+        _ => return None,
+    };
+    let tail = &rows[found[1].0 + 1..];
+    if tail.is_empty() || tail.len() > 5 {
+        return None;
+    }
+    if tail.iter().any(|l| {
+        let low = l.to_ascii_lowercase();
+        l.starts_with(['❯', '›', '>', '▶'])
+            || low.contains("send or clear your message")
+            || low.contains("ctrl+s to stash")
+            || low.contains("ctrl+enter to send now")
+            || (low.contains("more lines") && !l.starts_with('↑'))
+    }) {
+        return None;
+    }
+    let has_footer = tail.iter().any(|l| {
+        let low = l.to_ascii_lowercase();
+        (low.contains("↑/↓ navigate") && low.contains("confirm"))
+            || low.contains("enter to confirm")
+            || low.contains("esc to cancel")
+    });
+    if !has_footer {
+        return None;
+    }
+    let both_numbered = found[0].2 == Some('1') && found[1].2 == Some('2');
+    let choice = |key: &str, label: &str, action: &str| {
+        json!({"key":key,"label":label,"action":{"type":"press","key":action,"pane":pane}})
+    };
+    let options: Vec<Value> = found
+        .iter()
+        .enumerate()
+        .map(|(idx, &(_, _, _, label))| {
+            let key = if idx == 0 { "1" } else { "2" };
+            let action = if both_numbered {
+                key
+            } else if idx == cursor {
+                "enter"
+            } else if idx > cursor {
+                "down enter"
+            } else {
+                "up enter"
+            };
+            choice(key, label, action)
+        })
+        .collect();
+    let path = rows[..found[0].0]
+        .iter()
+        .rev()
+        .find(|l| l.starts_with('/') || l.starts_with("~/"))
+        .copied()
+        .unwrap_or("");
+    let key = format!(
+        "folder-trust\n{}\n{}\n{}",
+        rows[q_idx],
+        path,
+        serde_json::to_string(&options).unwrap_or_default()
+    );
+    Some((key, options))
+}
+
+pub(super) fn folder_trust_prompt(screen: &str) -> bool {
+    folder_trust_parse(screen, "").is_some()
+}
+
+fn folder_trust_options(screen: &str, pane: &str) -> Vec<Value> {
+    folder_trust_parse(screen, pane)
+        .map(|(_, opts)| opts)
+        .unwrap_or_default()
+}
+
+fn folder_trust_same(expected: &str, live: &str, pane: &str) -> bool {
+    matches!(
+        (folder_trust_parse(expected, pane), folder_trust_parse(live, pane)),
+        (Some((a, _)), Some((b, _))) if a == b
+    )
+}
+
 pub fn same_prompt(expected: &str, live: &str, pane: &str) -> bool {
-    agy::same_active_prompt(expected, live, pane) || claude_same_modal(expected, live)
+    agy::same_active_prompt(expected, live, pane)
+        || claude_same_modal(expected, live)
+        || folder_trust_same(expected, live, pane)
 }
 
 // Use only the focused group at the bottom of the active screen. A menu that
@@ -1742,6 +1912,10 @@ pub fn menu_options(screen: &str, pane: &str) -> Vec<Value> {
             .iter()
             .any(|l| l.starts_with(['❯', '›', '>', '▶']))
     {
+        let trust = folder_trust_options(screen, pane);
+        if !trust.is_empty() {
+            return trust;
+        }
         return hotkey_options(screen, pane);
     }
     // Scope overflow and draft markers to the active menu (not collapsed
@@ -1921,5 +2095,66 @@ esc to cancel           Gemini Neon · high · 1 subagent · /agents · ⚑ 1 ne
         pane.decisions
             .push_front(("sub-1".into(), "echo ok".into(), 600, "approve".into()));
         assert!(!pane.hook_review("", &p1, 700, "agy"));
+
+        // Real Antigravity CLI 1.6.5 unnumbered folder-trust prompt.
+        let agy_trust = "\
+Accessing workspace:
+
+/Users/monotykamary/VCS/working-remote/open-source/supercomputer
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm                              Gemini Neon · high";
+        assert!(folder_trust_prompt(agy_trust));
+        let agy_trust_opts = menu_options(agy_trust, "t1yj");
+        assert_eq!(agy_trust_opts.len(), 2);
+        assert_eq!(agy_trust_opts[0]["label"], "Yes, I trust this folder");
+        assert_eq!(agy_trust_opts[0]["action"]["key"], "enter");
+        assert_eq!(agy_trust_opts[1]["label"], "No, exit");
+        assert_eq!(agy_trust_opts[1]["action"]["key"], "down enter");
+        // Never parsed as an auto-approvable Permission Guard prompt.
+        assert!(Prompt::parse(&json!({
+            "pane": "t1yj", "kind": "agy", "status": "blocked", "blockKind": "permission",
+            "screen": agy_trust,
+        }))
+        .is_none());
+        // Cursor move invalidates same_prompt so stale clicks never press the wrong option.
+        let agy_trust_moved = agy_trust
+            .replace("> Yes, I trust this folder", "  Yes, I trust this folder")
+            .replace("  No, exit", "> No, exit");
+        assert!(same_prompt(agy_trust, &agy_trust.replace("Gemini Neon · high", "Gemini Neon · medium"), "t1yj"));
+        assert!(!same_prompt(agy_trust, &agy_trust_moved, "t1yj"));
+        let moved_opts = menu_options(&agy_trust_moved, "t1yj");
+        assert_eq!(moved_opts[0]["action"]["key"], "up enter");
+        assert_eq!(moved_opts[1]["action"]["key"], "enter");
+        // Claude unnumbered folder-trust prompt (No, exit focused first).
+        let claude_trust = "\
+Quick safety check: Is this a project you created or one you trust?
+
+Claude Code'll be able to read, edit, and execute files here.
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ Enter to confirm · Esc to cancel";
+        assert!(folder_trust_prompt(claude_trust));
+        let claude_trust_opts = menu_options(claude_trust, "p");
+        assert_eq!(claude_trust_opts.len(), 2);
+        assert_eq!(claude_trust_opts[0]["label"], "No, exit");
+        assert_eq!(claude_trust_opts[0]["action"]["key"], "enter");
+        assert_eq!(claude_trust_opts[1]["label"], "Yes, I trust this folder");
+        assert_eq!(claude_trust_opts[1]["action"]["key"], "down enter");
+        // Prose without live confirm footer must not trigger.
+        let prose_trust = "\
+Do you trust the contents of this project?
+> Yes, I trust this folder
+  No, exit";
+        assert!(!folder_trust_prompt(prose_trust));
+        assert!(menu_options(prose_trust, "t1yj").is_empty());
     }
 }

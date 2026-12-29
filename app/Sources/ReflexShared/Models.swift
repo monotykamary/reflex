@@ -170,9 +170,12 @@ extension ItemInfo: Identifiable {
     }
 
     public var isArrowFolderAccess: Bool {
-        isActionableAsk && options.count == 2 &&
+        let lines = body.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let hasTrustQuestion = lines.contains("Do you trust the contents of this project?")
+            || lines.contains { $0.hasPrefix("Quick safety check:") && $0.lowercased().contains("trust") }
+        return isActionableAsk && options.count == 2 &&
             Set(options.map(\.label)) == ["No, exit", "Yes, I trust this folder"] &&
-            (body.lowercased().hasSuffix("esc to cancel") || body.hasPrefix("Do you trust the contents of this project?\n"))
+            (body.lowercased().hasSuffix("esc to cancel") || hasTrustQuestion)
     }
 
     /// Focusing a terminal acknowledges passive notices, never a pending choice.

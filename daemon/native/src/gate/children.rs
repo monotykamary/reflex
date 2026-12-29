@@ -61,8 +61,11 @@ impl Children {
         let prompt = agent
             .filter(|a| a["status"] == "blocked")
             .and_then(prompt::Prompt::parse);
+        let trust = agent
+            .filter(|a| a["status"] == "blocked")
+            .is_some_and(|a| prompt::folder_trust_prompt(s(a, "screen")));
         let kind = s(&t["status"], "kind");
-        let permission = kind == "permission" || prompt.is_some();
+        let permission = kind == "permission" || prompt.is_some() || trust;
         let blocked =
             agent.is_some_and(|a| a["status"] == "blocked") && (permission || kind.is_empty());
         let command = prompt.map(|p| p.command).unwrap_or_default();
@@ -253,5 +256,19 @@ mod tests {
             [Event::Clear(_)]
         ));
         assert!(c.observe(&terminal, None, 34000, 30000).is_empty());
+    }
+
+    #[test]
+    fn child_folder_trust_notifies_parent() {
+        let mut c = Children::default();
+        let terminal = json!({"address":"t1yj","name":"supercomputer-gcp","created_ms":42,"parent":"t1y9","notify":false,"labels":{"reflex.feed":"1"},"status":{"kind":"question"}});
+        let agent = json!({"pane":"t1yj","kind":"agy","status":"blocked","blockKind":"question","screen":"Accessing workspace:\n\n/Users/dev/supercomputer\n\nDo you trust the contents of this project?\n\nAntigravity CLI requires permission to read, edit, and execute files here.\n\n> Yes, I trust this folder\n  No, exit\n\n  ↑/↓ Navigate · enter Confirm                              Gemini Neon · high"});
+        assert!(c.observe(&terminal, Some(&agent), 0, 60000).is_empty());
+        let events = c.observe(&terminal, Some(&agent), 60000, 60000);
+        let [Event::Post(post)] = &events[..] else {
+            panic!("missing folder-trust child reminder")
+        };
+        assert_eq!(post["title"], "t1yj supercomputer-gcp is still waiting for permission");
+        assert_eq!(post["childWait"], "t1yj@42");
     }
 }
