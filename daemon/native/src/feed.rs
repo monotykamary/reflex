@@ -358,6 +358,9 @@ impl Feed {
         if let Some(map) = st.data["postKeys"].as_object_mut() {
             map.retain(|_, entry| all_ids.contains(s(entry, "id")));
         }
+        if let Some(map) = st.data["replyKeys"].as_object_mut() {
+            map.retain(|_, entry| all_ids.contains(s(entry, "postId")));
+        }
         if let Some(map) = st.data["outbox"].as_object_mut() {
             map.retain(|_, entry| all_ids.contains(s(entry, "id")));
         }
@@ -698,6 +701,17 @@ impl State {
             json!({"ok":true,"post":post,"replayed":true})
         } else {
             fail("idempotency key already used for a different post")
+        })
+    }
+    pub(super) fn reply_retry(&self, retry: &Option<(String, String)>) -> Option<Value> {
+        let (key, fingerprint) = retry.as_ref()?;
+        let entry = self.data["replyKeys"].get(key)?;
+        let mut post = self.posts()[self.find(s(entry, "postId"))?].clone();
+        annotate(&mut post, now());
+        Some(if s(entry, "fingerprint") == fingerprint {
+            json!({"ok":true,"post":post,"replayed":true})
+        } else {
+            fail("idempotency key already used for a different reply")
         })
     }
     fn posts(&self) -> &[Value] {

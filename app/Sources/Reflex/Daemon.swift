@@ -123,21 +123,39 @@ final class Daemon: ObservableObject {
         return dir.appendingPathComponent("reflexd.log")
     }
 
+    /// Real user home directory, unaffected when Reflex.app is launched from a
+    /// profiled harness shell whose HOME points under `~/.reflex/profiles/...`.
+    private static var realHome: String {
+        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+            let s = String(cString: dir)
+            if !s.isEmpty { return s }
+        }
+        let h = NSHomeDirectory()
+        if let r = h.range(of: "/.reflex/profiles/") {
+            return String(h[..<r.lowerBound])
+        }
+        return h
+    }
+
     /// GUI apps start with a minimal PATH; agents, herdr and jev-fabric live in
     /// the user's login-shell PATH.
     private static func readLoginPath() -> String {
+        let home = realHome
         let p = Process()
         p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
         p.arguments = ["-lc", "printf %s \"$PATH\""]
+        var env = ProcessInfo.processInfo.environment
+        env["HOME"] = home
+        p.environment = env
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         try? p.run()
         p.waitUntilExit()
         let found = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        let extra = ["/opt/homebrew/bin", "/usr/local/bin", NSHomeDirectory() + "/.local/bin",
-                     NSHomeDirectory() + "/.ascii/bin",
-                     NSHomeDirectory() + "/.cargo/bin", NSHomeDirectory() + "/.bun/bin",
+        let extra = ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin",
+                     home + "/.ascii/bin",
+                     home + "/.cargo/bin", home + "/.bun/bin",
                      "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         return ([found] + extra).filter { !$0.isEmpty }.joined(separator: ":")
     }
@@ -146,6 +164,10 @@ final class Daemon: ObservableObject {
     /// the login PATH and the configured Herdr session.
     func childEnvironment() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
+        if env["HOME"]?.contains("/.reflex/profiles/") == true || env["HOME"]?.isEmpty != false {
+            env["HOME"] = Self.realHome
+            env["REFLEX_HARNESS_PROFILE"] = nil
+        }
         env["PATH"] = loginPath
         if !Settings.shared.herdrSession.isEmpty { env["HERDR_SESSION"] = Settings.shared.herdrSession }
         return env
@@ -165,6 +187,10 @@ final class Daemon: ObservableObject {
         let s = Settings.shared
         let r = Daemon.resources
         var env = ProcessInfo.processInfo.environment
+        if env["HOME"]?.contains("/.reflex/profiles/") == true || env["HOME"]?.isEmpty != false {
+            env["HOME"] = Self.realHome
+            env["REFLEX_HARNESS_PROFILE"] = nil
+        }
         env["PATH"] = loginPath
         env["REFLEX_TOKEN"] = token
         env["REFLEX_EXIT_WITH_PARENT"] = "1"

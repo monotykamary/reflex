@@ -924,7 +924,21 @@ impl Feed {
                 if ui { "user" } else { or(s(q, "pane"), "user") },
             )
         };
+        let idem = s(q, "idempotencyKey");
+        if q.get("idempotencyKey").is_some() && (idem.trim().is_empty() || idem.len() > 256) {
+            return Ok(fail("idempotency key must be 1–256 bytes"));
+        }
+        let retry = (!idem.is_empty()).then(|| {
+            let scope = json!([id, author, idem]);
+            (
+                format!("{:x}", Sha256::digest(scope.to_string())),
+                format!("{:x}", Sha256::digest(q.to_string())),
+            )
+        });
         let st = self.state.lock().await;
+        if let Some(result) = st.reply_retry(&retry) {
+            return Ok(result);
+        }
         let Some(idx) = st.find(id) else {
             return Ok(fail("post not found"));
         };
@@ -945,6 +959,9 @@ impl Feed {
             Err(e) => return Ok(fail(&e.to_string())),
         };
         let mut st = self.state.lock().await;
+        if let Some(result) = st.reply_retry(&retry) {
+            return Ok(result);
+        }
         let Some(idx) = st.find(id) else {
             return Ok(fail("post not found"));
         };
@@ -1069,6 +1086,13 @@ impl Feed {
         }
         let State { data, replay, .. } = &mut *st;
         replay.local(&data["posts"][idx], source, &rid);
+        if let Some((key, fingerprint)) = retry {
+            if !data["replyKeys"].is_object() {
+                data["replyKeys"] = json!({});
+            }
+            data["replyKeys"][key] =
+                json!({"postId": id, "replyId": rid, "fingerprint": fingerprint});
+        }
         let recipients = st.recipients(&target, &reply);
         self.save(&mut st).await?;
         drop(st);
@@ -1132,6 +1156,32 @@ async fn terminal_response_and_stale_slide_position() -> Result<()> {
     let p = f.api("", &json!({"op":"show","id":id})).await?;
     assert_eq!(p["post"]["resolvedBy"], "terminal");
     assert_eq!(p["post"]["replies"][1]["via"], "terminal");
+    // Reply idempotency: retrying with the same key replays without duplicating,
+    // while reusing the key with a different body is rejected.
+    let r1 = f
+        .api(
+            "",
+            &json!({"op":"reply","id":id,"body":"Idempotent reply","resolve":false,"idempotencyKey":"rk-1"}),
+        )
+        .await?;
+    assert_eq!(r1["ok"], true);
+    let count = r1["post"]["replies"].as_array().unwrap().len();
+    let r2 = f
+        .api(
+            "",
+            &json!({"op":"reply","id":id,"body":"Idempotent reply","resolve":false,"idempotencyKey":"rk-1"}),
+        )
+        .await?;
+    assert_eq!(r2["ok"], true);
+    assert_eq!(r2["replayed"], true);
+    assert_eq!(r2["post"]["replies"].as_array().unwrap().len(), count);
+    let r3 = f
+        .api(
+            "",
+            &json!({"op":"reply","id":id,"body":"Different reply","resolve":false,"idempotencyKey":"rk-1"}),
+        )
+        .await?;
+    assert_eq!(r3["ok"], false);
     Ok(())
 }
 

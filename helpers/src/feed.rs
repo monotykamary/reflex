@@ -4,10 +4,11 @@ use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
     env,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, ErrorKind, Read, Write},
     os::unix::net::UnixStream,
-    path::PathBuf,
-    time::Duration,
+    path::{Path, PathBuf},
+    thread::sleep,
+    time::{Duration, Instant},
 };
 
 fn get(k: &str) -> String {
@@ -23,6 +24,43 @@ fn first(p: &Value, keys: &[&str]) -> String {
 fn array<'a>(p: &'a Value, k: &str) -> &'a [Value] {
     p[k].as_array().map(Vec::as_slice).unwrap_or_default()
 }
+fn can_retry_after_send(q: &Value) -> bool {
+    match q["op"].as_str().unwrap_or("") {
+        "post" | "reply" => q["idempotencyKey"]
+            .as_str()
+            .is_some_and(|k| !k.trim().is_empty()),
+        "feed" => q["peek"] == true,
+        "ack" | "resolve" | "dismiss" | "snooze" | "subscribe" | "unsubscribe" | "sync"
+        | "events" | "subscriptions" | "actions" | "show" | "lookup" | "prefs" | "rename"
+        | "reparent" | "hint" => true,
+        _ => false,
+    }
+}
+
+fn transient_io(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::NotFound
+            | ErrorKind::ConnectionRefused
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::BrokenPipe
+            | ErrorKind::UnexpectedEof
+            | ErrorKind::WouldBlock
+            | ErrorKind::TimedOut
+            | ErrorKind::Interrupted
+    )
+}
+
+fn feed_wait_budget() -> Duration {
+    let ms = env::var("REFLEX_FEED_WAIT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|v| v.clamp(100, 30_000))
+        .unwrap_or(18_000);
+    Duration::from_millis(ms)
+}
+
 fn query(q: &Value) -> Result<Value> {
     let path = env::var_os("REFLEX_FEED_SOCKET")
         .map(PathBuf::from)
@@ -34,21 +72,61 @@ fn query(q: &Value) -> Result<Value> {
                 .unwrap_or_else(|| PathBuf::from(real).join("Library/Application Support/Reflex"))
                 .join("feed.sock")
         });
-    let mut sock = UnixStream::connect(&path)
-        .with_context(|| format!("reflexd is not listening at {}", path.display()))?;
-    sock.set_read_timeout(Some(Duration::from_secs(20)))?;
-    sock.set_write_timeout(Some(Duration::from_secs(20)))?;
-    writeln!(sock, "{q}")?;
-    sock.shutdown(std::net::Shutdown::Write)?;
-    let mut line = String::new();
-    BufReader::new(sock).take(64 << 20).read_line(&mut line)?;
-    let r: Value = serde_json::from_str(&line).context("invalid response from reflexd")?;
-    ensure!(
-        r["ok"] == true,
-        "{}",
-        r["error"].as_str().unwrap_or("feed request failed")
-    );
-    Ok(r)
+    if !path.exists()
+        && env::var_os("REFLEX_FEED_SOCKET").is_none()
+        && !path.parent().is_some_and(Path::is_dir)
+    {
+        bail!("reflexd is not listening at {}", path.display());
+    }
+    let deadline = Instant::now() + feed_wait_budget();
+    let mut delay = 50u64;
+    let payload = format!("{q}\n");
+    let retry_send = can_retry_after_send(q);
+    loop {
+        let mut sock = match UnixStream::connect(&path) {
+            Ok(s) => s,
+            Err(e) if transient_io(e.kind()) && Instant::now() < deadline => {
+                sleep(Duration::from_millis(delay));
+                delay = (delay * 2).min(500);
+                continue;
+            }
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("reflexd is not listening at {}", path.display()));
+            }
+        };
+        sock.set_read_timeout(Some(Duration::from_secs(20)))?;
+        sock.set_write_timeout(Some(Duration::from_secs(20)))?;
+        let exchange = (|| -> io::Result<String> {
+            sock.write_all(payload.as_bytes())?;
+            let _ = sock.shutdown(std::net::Shutdown::Write);
+            let mut line = String::new();
+            BufReader::new(sock).take(64 << 20).read_line(&mut line)?;
+            if line.is_empty() {
+                return Err(io::Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "empty response from reflexd",
+                ));
+            }
+            Ok(line)
+        })();
+        let line = match exchange {
+            Ok(l) => l,
+            Err(e) if retry_send && transient_io(e.kind()) && Instant::now() < deadline => {
+                sleep(Duration::from_millis(delay));
+                delay = (delay * 2).min(500);
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let r: Value = serde_json::from_str(&line).context("invalid response from reflexd")?;
+        ensure!(
+            r["ok"] == true,
+            "{}",
+            r["error"].as_str().unwrap_or("feed request failed")
+        );
+        return Ok(r);
+    }
 }
 
 pub fn sync() -> Result<()> {
@@ -513,6 +591,11 @@ pub fn run(args: &[String]) -> Result<()> {
             q["mediaDigests"] = digests;
         }
     }
+    if matches!(q["op"].as_str(), Some("post" | "reply"))
+        && q["idempotencyKey"].as_str().unwrap_or("").is_empty()
+    {
+        q["idempotencyKey"] = json!(format!("cli-{}", uuid::Uuid::new_v4()));
+    }
     let r = query(&q)?;
     if raw {
         println!("{}", serde_json::to_string_pretty(&r)?);
@@ -802,5 +885,52 @@ mod tests {
             request(&["feed", "--peek", "--children"])["scope"],
             "children"
         );
+    }
+    #[test]
+    fn query_retries_across_restart_and_midflight_drop() {
+        use std::os::unix::net::UnixListener;
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let sock = dir.path().join("feed.sock");
+
+        // 1. Socket appears after a brief restart delay; connect retries until ready.
+        let sock_late = sock.clone();
+        let server = std::thread::spawn(move || {
+            sleep(Duration::from_millis(160));
+            let listener = UnixListener::bind(&sock_late).unwrap();
+            // First connection: drop mid-flight before replying (simulates restart).
+            let (mut s1, _) = listener.accept().unwrap();
+            let mut buf = String::new();
+            let _ = BufReader::new(&mut s1).read_line(&mut buf);
+            drop(s1);
+            // Second connection: reply cleanly.
+            let (mut s2, _) = listener.accept().unwrap();
+            let mut buf2 = String::new();
+            BufReader::new(&mut s2).read_line(&mut buf2).unwrap();
+            let req: Value = serde_json::from_str(&buf2).unwrap();
+            assert_eq!(req["idempotencyKey"], "retry-1");
+            writeln!(s2, r#"{{"ok":true,"post":{{"id":"f_1"}}}}"#).unwrap();
+        });
+        env::set_var("REFLEX_FEED_SOCKET", &sock);
+        env::set_var("REFLEX_FEED_WAIT_MS", "3000");
+        let r = query(&json!({"op":"post","title":"hi","idempotencyKey":"retry-1"})).unwrap();
+        assert_eq!(r["post"]["id"], "f_1");
+        server.join().unwrap();
+
+        // 2. Non-peek pop-on-read feed must not retry after bytes were sent and connection dropped.
+        let _ = std::fs::remove_file(&sock);
+        let sock_pop = sock.clone();
+        let server2 = std::thread::spawn(move || {
+            let listener = UnixListener::bind(&sock_pop).unwrap();
+            let (mut s1, _) = listener.accept().unwrap();
+            let mut buf = String::new();
+            let _ = BufReader::new(&mut s1).read_line(&mut buf);
+            drop(s1);
+        });
+        sleep(Duration::from_millis(40));
+        let err = query(&json!({"op":"feed","peek":false}));
+        assert!(err.is_err());
+        server2.join().unwrap();
+        env::remove_var("REFLEX_FEED_SOCKET");
+        env::remove_var("REFLEX_FEED_WAIT_MS");
     }
 }
