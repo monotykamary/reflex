@@ -427,6 +427,13 @@ impl Prompt {
                 .concrete;
                 clipped = a.clipped;
                 active_prompt = Some(a.active_prompt);
+            } else if let Some(alert) = agy::subagent_alert(screen) {
+                // Subagent alert cards (`ctrl+k approve · alt+j manage`) are always
+                // reviewed via the subagent's own hook; keep TUI clipped/non-actionable
+                // while pinning `active_prompt` so ticking timers do not churn prompt.id.
+                once = false;
+                clipped = true;
+                active_prompt = Some(alert.key);
             }
         }
         if s(agent, "kind") == "codex" {
@@ -465,8 +472,21 @@ impl Pane {
     // Antigravity may omit the session label from its terminal. Only carry
     // forward manual review. A missing label must never confer an approval.
     fn hook_review(&self, session: &str, prompt: &Prompt, at: u64, kind: &str) -> bool {
-        if kind != "agy" || prompt.command.is_empty() {
+        if kind != "agy" {
             return false;
+        }
+        if prompt.command.is_empty() {
+            // A subagent alert card shows a clipped banner after the subagent's
+            // hook already returned `ask`. Only retain the latest pane review
+            // when no hook is currently in flight, never an approval or keypress.
+            return prompt
+                .active_prompt
+                .as_deref()
+                .is_some_and(|k| k.starts_with("agy-subagent-alert\n"))
+                && self.running == 0
+                && self.decisions.front().is_some_and(|(_, _, when, verdict)| {
+                    verdict == "ask" && at.saturating_sub(*when) < 90_000
+                });
         }
         let file = (prompt.tool == "edit")
             .then(|| prompt.command.lines().next()?.split_once(' '))
@@ -1495,27 +1515,12 @@ mod tests {
     }
 }
 
-fn hotkey_options(rows: &[&str], pane: &str) -> Vec<Value> {
-    let Some((idx, line)) = rows.iter().enumerate().rev().take(16).find(|(_, l)| {
-        let lower = l.to_ascii_lowercase();
-        lower.contains("ctrl+k") && lower.contains("alt+j")
-    }) else {
+fn hotkey_options(screen: &str, pane: &str) -> Vec<Value> {
+    let Some(alert) = agy::subagent_alert(screen) else {
         return vec![];
     };
-    let lo = idx.saturating_sub(24);
-    let has_alert = rows[lo..idx].iter().rev().any(|l| {
-        let trimmed = l.trim_matches(|c: char| matches!(c, '│' | '┃' | '║' | ' '));
-        let lower = trimmed.to_ascii_lowercase();
-        lower.contains(" needs approval for ") || lower.contains(" has a question")
-    });
-    if !has_alert {
-        return vec![];
-    }
-    let cleaned = line
-        .trim_matches(|c: char| matches!(c, '│' | '┃' | '║' | ' '))
-        .trim();
     let mut out = Vec::new();
-    for seg in cleaned.split(['·', '•', '|']) {
+    for seg in alert.footer.split(['·', '•', '|']) {
         let seg = seg.trim();
         let Some((key, verb)) = seg.split_once(char::is_whitespace) else {
             continue;
@@ -1737,7 +1742,7 @@ pub fn menu_options(screen: &str, pane: &str) -> Vec<Value> {
             .iter()
             .any(|l| l.starts_with(['❯', '›', '>', '▶']))
     {
-        return hotkey_options(rows, pane);
+        return hotkey_options(screen, pane);
     }
     // Scope overflow and draft markers to the active menu (not collapsed
     // tool output like `(ctrl+o to expand)` in scrollback above the prompt).
@@ -1875,5 +1880,46 @@ esc to cancel           Gemini Neon · high · 1 subagent · /agents · ⚑ 1 ne
         assert_eq!(alert_opts.len(), 2);
         assert_eq!(alert_opts[0]["action"]["key"], "ctrl+k");
         assert_eq!(alert_opts[1]["action"]["key"], "alt+j");
+
+        // Clipped AGY subagent alert card (header scrolled off above top rule)
+        // still exposes ctrl+k / alt+j actions, pins prompt.id across timer ticks,
+        // stays non-actionable for TUI auto-approval, and retains a recent hook ask.
+        let clipped_subagent = "\
+────────────────────────────────────────────────────────────
+│ git commit -m \"feat: test\"
+│ git push -u origin feat/test
+│ ctrl+k approve · alt+j manage
+────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────
+  ● Agent(self: Worker)  Blocked · Bash · 15m33s
+────────────────────────────────────────────────────────────
+? for shortcuts    Gemini Neon · high · 1 subagent · ⚑ 1 needs you · alt+[ agents";
+        let clipped_opts = menu_options(clipped_subagent, "p1");
+        assert_eq!(clipped_opts.len(), 2);
+        assert_eq!(clipped_opts[0]["action"]["key"], "ctrl+k");
+        assert_eq!(clipped_opts[1]["action"]["key"], "alt+j");
+        let p1 = Prompt::parse(&json!({
+            "pane": "p1", "kind": "agy", "status": "blocked", "blockKind": "permission",
+            "seq": 42, "screen": clipped_subagent,
+        }))
+        .unwrap();
+        let p2 = Prompt::parse(&json!({
+            "pane": "p1", "kind": "agy", "status": "blocked", "blockKind": "permission",
+            "seq": 42, "screen": clipped_subagent.replace("15m33s", "15m34s"),
+        }))
+        .unwrap();
+        assert_eq!(p1.id, p2.id);
+        assert!(p1.clipped && !p1.once);
+        let mut pane = Pane::default();
+        pane.decisions
+            .push_front(("sub-1".into(), "git push -u origin feat/test".into(), 100, "ask".into()));
+        assert!(pane.hook_review("", &p1, 500, "agy"));
+        pane.running = 1;
+        assert!(!pane.hook_review("", &p1, 500, "agy"));
+        pane.running = 0;
+        pane.decisions
+            .push_front(("sub-1".into(), "echo ok".into(), 600, "approve".into()));
+        assert!(!pane.hook_review("", &p1, 700, "agy"));
     }
 }

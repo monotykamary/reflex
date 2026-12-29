@@ -42,26 +42,39 @@ fn context(req: &Value) -> Result<Value> {
         "not a local transcript"
     );
     let root = s(req, "rootSession");
+    let parent_session = s(req, "parentSession");
     let kind = s(req, "harness");
-    if kind == "agy"
-        && root != s(req, "session")
-        && (8..=128).contains(&root.len())
-        && root
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-        && file.ends_with(".system_generated/logs/transcript.jsonl")
-    {
-        let p = file
-            .ancestors()
-            .nth(4)
-            .context("bad session")?
+    let is_agy_subagent = kind == "agy"
+        && (!parent_session.is_empty() || (!root.is_empty() && root != s(req, "session")));
+    if is_agy_subagent {
+        let valid_transcript = file.ends_with(".system_generated/logs/transcript.jsonl")
+            || file.ends_with(".system_generated/logs/transcript_full.jsonl");
+        ensure!(
+            !root.is_empty()
+                && root != s(req, "session")
+                && (8..=128).contains(&root.len())
+                && root
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                && valid_transcript,
+            "unverified agy subagent root"
+        );
+        let brain = file.ancestors().nth(4).context("bad session")?;
+        let parent = brain
             .join(root)
-            .join(".system_generated/logs/transcript.jsonl");
-        if let Ok(parent) = p.canonicalize() {
-            if parent.starts_with(&h) && parent.is_file() {
-                file = parent
-            }
-        }
+            .join(".system_generated/logs/transcript.jsonl")
+            .canonicalize()
+            .or_else(|_| {
+                brain
+                    .join(root)
+                    .join(".system_generated/logs/transcript_full.jsonl")
+                    .canonicalize()
+            })?;
+        ensure!(
+            parent.starts_with(&h) && parent.is_file(),
+            "not a local root transcript"
+        );
+        file = parent;
     }
     let mut fd = fs::OpenOptions::new()
         .read(true)
@@ -234,5 +247,62 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             return Ok(());
         }
         sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agy_subagent_resolves_root_from_transcript_full() -> Result<()> {
+        let dir = env::temp_dir().join(format!("reflex-poll-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let brain = dir.join(".gemini/antigravity-cli/brain");
+        let root_logs = brain.join("root-12345678/.system_generated/logs");
+        let child_logs = brain.join("child-87654321/.system_generated/logs");
+        fs::create_dir_all(&root_logs)?;
+        fs::create_dir_all(&child_logs)?;
+        fs::write(
+            root_logs.join("transcript.jsonl"),
+            format!(
+                "{}\n",
+                json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>Push feature branch and open draft PR</USER_REQUEST>"})
+            ),
+        )?;
+        let child_full = child_logs.join("transcript_full.jsonl");
+        fs::write(
+            &child_full,
+            format!(
+                "{}\n",
+                json!({"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"subagent prompt"})
+            ),
+        )?;
+        let prev = env::var_os("HOME");
+        env::set_var("HOME", &dir);
+        let ok = context(&json!({
+            "harness": "agy",
+            "session": "child-87654321",
+            "rootSession": "root-12345678",
+            "transcriptPath": child_full.to_string_lossy(),
+        }));
+        let bad = context(&json!({
+            "harness": "agy",
+            "session": "child-87654321",
+            "parentSession": "root-12345678",
+            "transcriptPath": child_full.to_string_lossy(),
+        }));
+        match prev {
+            Some(v) => env::set_var("HOME", v),
+            None => env::remove_var("HOME"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+        let ctx = ok?;
+        assert_eq!(
+            ctx["userMessages"],
+            json!(["Push feature branch and open draft PR"])
+        );
+        assert!(bad.is_err(), "parentSession without rootSession must fail closed");
+        Ok(())
     }
 }

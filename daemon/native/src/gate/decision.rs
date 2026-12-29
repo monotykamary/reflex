@@ -450,10 +450,12 @@ async fn context(
             break;
         }
     }
-    let is_agy_subagent = kind == "agy" && !s(b, "parentSession").is_empty();
     let root_session = s(b, "rootSession");
     let raw_session = s(b, "session");
-    let session = if is_agy_subagent && !root_session.is_empty() && root_session != raw_session {
+    let has_agy_root = !root_session.is_empty() && root_session != raw_session;
+    // AGY subagent hooks may populate rootConversationId without parentConversationId.
+    let is_agy_subagent = kind == "agy" && (!s(b, "parentSession").is_empty() || has_agy_root);
+    let session = if is_agy_subagent && has_agy_root {
         root_session
     } else {
         raw_session
@@ -1115,7 +1117,6 @@ impl Gate {
         // Never infer permission from a child summary or an unverified parent.
         let rooted_child = harness == "agy"
             && agent.is_empty()
-            && !s(b, "parentSession").is_empty()
             && !s(b, "rootSession").is_empty()
             && s(b, "rootSession") != session
             && verified_agy_root

@@ -550,18 +550,26 @@ final class Asks: ObservableObject {
     nonisolated private static func findSubagentAlertBounds(
         _ rawLines: [String],
         footerIndex: Int
-    ) -> (headerIndex: Int, isQuestion: Bool, agent: String, toolLabel: String)? {
-        let lo = max(0, footerIndex - 24)
+    ) -> (headerIndex: Int, bodyStart: Int, isQuestion: Bool, agent: String, toolLabel: String)? {
+        let lo = max(0, footerIndex - 48)
         var j = footerIndex - 1
+        var topBordered: Int?
+        var hitTopOrRule = false
         while j >= lo {
             let rawT = rawLines[j].trimmingCharacters(in: .whitespaces)
-            if isRule(rawT) { break }
+            if isRule(rawT) {
+                if j <= 2 { hitTopOrRule = true }
+                break
+            }
+            if rawT.hasPrefix("│") || rawT.hasPrefix("┃") || rawT.hasPrefix("║") {
+                topBordered = j
+            }
             let bt = stripBox(rawLines[j])
             let btLower = bt.lowercased()
             if let r = btLower.range(of: " has a question") {
                 let agent = String(bt[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
                 if !agent.isEmpty {
-                    return (j, true, agent, "")
+                    return (j, j + 1, true, agent, "")
                 }
             }
             if let r = btLower.range(of: " needs approval for ") {
@@ -573,12 +581,34 @@ final class Asks: ObservableObject {
                     options: [.regularExpression, .caseInsensitive]
                 )
                 if !agent.isEmpty, !tool.isEmpty {
-                    return (j, false, agent, tool)
+                    return (j, j + 1, false, agent, tool)
                 }
             }
+            if j == 0 { hitTopOrRule = true }
             j -= 1
         }
-        return nil
+        // Clipped subagent alert card: header scrolled above the viewport/top border.
+        let footerTrim = rawLines[footerIndex].trimmingCharacters(in: .whitespaces)
+        let footerBordered = footerTrim.hasPrefix("│") || footerTrim.hasPrefix("┃") || footerTrim.hasPrefix("║")
+        let below = footerIndex + 1 < rawLines.count ? Array(rawLines[(footerIndex + 1)...]) : []
+        let hasLiveChrome = below.contains { line in
+            let low = line.lowercased()
+            return low.contains("alt+[ agents") || low.contains("needs you") || low.contains("blocked · ")
+        }
+        guard footerBordered, hitTopOrRule, hasLiveChrome, let start = topBordered else { return nil }
+        let footerLower = stripBox(rawLines[footerIndex]).lowercased()
+        let isQuestion = !footerLower.contains("ctrl+k approve")
+        var tool = "Tool"
+        for line in below {
+            if let r = line.range(of: "Blocked · ") {
+                let rest = String(line[r.upperBound...])
+                if let first = rest.components(separatedBy: " · ").first?.trimmingCharacters(in: .whitespaces), !first.isEmpty {
+                    tool = first
+                    break
+                }
+            }
+        }
+        return (start, start, isQuestion, "Subagent", tool)
     }
 
     nonisolated private static func optionsAnchor(_ rawLines: [String], item: ItemInfo?) -> (start: Int, end: Int)? {
@@ -833,8 +863,8 @@ final class Asks: ObservableObject {
         }
         var bodyLines: [String] = []
         var reasonLines: [String] = []
-        if bounds.headerIndex + 1 < footerIndex {
-            for i in (bounds.headerIndex + 1)..<footerIndex {
+        if bounds.bodyStart < footerIndex {
+            for i in bounds.bodyStart..<footerIndex {
                 let raw = stripBoxKeepIndent(rawLines[i])
                 let t = raw.trimmingCharacters(in: .whitespaces)
                 if t.isEmpty || isRule(t) { continue }

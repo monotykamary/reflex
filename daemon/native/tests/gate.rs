@@ -492,7 +492,65 @@ async fn agy_screenshot_prompt_auto_approves_even_while_working_and_spinner_tick
         "ovnfs land option-a-rust-core && git log -n 2 --oneline"
     );
 
-    // Subagent PreToolUse hook inherits verified root conversation user messages.
+    // Subagent PreToolUse hook inherits verified root conversation user messages
+    // even when AGY omits parentConversationId and populates only rootConversationId.
+    let sub_root_only = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "harness":"agy",
+                "hookEvent":"PreToolUse",
+                "tool":"run_command",
+                "pane":"t-agy",
+                "profile":"tom",
+                "session":"sess-sub",
+                "rootSession":"sess-root",
+                "command":"ovnfs land option-a-rust-core && git log -n 2 --oneline"
+            }),
+        )
+        .await?;
+    assert_eq!(sub_root_only["decision"], "allow");
+    assert_eq!(sub_root_only["subagent"], true);
+    assert_eq!(sub_root_only["hasVerifiedIntent"], true);
+    assert_eq!(sub_root_only["rootedChild"], true);
+    let sub_root_read = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "harness":"agy",
+                "hookEvent":"PreToolUse",
+                "tool":"run_command",
+                "pane":"t-agy",
+                "profile":"tom",
+                "session":"sess-sub",
+                "rootSession":"sess-root",
+                "command":"wc -l file"
+            }),
+        )
+        .await?;
+    assert_eq!(sub_root_read["rootedChild"], true);
+    assert_eq!(sub_root_read["localRead"], true);
+    // Parent-only without rootSession must fail closed and never read the child transcript.
+    let parent_only = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "harness":"agy",
+                "hookEvent":"PreToolUse",
+                "tool":"run_command",
+                "pane":"t-agy",
+                "profile":"tom",
+                "session":"sess-sub",
+                "parentSession":"sess-root",
+                "command":"wc -l file"
+            }),
+        )
+        .await?;
+    assert_eq!(parent_only["subagent"], true);
+    assert_eq!(parent_only["hasVerifiedIntent"], false);
+    assert_eq!(parent_only["rootedChild"], false);
+    assert_eq!(parent_only["localRead"], false);
+    // Subagent PreToolUse hook with both parentSession and rootSession also inherits root context.
     let sub = server
         .rpc(
             "gate.sock",

@@ -719,9 +719,15 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     for (let i = cleanLines.length - 1; i >= 0; i--) {
       const ft = stripBox(cleanLines[i]).toLowerCase()
       if (!ft.includes('ctrl+k') || !ft.includes('alt+j')) continue
-      for (let j = i - 1; j >= Math.max(0, i - 24); j--) {
+      let topBordered = -1
+      let hitTopOrRule = false
+      for (let j = i - 1; j >= Math.max(0, i - 48); j--) {
         const rawT = cleanLines[j].trim()
-        if (/^[─━═-]{12,}$/.test(rawT)) break
+        if (/^[─━═-]{12,}$/.test(rawT)) {
+          if (j <= 2) hitTopOrRule = true
+          break
+        }
+        if (/^[│┃║]/.test(rawT)) topBordered = j
         const ht = stripBox(cleanLines[j])
         if (/\b(?:needs approval for|has a question)\b/i.test(ht)) {
           const inner = []
@@ -736,6 +742,25 @@ function startReflex(ui: import('../src/main').BrowserViews) {
             .trim()
           return detail ? `${ht} — ${detail}` : ht
         }
+        if (j === 0) hitTopOrRule = true
+      }
+      const footerBordered = /^[│┃║]/.test(cleanLines[i].trim())
+      const below = cleanLines.slice(i + 1).join('\n').toLowerCase()
+      if (
+        footerBordered &&
+        hitTopOrRule &&
+        topBordered >= 0 &&
+        (below.includes('alt+[ agents') || below.includes('needs you') || below.includes('blocked · '))
+      ) {
+        const inner = []
+        for (let k = topBordered; k < i; k++) {
+          const bt = stripBox(cleanLines[k])
+          if (!bt || /^[─━═—\-_╌┄]+$/.test(bt)) continue
+          inner.push(bt.replace(/^[⏺●•]\s+/, ''))
+        }
+        const label = ft.includes('ctrl+k approve') ? 'Subagent needs approval' : 'Subagent has a question'
+        const detail = inner.join(' ').trim()
+        return detail ? `${label} — ${detail}` : label
       }
     }
     const out = []

@@ -475,38 +475,135 @@ pub(super) fn same_active_prompt(expected: &str, live: &str, pane: &str) -> bool
     )
 }
 
-pub(super) fn subagent_alert_kind(screen: &str) -> Option<&'static str> {
+pub(super) struct SubagentAlert {
+    pub kind: &'static str,
+    pub key: String,
+    pub footer: String,
+}
+
+fn strip_box(line: &str) -> &str {
+    line.trim_matches(|c: char| matches!(c, '│' | '┃' | '║' | ' '))
+        .trim()
+}
+
+fn is_bordered(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with(['│', '┃', '║']) || t.ends_with(['│', '┃', '║'])
+}
+
+fn parse_subagent_hotkeys(line: &str) -> Option<(String, String)> {
+    let cleaned = strip_box(line);
+    let mut ctrl_k = None;
+    let mut alt_j = None;
+    for seg in cleaned.split(['·', '•', '|']) {
+        let seg = seg.trim();
+        let Some((key, verb)) = seg.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let key_lower = key.trim().to_ascii_lowercase();
+        let verb = verb
+            .trim()
+            .split(" (+")
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        if verb.is_empty() {
+            continue;
+        }
+        match key_lower.as_str() {
+            "ctrl+k" => ctrl_k = Some(verb),
+            "alt+j" => alt_j = Some(verb),
+            _ => {}
+        }
+    }
+    Some((ctrl_k?, alt_j?))
+}
+
+pub(super) fn subagent_alert(screen: &str) -> Option<SubagentAlert> {
     let lines: Vec<_> = screen
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
-    let footer = lines
+    let (footer, (ctrl_k_verb, _)) = lines
         .iter()
         .enumerate()
         .rev()
         .take(16)
-        .find(|(_, l)| {
-            let lower = l.to_ascii_lowercase();
-            lower.contains("ctrl+k") && lower.contains("alt+j")
-        })
-        .map(|(i, _)| i)?;
-    let lo = footer.saturating_sub(24);
-    for line in lines[lo..footer].iter().rev() {
+        .find_map(|(i, l)| parse_subagent_hotkeys(l).map(|hk| (i, hk)))?;
+    let lo = footer.saturating_sub(48);
+    let mut header_idx = None;
+    let mut kind = None;
+    let mut top_bordered = None;
+    let mut hit_top_or_rule = false;
+    for i in (lo..footer).rev() {
+        let line = lines[i];
         if is_rule(line) {
+            // Top rule directly framing a clipped card (e.g. orange viewport border).
+            if i <= 2 {
+                hit_top_or_rule = true;
+            }
             break;
         }
-        let lower = line
-            .trim_matches(|c: char| matches!(c, '│' | '┃' | '║' | ' '))
-            .to_ascii_lowercase();
+        if is_bordered(line) {
+            top_bordered = Some(i);
+        }
+        let lower = strip_box(line).to_ascii_lowercase();
         if lower.contains(" needs approval for ") {
-            return Some("permission");
+            header_idx = Some(i);
+            kind = Some("permission");
+            break;
         }
         if lower.contains(" has a question") {
-            return Some("question");
+            header_idx = Some(i);
+            kind = Some("question");
+            break;
+        }
+        if i == 0 {
+            hit_top_or_rule = true;
         }
     }
-    None
+    // When a long subagent command scrolls the card header off the top of the
+    // viewport, confirm we have a live bordered card + AGY subagent chrome below
+    // so prose or examples in scrollback can never match.
+    let (start, kind) = match (header_idx, kind) {
+        (Some(idx), Some(k)) => (idx, k),
+        _ => {
+            let has_live_chrome = lines[footer + 1..].iter().any(|l| {
+                let lower = l.to_ascii_lowercase();
+                lower.contains("alt+[ agents")
+                    || lower.contains("needs you")
+                    || lower.contains("blocked · ")
+            });
+            let clipped_kind = if ctrl_k_verb == "approve" {
+                Some("permission")
+            } else if matches!(ctrl_k_verb.as_str(), "answer" | "reply" | "respond" | "view") {
+                Some("question")
+            } else {
+                None
+            };
+            if is_bordered(lines[footer]) && hit_top_or_rule && has_live_chrome {
+                (top_bordered?, clipped_kind?)
+            } else {
+                return None;
+            }
+        }
+    };
+    let mut key = String::from("agy-subagent-alert\n");
+    for line in &lines[start..=footer] {
+        key.push_str(strip_box(line));
+        key.push('\n');
+    }
+    Some(SubagentAlert {
+        kind,
+        key,
+        footer: strip_box(lines[footer]).to_owned(),
+    })
+}
+
+pub(super) fn subagent_alert_kind(screen: &str) -> Option<&'static str> {
+    subagent_alert(screen).map(|a| a.kind)
 }
 
 // Strict live-modal check used to promote a working agy pane to blocked.
@@ -781,5 +878,42 @@ Run this command?
 > 1. Yes, run command
   2. No, cancel";
         assert!(!focused_permission(prose, "p1"));
+    }
+
+    #[test]
+    fn clipped_subagent_alert_card_is_recognized_and_stable() {
+        let clipped = "\
+────────────────────────────────────────────────────────────────────────────
+│ git diff --cached --full-index --binary > \"$RUN_DIR/api-v2.patch\"
+│ git commit -m \"feat(profile): add opt-in visibility\"
+│ git push -u origin feat/linkme-3160-public-add-to-contacts
+│
+│ ctrl+k approve · alt+j manage
+────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────
+  ● Agent(self: LINKME-3160 Engineer)  Blocked · Bash · 15m33s
+────────────────────────────────────────────────────────────────────────────
+? for shortcuts          Gemini Neon · high · 1 subagent · /agents · ⚑ 1 needs you · alt+[ agents";
+        assert_eq!(subagent_alert_kind(clipped), Some("permission"));
+        assert!(focused_permission(clipped, "p1"));
+        assert!(!focused_question(clipped, "p1"));
+        let a1 = subagent_alert(clipped).unwrap();
+        let ticked = clipped.replace("15m33s", "15m34s");
+        let a2 = subagent_alert(&ticked).unwrap();
+        assert_eq!(a1.key, a2.key, "timer tick must not change alert key");
+
+        let clipped_q = clipped.replace("ctrl+k approve · alt+j manage", "ctrl+k answer · alt+j manage");
+        assert_eq!(subagent_alert_kind(&clipped_q), Some("question"));
+        assert!(focused_question(&clipped_q, "p1"));
+        assert!(!focused_permission(&clipped_q, "p1"));
+
+        // Prose mentioning ctrl+k/alt+j in normal output without top-clipped bordered card must not trigger.
+        let scrollback_prose = "\
+Some output above
+────────────────────────────────────────────────────────────────────────────
+│ ctrl+k approve · alt+j manage
+? for shortcuts          Gemini Neon · high · 1 subagent · /agents · ⚑ 1 needs you · alt+[ agents";
+        assert_eq!(subagent_alert_kind(scrollback_prose), None);
     }
 }
