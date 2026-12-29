@@ -1235,7 +1235,7 @@ final class Onboarding: ObservableObject {
             case .gcp: return "gcloud components update --quiet"
             case .boat: return "boat self-update"
             case .instabox: return "instabox update"
-            case .voxl: return "cargo install voxl-server --locked"
+            case .voxl: return "cargo install voxl-server --locked --force"
             }
         }
         /// Where its installer comes from, in a word.

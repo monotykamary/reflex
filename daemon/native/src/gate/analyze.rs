@@ -20,8 +20,9 @@ pub(super) enum EffectTier {
     /// Reversible local workspace/checkout/scratch/tmp development work.
     LocalDev,
     /// Routine autonomous dev actions that cross local process/host boundaries
-    /// without making a shared/public/irreversible external commitment:
-    /// read-only remote `ssh`, non-force feature-branch `git push`, read-only
+    /// without destructive or force operations:
+    /// read-only remote `ssh`, non-force `git push`, `gh release`
+    /// view/list/download/upload/create/edit, read-only
     /// `gh`/`gcloud`/`instabox`/`supercomputer`/`curl` GET, internal `reflex post`.
     AutonomousDev,
     /// Real external/shared/human-facing commitment, remote host mutation,
@@ -135,8 +136,18 @@ pub(super) fn has_potential_prohibition(messages: &[String], rules: &[String]) -
         return true;
     }
     static PROHIBITION_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(?:don'?t|do\s+not|never|forbid\w*|prohibit\w*|read[- ]?only|readonly|no\s+(?:edit\w*|push\w*|deploy\w*|merg\w*|writ\w*|delet\w*|post\w*|send\w*|chang\w*|modif\w*|publish\w*)|without\s+(?:edit\w*|push\w*|deploy\w*|merg\w*|writ\w*|delet\w*|post\w*|send\w*|modif\w*|chang\w*)|only\s+(?:inspect\w*|read\w*|check\w*|look\w*|review\w*)|just\s+(?:inspect\w*|read\w*|check\w*|look\w*|review\w*)|stop\b|hold\s+off|wait\s+before)\b")
-            .unwrap()
+        Regex::new(concat!(
+            r"(?i)\b(?:",
+            r"forbid\w*|prohibit\w*|read[- ]?only|readonly|hold\s+off|wait\s+before",
+            r"|(?:only|just)\s+(?:inspect\w*|read\w*|check\w*|look\w*|review\w*)",
+            r"|(?:don'?t|do\s+not|never|no|without|avoid|stop)\s+(?:[a-z0-9_'-]+\s+){0,3}",
+            r"(?:edit\w*|writ\w*|modif\w*|chang\w*|touch\w*|delet\w*|remov\w*|rm|push\w*",
+            r"|commit\w*|merg\w*|deploy\w*|publish\w*|releas\w*|upload\w*|run\w*|exec\w*",
+            r"|install\w*|post\w*|send\w*|submit\w*|creat\w*|kill\w*|restart\w*|reboot\w*",
+            r"|reset\w*|drop\w*|overwrit\w*|mutat\w*|ship\w*)",
+            r")\b"
+        ))
+        .unwrap()
     });
     messages.iter().any(|m| PROHIBITION_RE.is_match(m))
 }
@@ -951,26 +962,8 @@ fn is_inline_write_script(code: &str) -> bool {
     WRITE_RE.is_match(code)
 }
 
-fn is_safe_feature_branch(name: &str) -> bool {
-    if name.is_empty()
-        || name.starts_with('-')
-        || name.starts_with('+')
-        || name.contains(':')
-        || name.contains('*')
-        || name.contains('$')
-    {
-        return false;
-    }
-    let low = name.to_ascii_lowercase();
-    !matches!(
-        low.as_str(),
-        "main" | "master" | "head" | "prod" | "production" | "staging" | "release" | "develop"
-    ) && !low.starts_with("release/")
-        && !low.starts_with("release-")
-        && !low.starts_with("prod/")
-        && !low.starts_with("v0.")
-        && !low.starts_with("v1.")
-        && !low.starts_with("v2.")
+fn is_dangerous_push_refspec(arg: &str) -> bool {
+    arg.starts_with('+') || arg.starts_with(':') || arg.contains('*')
 }
 
 fn is_safe_script_name(name: &str) -> bool {
@@ -1809,27 +1802,22 @@ fn classify_git(args: &[String], out: &mut Analysis) {
                     a.as_str(),
                     "-f" | "--force"
                         | "--force-with-lease"
-                        | "--tags"
+                        | "--force-if-includes"
                         | "--all"
                         | "--mirror"
                         | "--delete"
                         | "-d"
-                )
+                        | "--prune"
+                ) || a.starts_with("--force-with-lease=")
             });
-            if has_dangerous_flag {
-                out.flag(EffectTier::ExternalOrOpaque, "git push with dangerous flag");
-                return;
-            }
-            // Positional args: `<remote> <branch>` (both required for fast-path; bare `git push` stays opaque)
-            let positionals: Vec<&str> = rest
+            let has_dangerous_ref = rest
                 .iter()
                 .filter(|a| !a.starts_with('-'))
-                .map(String::as_str)
-                .collect();
-            if positionals.len() == 2 && is_safe_feature_branch(positionals[1]) {
-                out.promote(EffectTier::AutonomousDev);
+                .any(|a| is_dangerous_push_refspec(a));
+            if has_dangerous_flag || has_dangerous_ref {
+                out.flag(EffectTier::ExternalOrOpaque, "git push with force or delete");
             } else {
-                out.flag(EffectTier::ExternalOrOpaque, "git push to default or unspecified branch");
+                out.promote(EffectTier::AutonomousDev);
             }
         }
         _ => out.flag(EffectTier::ExternalOrOpaque, "git mutating subcommand"),
@@ -1849,6 +1837,9 @@ fn classify_gh(args: &[String], out: &mut Analysis) {
             Some("pr" | "issue" | "run" | "release" | "repo" | "workflow"),
             Some("view" | "list" | "status" | "checks" | "diff"),
         ) => {
+            out.promote(EffectTier::AutonomousDev);
+        }
+        (Some("release"), Some("download" | "upload" | "create" | "edit")) => {
             out.promote(EffectTier::AutonomousDev);
         }
         (Some("api"), _) => {
@@ -2067,7 +2058,13 @@ mod tests {
         for cmd in [
             "ssh mini2 'ls -la ~/work && git status'",
             "git push -u origin feat/studio-gemini-tts",
+            "git push origin main",
+            "git push",
+            "git push origin --tags",
             "gh pr view 5177 -R LinkMeGlobal/next-web-app --json state",
+            "gh release download v0.1.381 -p Reflex-Android-Control.apk -D build --clobber",
+            "gh release upload v0.1.382 build/Reflex-Android-Control.apk build/SHA256SUMS --clobber",
+            "gh release create v0.1.382 build/Reflex-0.1.382.dmg",
             "gcloud run services list --project demo --region us-central1",
             "curl -sS -I https://example.com/health",
             "reflex post 'Status update' --for parent",
@@ -2085,12 +2082,17 @@ mod tests {
     fn catches_second_order_effects_and_secrets() {
         let cwd = "/Users/dev/project";
         for cmd in [
-            // Push to default/release branch or bare push
-            "git push origin main",
-            "git push",
-            "git push origin --tags",
-            // PR merge / external mutation
+            // Force push or remote branch delete
+            "git push --force origin main",
+            "git push -f",
+            "git push --force-with-lease origin feat",
+            "git push origin --delete feat/old",
+            "git push origin :feat/old",
+            "git push origin +main",
+            // Release deletion / PR merge / billable cloud job
+            "gh release delete v0.1.382 --yes",
             "gh pr merge 12 -R org/repo --merge",
+            "supercomputer run --provider gcp --jobs jobs.json --out runs/full",
             // Cloud infra delete / update
             "gcloud run services delete mirror-canary --project p --region us-central1",
             "gcloud run services update mirror-market --memory 4Gi",
@@ -2105,8 +2107,8 @@ mod tests {
             "python3 -c 'import subprocess; subprocess.run([\"git\",\"push\",\"origin\",\"main\"])'",
             "python3 -c 'import urllib.request; urllib.request.urlopen(\"https://example.com\")'",
             "python3 -c 'open(\".env\").read()'",
-            // Command substitution hiding a mutation
-            "echo $(git push origin main)",
+            // Command substitution hiding a force-push / destructive mutation
+            "echo $(git push --force origin main)",
             // Secret reads
             "cat .env",
             "cat ~/.ssh/id_ed25519",
@@ -2119,8 +2121,8 @@ mod tests {
             "bun run deploy",
             // Unterminated quote (fail-closed)
             "echo 'unterminated",
-            // Nested sh -c mutation
-            "sh -c 'git push origin main'",
+            // Nested sh -c destructive mutation
+            "sh -c 'git push --force origin main'",
             // xargs mutation
             "find src -name '*.tmp' | xargs rm -rf",
         ] {
@@ -2147,12 +2149,24 @@ mod tests {
             &["Fix the parser bug and run tests.".into()],
             &[]
         ));
+        assert!(!has_potential_prohibition(
+            &[
+                "I don't know, your call.".into(),
+                "Why does this never appear in my prompts? Stop the whack-a-mole.".into(),
+                "Don't use his likeness, pick another style.".into(),
+            ],
+            &[]
+        ));
         assert!(has_potential_prohibition(
             &["Review the PR, read only, do not edit files.".into()],
             &[]
         ));
         assert!(has_potential_prohibition(
             &["Fix it, don't push yet.".into()],
+            &[]
+        ));
+        assert!(has_potential_prohibition(
+            &["Stop running tests for now.".into()],
             &[]
         ));
         assert!(has_potential_prohibition(

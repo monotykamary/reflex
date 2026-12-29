@@ -2285,8 +2285,9 @@ private struct LivePromptReelCard: View {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(item.options) { opt in
                                 let c = choice(opt)
+                                let hasSubtext = (c.detail?.isEmpty == false) || c.preview
                                 Button { answer(opt.key) } label: {
-                                    HStack(alignment: .top, spacing: 9) {
+                                    HStack(alignment: hasSubtext ? .top : .center, spacing: 9) {
                                         Text(opt.key)
                                             .font(.system(size: 11, weight: .bold, design: .monospaced))
                                             .foregroundStyle(Tone.blocked)
@@ -2298,6 +2299,7 @@ private struct LivePromptReelCard: View {
                                                 .font(.system(size: 12.5, weight: .semibold))
                                                 .foregroundStyle(.primary)
                                                 .multilineTextAlignment(.leading)
+                                                .frame(minHeight: hasSubtext ? 22 : nil, alignment: .leading)
                                                 .fixedSize(horizontal: false, vertical: true)
                                             if let detail = c.detail, !detail.isEmpty {
                                                 Text(detail)

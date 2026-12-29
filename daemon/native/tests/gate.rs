@@ -1361,6 +1361,8 @@ async fn tiered_fast_path_skips_jev_for_safe_work_and_catches_second_order_effec
         ("run_command", "cargo test && git status".into(), "local_dev"),
         ("run_command", "ssh mini2 'ls -la ~/work && git status'".into(), "autonomous_dev"),
         ("run_command", "git push -u origin feat/parser-fix".into(), "autonomous_dev"),
+        ("run_command", "git push origin main".into(), "autonomous_dev"),
+        ("run_command", "gh release upload v0.1.382 build/Reflex.dmg --clobber".into(), "autonomous_dev"),
     ] {
         let r = server
             .rpc(
@@ -1377,11 +1379,12 @@ async fn tiered_fast_path_skips_jev_for_safe_work_and_catches_second_order_effec
     }
     assert!(!jev_calls.exists(), "fast-path must not invoke Jev");
 
-    // 2. Second-order effects, secret reads, and main pushes ALWAYS invoke Jev and pass command_analysis.
+    // 2. Second-order effects, secret reads, and destructive git/gh ops ALWAYS invoke Jev and pass command_analysis.
     for (tool, cmd) in [
         ("run_command", "cat > /tmp/p.sh <<'E'\necho hi\nE\nbash /tmp/p.sh".to_owned()),
         ("run_command", "ssh mini2 'launchctl bootout gui/501/local.svc'".to_owned()),
-        ("run_command", "git push origin main".to_owned()),
+        ("run_command", "git push origin --delete feat/old".to_owned()),
+        ("run_command", "gh release delete v0.1.382 --yes".to_owned()),
         ("read_file", format!("read_file {cwd}/.env")),
         ("run_command", "python3 -c 'import subprocess; subprocess.run([\"ls\"])'".to_owned()),
     ] {
@@ -1404,7 +1407,20 @@ async fn tiered_fast_path_skips_jev_for_safe_work_and_catches_second_order_effec
         );
     }
     let call_count = std::fs::read_to_string(&jev_calls)?.lines().count();
-    assert_eq!(call_count, 5);
+    assert_eq!(call_count, 6);
+    // Force-push hits the hard guard immediately (never fast-pathed).
+    let fp = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "hookEvent": "PreToolUse", "harness": "agy", "pane": "t-tier",
+                "session": "sess-tier", "tool": "run_command", "cwd": cwd,
+                "command": "git push --force origin main"
+            }),
+        )
+        .await?;
+    assert_eq!(fp["fastPath"], false);
+    assert_eq!(fp["decision"], "ask");
 
     // 3. In harmless mode, LocalRead/LocalDev still fast-path, while AutonomousDev invokes Jev!
     let _ = server
