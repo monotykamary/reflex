@@ -1,7 +1,7 @@
 import {init, step} from '../src/echo-continuation.generated'
 
 // Reflex Optimistic Typing — non-destructive cell-grid predictive echo for
-// high-latency terminals (remote Macs, Instabox/Boat cloud sandboxes, and
+// high-latency terminals (remote Macs, Google Cloud/Boat/Instabox cloud sandboxes, and
 // phones over Tailscale/cellular).
 //
 // Why a cell-grid overlay instead of mutating the VT100 byte stream:

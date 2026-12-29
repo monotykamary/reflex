@@ -1,12 +1,14 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+pub(super) fn template_file_for(service: &str) -> PathBuf {
+    let filename = Provider::parse(service)
+        .unwrap_or(Provider::Gcp)
+        .template_filename();
+    dir().join(filename)
+}
 pub(super) fn template_file() -> PathBuf {
-    dir().join(if provider() == "instabox" {
-        "template-instabox.json"
-    } else {
-        "template.json"
-    })
+    template_file_for(&provider())
 }
 fn strip(v: &mut Value) {
     static VOLATILE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
@@ -48,7 +50,10 @@ fn save(value: &Value) -> Result<()> {
 }
 pub(super) fn template(mut a: &[String]) -> Result<()> {
     if arg(a, 0) == "--provider" {
-        ensure!(matches!(arg(a, 1), "instabox" | "boat"), "unknown provider");
+        ensure!(
+            Provider::parse(arg(a, 1)).is_some(),
+            "unknown provider (expected gcp, boat or instabox)"
+        );
         env::set_var("REFLEX_PROVIDER", &a[1]);
         a = &a[2..];
     }
@@ -129,36 +134,74 @@ pub(super) fn snapshot(a: &[String]) -> Result<()> {
     let rec =
         fs::read_to_string(dir().join("machines").join(m)).context("not a managed sandbox")?;
     let id = rec.lines().next().context("empty machine record")?;
-    let ib = id.starts_with("m_");
-    env::set_var("REFLEX_PROVIDER", if ib { "instabox" } else { "boat" });
+    let prov_name = machine::id_provider(id);
+    let prov = Provider::parse(prov_name).context("unknown sandbox provider")?;
+    env::set_var("REFLEX_PROVIDER", prov.as_str());
     machine::clean_identity(m).context("Cannot verify sandbox is free of credentials, Link and Tailscale identity. Build a fresh template with machine new --no-link")?;
     let now = chrono::Utc::now();
     let mut name = env::var("REFLEX_TEMPLATE").unwrap_or_else(|_| "reflex-template".into());
     let old = fs::read(template_file())
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    if ib {
-        name.push_str(&now.format("-%Y%m%d-%H%M%S").to_string())
+    if matches!(prov, Provider::Gcp | Provider::Instabox) {
+        name.push_str(&now.format("-%Y%m%d-%H%M%S").to_string());
     }
-    let t = json!({"snapshot":name,"sandbox":id,"at":now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),"hashes":hashes,"manifest":manifest,"hashing":2});
+    if prov == Provider::Gcp {
+        name = machine::gcp::sanitize_instance_name(&name);
+    }
+    let gcp_meta = if prov == Provider::Gcp {
+        Some(machine::gcp::meta_for(Some(m), id)?)
+    } else {
+        None
+    };
+    let mut t = json!({"snapshot":name,"sandbox":id,"at":now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),"hashes":hashes,"manifest":manifest,"hashing":2});
+    if let Some(meta) = &gcp_meta {
+        t["project"] = meta.project.clone().into();
+        t["zone"] = meta.zone.clone().into();
+    }
     rsh_input(
         m,
         r#"mkdir -p "$HOME/.reflex" && cat > "$HOME/.reflex/template.json""#,
         t.to_string().as_bytes(),
     )?;
-    if ib {
-        output(Command::new("instabox").args(["snapshot", "save", id, "--name", &name]))?;
-    } else {
-        output(Command::new("boat").args(["snapshot", "--no-update", id, &name]))?;
+    match prov {
+        Provider::Gcp => {
+            let meta = gcp_meta.as_ref().unwrap();
+            machine::gcp::create_image(id, meta, &name)?;
+        }
+        Provider::Boat => {
+            output(Command::new("boat").args(["snapshot", "--no-update", id, &name]))?;
+        }
+        Provider::Instabox => {
+            output(Command::new("instabox").args(["snapshot", "save", id, "--name", &name]))?;
+        }
     }
     save(&t)?;
     if let Some(prev) = old
         .as_ref()
         .and_then(|v| v["snapshot"].as_str())
-        .filter(|p| ib && !p.is_empty() && *p != name)
+        .filter(|p| !p.is_empty() && *p != name)
     {
-        if output(Command::new("instabox").args(["snapshot", "rm", "--yes", prev])).is_err() {
-            eprintln!("the old template {prev} is still there")
+        match prov {
+            Provider::Gcp => {
+                let prev_project = old
+                    .as_ref()
+                    .and_then(|v| v["project"].as_str())
+                    .map(str::to_owned)
+                    .or_else(|| gcp_meta.as_ref().map(|m| m.project.clone()));
+                if let Some(proj) = prev_project {
+                    if machine::gcp::delete_image(&proj, prev).is_err() {
+                        eprintln!("the old template image {prev} is still there")
+                    }
+                }
+            }
+            Provider::Instabox => {
+                if output(Command::new("instabox").args(["snapshot", "rm", "--yes", prev])).is_err()
+                {
+                    eprintln!("the old template {prev} is still there")
+                }
+            }
+            Provider::Boat => {}
         }
     }
     println!("{name}");

@@ -528,7 +528,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   function effectiveDefaultMachineScope() {
     const m = serverConfig.defaultMachine || ''
-    return m && m !== 'boat' && m !== 'instabox' ? m : ''
+    return m && m !== 'gcp' && m !== 'boat' && m !== 'instabox' ? m : ''
   }
 
   function pathMachine(p) {
@@ -647,7 +647,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const dflt = effectiveDefaultMachineScope()
     const add = (raw) => {
       const m = String(raw || '').trim()
-      if (!m || m === '.' || m === 'this-mac' || m === 'local' || m === 'boat' || m === 'instabox') return
+      if (!m || m === '.' || m === 'this-mac' || m === 'local' || m === 'gcp' || m === 'boat' || m === 'instabox') return
       if (seenM.has(m)) return
       seenM.add(m)
       if (m !== dflt) rest.push(m)

@@ -15,6 +15,7 @@ struct MachineAgent: Codable, Hashable {
 
 struct MachineSample: Codable, Hashable {
     var name: String
+    var gcp: Bool
     var instabox: Bool
     var owner: Bool
     var ownerAround: Bool
@@ -42,6 +43,7 @@ struct MachineEffect: Codable, Hashable {
 }
 
 enum MachineTiming {
+    static let gcpIdle = 900
     static let boatIdle = 3600
     static let instaboxIdle = 900
     static let laneIdle = 600

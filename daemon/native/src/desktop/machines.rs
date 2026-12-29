@@ -26,7 +26,29 @@ pub(super) fn normalize(id: &str) -> &str {
         s => s,
     }
 }
+fn gcp_target(raw: &str) -> Option<(String, String, String, bool)> {
+    static GCP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:^| )(?:/[\w./-]+/)?gcloud compute ssh ([a-z][a-z0-9-]{0,62}) --project=([A-Za-z0-9_.:-]+) --zone=([a-z0-9-]+)((?: --tunnel-through-iap)?) --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command$").unwrap()
+    });
+    let wrapped = raw.contains(" reflex-stream ");
+    let c = GCP.captures(raw)?;
+    if !wrapped && c.get(0)?.start() != 0 {
+        return None;
+    }
+    Some((
+        c[1].to_owned(),
+        c[2].to_owned(),
+        c[3].to_owned(),
+        !c[4].is_empty(),
+    ))
+}
 fn target(raw: &str) -> Option<String> {
+    if let Some((inst, proj, zone, iap)) = gcp_target(raw) {
+        let iap_flag = if iap { " --tunnel-through-iap" } else { "" };
+        return Some(format!(
+            "gcloud compute ssh {inst} --project={proj} --zone={zone}{iap_flag} --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command"
+        ));
+    }
     static BOX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?:^| )(?:/[\w./-]+/)?instabox ssh ([A-Za-z0-9_][A-Za-z0-9_.-]*)(?: --)?$")
             .unwrap()
@@ -70,11 +92,19 @@ pub(super) async fn discover(app: &Shared) -> Vec<Value> {
             let Some(t) = target(if raw.is_empty() { h } else { raw }) else {
                 continue;
             };
-            let boxed = t.starts_with("instabox ");
+            let gcp_vm = t.starts_with("gcloud ");
+            let boxed = gcp_vm || t.starts_with("instabox ");
             if !boxed && (m["temporary"] == true || id.starts_with("lane-")) {
                 continue;
             }
-            out.push(json!({"id":id,"name":id,"target":t,"host":if h.is_empty(){&t}else{h},"local":false,"online":m["state"]=="connected","os":if boxed{"linux"}else{"macos"},"model":if boxed{"Instabox"}else{"Mac"}}))
+            let model = if gcp_vm {
+                "Google Cloud"
+            } else if boxed {
+                "Instabox"
+            } else {
+                "Mac"
+            };
+            out.push(json!({"id":id,"name":id,"target":t,"host":if h.is_empty(){&t}else{h},"local":false,"online":m["state"]=="connected","os":if boxed{"linux"}else{"macos"},"model":model}))
         }
     }
     *MACHINES.write().unwrap() = out.clone();
@@ -112,6 +142,44 @@ pub(super) fn ssh(
 ) -> Result<Command> {
     let t = text(m, "target");
     ensure!(target(t).as_deref() == Some(t), "Invalid SSH target");
+    if let Some((inst, proj, zone, iap)) = gcp_target(t) {
+        let mut c = Command::new(binary(&cfg.home, "gcloud").context("gcloud CLI missing")?);
+        c.args([
+            "compute",
+            "ssh",
+            &inst,
+            &format!("--project={proj}"),
+            &format!("--zone={zone}"),
+            "--quiet",
+        ]);
+        if iap {
+            c.arg("--tunnel-through-iap");
+        }
+        c.args([
+            "--ssh-flag=-T",
+            "--ssh-flag=-oBatchMode=yes",
+            "--ssh-flag=-oConnectTimeout=12",
+            "--ssh-flag=-oControlMaster=no",
+            "--ssh-flag=-oControlPath=none",
+        ]);
+        if let Some((local, remote)) = forward {
+            c.args([
+                "--ssh-flag=-oExitOnForwardFailure=yes",
+                "--ssh-flag=-oServerAliveInterval=15",
+                "--ssh-flag=-oServerAliveCountMax=3",
+                &format!("--ssh-flag=-L127.0.0.1:{local}:127.0.0.1:{remote}"),
+            ]);
+        }
+        if let Some(s) = script {
+            c.args(["--command", s]);
+        } else {
+            c.arg("--ssh-flag=-N");
+        }
+        c.kill_on_drop(true)
+            .env_remove("REFLEX_TOKEN")
+            .stderr(Stdio::null());
+        return Ok(c);
+    }
     let bx = t
         .strip_prefix("instabox ssh ")
         .and_then(|s| s.strip_suffix(" --"));
@@ -240,6 +308,10 @@ pub(super) async fn direct(cfg: &Config, m: &Value) -> Option<(String, String)> 
 #[test]
 fn safe_targets() {
     assert_eq!(
+        target("/opt/homebrew/bin/gcloud compute ssh gcp-demo --project=my-proj --zone=us-central1-a --tunnel-through-iap --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command").as_deref(),
+        Some("gcloud compute ssh gcp-demo --project=my-proj --zone=us-central1-a --tunnel-through-iap --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command")
+    );
+    assert_eq!(
         target("/opt/bin/instabox ssh workbench --").as_deref(),
         Some("instabox ssh workbench --")
     );
@@ -248,6 +320,7 @@ fn safe_targets() {
         "-J",
         "x;id",
         "user@-o",
+        "gcloud compute ssh -V --project=a --zone=b --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command",
         "instabox ssh -V --",
         "../a",
         "abc ssh foobar",

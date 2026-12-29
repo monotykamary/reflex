@@ -1599,12 +1599,13 @@ struct AgentPopout: View {
                             // (An instabox box Reflex paused keeps its programs: Resume
                             // carries on, nothing starts again.)
                             let lost = lifetime.downWhy[machine] == "error"
-                            let svc = Sandbox.of(machine) ?? .boat
+                            let svc = Sandbox.of(machine) ?? .gcp
                             let paused = svc == .instabox && !lost
                             let isResuming = lifetime.resuming.contains(machine)
                             Text(isResuming ? "Resuming \(machine)…" : lost ? "\(machine) stopped answering" : paused ? "\(machine) paused" : "\(machine) stopped").font(Type.title)
-                            Text(lost ? "\(svc.rawValue) lost the machine it runs on. Its disk is kept; Resume starts it again with \(agent?.kind ?? "this session") where it was."
+                            Text(lost ? "\(svc.title) lost the machine it runs on. Its disk is kept; Resume starts it again with \(agent?.kind ?? "this session") where it was."
                                       : paused ? "Reflex pauses an instabox box after \(BoatLifetime.idleLabel(for: machine)) idle. Its programs are kept as they were; Resume carries on with \(agent?.kind ?? "this session") where it left off."
+                                      : svc == .gcp ? "Reflex stops a Google Cloud VM after \(BoatLifetime.idleLabel(for: machine)) idle. Its disk is kept; Resume starts it again with \(agent?.kind ?? "this session") where it was."
                                       : "boat stops a machine after an hour idle. Its disk is kept for 14 days; Resume starts it again with \(agent?.kind ?? "this session") where it was.")
                                 .font(.system(size: 12)).foregroundStyle(Ink.dim).multilineTextAlignment(.center).frame(maxWidth: 360)
                             if let why = lifetime.problem[machine] {
@@ -1758,17 +1759,19 @@ struct SandboxPauseButton: View {
     @State private var armed = false
     @State private var disarm: Task<Void, Never>?
 
-    /// boat has no pause: its sandboxes only stop (disk kept).
-    private var stops: Bool { Sandbox.of(machine) == .boat }
+    /// Google Cloud and boat stop (disk kept); instabox pauses (memory kept).
+    private var stops: Bool { Sandbox.of(machine) != .instabox }
     private var word: String { stops ? "Stop" : "Pause" }
     private var shown: Bool {
         guard let svc = Sandbox.of(machine) else { return false }
-        return (svc == .instabox || Boat.made(machine) || CoreMachines.sharedByReflex(machine))
+        return (svc == .gcp || svc == .instabox || Boat.made(machine) || CoreMachines.sharedByReflex(machine))
             && !lifetime.isDown(machine) && !lifetime.resuming.contains(machine)
     }
     private var help: String {
         if armed { return "Click again to \(word.lowercased()) \(machine)" }
-        let what = stops ? "Its programs end and its disk is kept for 14 days; Resume starts its sessions again."
+        let svc = Sandbox.of(machine)
+        let what = svc == .gcp ? "Its programs end and its boot disk is kept; Resume starts its sessions again."
+            : stops ? "Its programs end and its disk is kept for 14 days; Resume starts its sessions again."
             : "Its programs and memory are kept and only its disk costs; Resume carries on in seconds."
         let n = store.state.agents.filter { $0.machine == machine }.count
         let sessions = n <= 1 ? "" : " Its \(n) sessions \(stops ? "stop" : "pause") with it."

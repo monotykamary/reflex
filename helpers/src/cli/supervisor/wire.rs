@@ -5,7 +5,7 @@ wire! {
     MachineSession { kind:String, cwd:String, session:String, profile:Option<String>, }
     MachineAgent { pane:String, status:String, run:MachineSession, }
     MachineSample {
-        name:String, instabox:bool, owner:bool, ownerAround:bool, state:String,
+        name:String, gcp:bool, instabox:bool, owner:bool, ownerAround:bool, state:String,
         panes:Vec<String>, agents:Vec<MachineAgent>, resumeArgs:Vec<String>,
     }
     MachineInput {

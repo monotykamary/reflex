@@ -1,27 +1,29 @@
 use super::*;
 gdp_fun! {
  pub fn Lifecycle {
-   inputs { instabox:Bool, expired:Bool, reachable:Bool, pause:Bool, off:Bool, stop_failed:Bool, forced:Bool }
+   inputs { can_suspend:Bool, local_expiry:Bool, boat:Bool, expired:Bool, reachable:Bool, pause:Bool, off:Bool, stop_failed:Bool, forced:Bool }
    returns {
-    suspend:bool = instabox && !off && (pause || (expired && reachable)),
-    stop:bool = off || (!instabox && pause),
-    force:bool = !instabox && stop_failed && !forced
+    suspend:bool = can_suspend && !off && (pause || (expired && reachable)),
+    stop:bool = off || (!can_suspend && pause) || (!can_suspend && local_expiry && !off && expired && reachable),
+    force:bool = boat && stop_failed && !forced
    }
-   law memory("A pause retains an Instabox session"){(instabox && pause && !off) => out.suspend}
-   law unavailable("No automatic suspend without a live clock"){(!reachable && !pause) => !out.suspend}
-   law snapshot("A forced stop requires a failed snapshot and is never retried"){out.force => (stop_failed && !forced && !instabox)}
+   law memory("A pause retains an Instabox session"){(can_suspend && pause && !off) => out.suspend}
+   law unavailable("No automatic power transition without a live clock"){(!reachable && !pause && !off) => (!out.suspend && !out.stop)}
+   law snapshot("A forced stop requires a failed boat snapshot and is never retried"){out.force => (stop_failed && !forced && boat)}
    law exclusive("A single power transition"){out.stop => !out.suspend}
  }
 }
 fn transition(
-    ib: bool,
+    p: Provider,
     action: &str,
     clock: Option<bool>,
     failed: bool,
     forced: bool,
 ) -> LifecycleOutput {
     Lifecycle::run(&LifecycleInput {
-        instabox: ib,
+        can_suspend: p == Provider::Instabox,
+        local_expiry: matches!(p, Provider::Gcp | Provider::Instabox),
+        boat: p == Provider::Boat,
         expired: clock == Some(true),
         reachable: clock.is_some(),
         pause: action == "pause",
@@ -38,40 +40,65 @@ fn provider_cmd(ib: bool, op: &str, id: &str, extra: &[&str]) -> Command {
     }
     c
 }
-fn power(ib: bool, op: &str, id: &str, extra: &[&str]) -> Result<()> {
-    ensure!(
-        quiet(&mut provider_cmd(ib, op, id, extra)),
-        "{} {op} {id} failed",
-        if ib { "instabox" } else { "boat" }
-    );
-    Ok(())
-}
-fn info(ib: bool, id: &str) -> Result<Value> {
-    let mut c = provider_cmd(ib, if ib { "get" } else { "info" }, id, &[]);
-    if ib {
-        c.arg("--json");
+fn power(p: Provider, name: Option<&str>, op: &str, id: &str, extra: &[&str]) -> Result<()> {
+    match p {
+        Provider::Gcp => {
+            let meta = gcp::meta_for(name, id)?;
+            gcp::power(op, id, &meta)
+        }
+        Provider::Boat => {
+            ensure!(
+                quiet(&mut provider_cmd(false, op, id, extra)),
+                "boat {op} {id} failed"
+            );
+            Ok(())
+        }
+        Provider::Instabox => {
+            ensure!(
+                quiet(&mut provider_cmd(true, op, id, extra)),
+                "instabox {op} {id} failed"
+            );
+            Ok(())
+        }
     }
-    Ok(serde_json::from_str(&raw(&mut c)?)?)
 }
-fn normalize(ib: bool, v: &Value) -> Result<String> {
-    if !ib {
-        return Ok(v["sandbox"]["state"]
+fn info(p: Provider, name: Option<&str>, id: &str) -> Result<Value> {
+    match p {
+        Provider::Gcp => {
+            let meta = gcp::meta_for(name, id)?;
+            gcp::describe(id, &meta)
+        }
+        Provider::Boat => {
+            let mut c = provider_cmd(false, "info", id, &[]);
+            Ok(serde_json::from_str(&raw(&mut c)?)?)
+        }
+        Provider::Instabox => {
+            let mut c = provider_cmd(true, "get", id, &[]);
+            c.arg("--json");
+            Ok(serde_json::from_str(&raw(&mut c)?)?)
+        }
+    }
+}
+fn normalize(p: Provider, v: &Value) -> Result<String> {
+    match p {
+        Provider::Gcp => gcp::normalize_status(v),
+        Provider::Boat => Ok(v["sandbox"]["state"]
             .as_str()
             .context("missing sandbox state")?
-            .into());
+            .into()),
+        Provider::Instabox => Ok(
+            match v["state"].as_str().context("missing Instabox state")? {
+                "running" if v["runtime"]["hostUnreachable"] == true => "error",
+                "paused" => "suspended",
+                "creating" | "starting" | "resuming" | "restarting" => "starting",
+                s => s,
+            }
+            .into(),
+        ),
     }
-    Ok(
-        match v["state"].as_str().context("missing Instabox state")? {
-            "running" if v["runtime"]["hostUnreachable"] == true => "error",
-            "paused" => "suspended",
-            "creating" | "starting" | "resuming" | "restarting" => "starting",
-            s => s,
-        }
-        .into(),
-    )
 }
-fn state(ib: bool, id: &str) -> Result<String> {
-    normalize(ib, &info(ib, id)?)
+fn state(p: Provider, name: Option<&str>, id: &str) -> Result<String> {
+    normalize(p, &info(p, name, id)?)
 }
 pub(super) fn extend_remote(name: &str, secs: u64) -> Result<()> {
     check_ttl(secs)?;
@@ -83,8 +110,8 @@ pub(super) fn extend_remote(name: &str, secs: u64) -> Result<()> {
     )?;
     Ok(())
 }
-fn lapse(name: &str, ib: bool, id: &str, secs: u64) -> Result<()> {
-    if !ib {
+fn lapse(name: &str, p: Provider, id: &str, secs: u64) -> Result<()> {
+    if p == Provider::Boat {
         println!("kept");
         return Ok(());
     }
@@ -108,9 +135,13 @@ else printf '%s %s' "$now" "$u"; fi"#
     }
     let (now, until) = value.split_once(' ').context("invalid sandbox clock")?;
     let (now, until) = (now.parse::<u64>()?, until.parse::<u64>()?);
-    if transition(ib, "lapse", Some(now >= until), false, false).suspend {
-        power(true, "suspend", id, &[])?;
+    let decision = transition(p, "lapse", Some(now >= until), false, false);
+    if decision.suspend {
+        power(p, Some(name), "suspend", id, &[])?;
         println!("paused")
+    } else if decision.stop {
+        power(p, Some(name), "stop", id, &[])?;
+        println!("stopped")
     } else {
         println!("kept {}", until - now)
     }
@@ -119,80 +150,109 @@ else printf '%s %s' "$now" "$u"; fi"#
 fn ready(s: &str) -> bool {
     matches!(s, "running" | "idle" | "ready" | "busy")
 }
-fn await_state(ib: bool, id: &str) -> Result<()> {
-    for _ in 0..if ib { 200 } else { 100 } {
-        let s = state(ib, id).unwrap_or_default();
-        if s == "running" || !ib && ready(&s) {
+fn await_state(p: Provider, name: Option<&str>, id: &str) -> Result<()> {
+    let tries = match p {
+        Provider::Gcp | Provider::Instabox => 200,
+        Provider::Boat => 100,
+    };
+    for _ in 0..tries {
+        let s = state(p, name, id).unwrap_or_default();
+        if s == "running" || (p == Provider::Boat && ready(&s)) {
             return Ok(());
         }
         sleep(Duration::from_secs(3))
     }
     bail!("{id} hasn't come back")
 }
-fn resume(name: &str, ib: bool, id: &str, size: &str) -> Result<()> {
-    let mut s = state(ib, id).unwrap_or_default();
-    if ib {
-        let verb = match s.as_str() {
-            "suspended" => Some("resume"),
-            "stopped" => Some("start"),
-            "error" => Some("restart"),
-            _ => None,
-        };
-        if let Some(op) = verb {
-            power(true, op, id, &[])?
-        }
-        await_state(true, id)?;
-        wait_for(name, Some(""))?;
-        let _ = extend_remote(name, ttl(name));
-    } else {
-        let via = target(name)
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| format!("boat ssh {id}"));
-        if s == "error" {
-            eprintln!("boat lost {id}'s machine; power-cycling it...");
-            if power(false, "recover", id, &[]).is_ok() {
-                await_state(false, id)?;
-                s = "running".into()
-            } else {
-                let _ = power(false, "stop", id, &[]);
-                s = "stopping".into()
-            }
-        }
-        if s == "stopping" {
-            let mut forced = false;
-            for _ in 0..600 {
-                if let Ok(v) = info(false, id) {
-                    s = normalize(false, &v)?;
-                    if !matches!(s.as_str(), "stopping" | "error") {
+fn resume(name: &str, p: Provider, id: &str, size: &str) -> Result<()> {
+    let mut s = state(p, Some(name), id).unwrap_or_default();
+    match p {
+        Provider::Gcp => {
+            if s == "stopping" {
+                for _ in 0..100 {
+                    s = state(p, Some(name), id).unwrap_or_default();
+                    if s != "stopping" {
                         break;
                     }
-                    let failed = matches!(
-                        v["sandbox"]["stop"]["status"].as_str(),
-                        Some("failed" | "failing")
-                    );
-                    if transition(false, "recover", None, failed, forced).force {
-                        eprintln!("{id} couldn't be saved; stopping at its last good snapshot");
-                        let _ = power(false, "stop", id, &["--force"]);
-                        forced = true
-                    }
+                    sleep(Duration::from_secs(3));
                 }
-                sleep(Duration::from_secs(3))
             }
-            ensure!(
-                !matches!(s.as_str(), "stopping" | "error"),
-                "{id} is still stopping after 30 minutes"
-            );
+            let verb = match s.as_str() {
+                "suspended" => Some("resume"),
+                "stopped" | "error" => Some("start"),
+                _ => None,
+            };
+            if let Some(op) = verb {
+                power(p, Some(name), op, id, &[])?;
+            }
+            await_state(p, Some(name), id)?;
+            wait_for(name, Some(""))?;
+            let _ = extend_remote(name, ttl_for(p, name));
         }
-        if !ready(&s) {
-            let mut flags = vec!["--ttl", "3600"];
+        Provider::Boat => {
+            let via = target(name)
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| format!("boat ssh {id}"));
+            if s == "error" {
+                eprintln!("boat lost {id}'s machine; power-cycling it...");
+                if power(p, Some(name), "recover", id, &[]).is_ok() {
+                    await_state(p, Some(name), id)?;
+                    s = "running".into()
+                } else {
+                    let _ = power(p, Some(name), "stop", id, &[]);
+                    s = "stopping".into()
+                }
+            }
+            if s == "stopping" {
+                let mut forced = false;
+                for _ in 0..600 {
+                    if let Ok(v) = info(p, Some(name), id) {
+                        s = normalize(p, &v)?;
+                        if !matches!(s.as_str(), "stopping" | "error") {
+                            break;
+                        }
+                        let failed = matches!(
+                            v["sandbox"]["stop"]["status"].as_str(),
+                            Some("failed" | "failing")
+                        );
+                        if transition(p, "recover", None, failed, forced).force {
+                            eprintln!("{id} couldn't be saved; stopping at its last good snapshot");
+                            let _ = power(p, Some(name), "stop", id, &["--force"]);
+                            forced = true
+                        }
+                    }
+                    sleep(Duration::from_secs(3))
+                }
+                ensure!(
+                    !matches!(s.as_str(), "stopping" | "error"),
+                    "{id} is still stopping after 30 minutes"
+                );
+            }
+            if !ready(&s) {
+                let mut flags = vec!["--ttl", "3600"];
+                if !size.is_empty() {
+                    flags.extend(["--type", size])
+                }
+                power(p, Some(name), "resume", id, &flags)?;
+            }
+            wait_for(name, Some(&via))?;
             if !size.is_empty() {
-                flags.extend(["--type", size])
+                let _ = mesh::sync();
             }
-            power(false, "resume", id, &flags)?;
         }
-        wait_for(name, Some(&via))?;
-        if !size.is_empty() {
-            let _ = mesh::sync();
+        Provider::Instabox => {
+            let verb = match s.as_str() {
+                "suspended" => Some("resume"),
+                "stopped" => Some("start"),
+                "error" => Some("restart"),
+                _ => None,
+            };
+            if let Some(op) = verb {
+                power(p, Some(name), op, id, &[])?
+            }
+            await_state(p, Some(name), id)?;
+            wait_for(name, Some(""))?;
+            let _ = extend_remote(name, ttl_for(p, name));
         }
     }
     provision::probe(name, id)?;
@@ -224,8 +284,8 @@ while ls "$d"/* >/dev/null 2>&1; do
  sleep 600
 done
 "#;
-fn hold(name: &str, ib: bool, id: &str, holder: &str, panes: &[&str]) -> Result<()> {
-    if ib {
+fn hold(name: &str, p: Provider, id: &str, holder: &str, panes: &[&str]) -> Result<()> {
+    if p != Provider::Boat {
         let _ = rsh(name, r#"rm -rf "$HOME/.reflex/held" 2>/dev/null || true"#);
         println!("free");
         return Ok(());
@@ -260,28 +320,27 @@ echo held"#,
     Ok(())
 }
 pub(super) fn run(sub: &str, name: &str, rest: &[&str]) -> Result<()> {
-    let (provider, id) = sandbox_info(name)?;
-    let ib = provider == "instabox";
+    let (prov_name, id) = sandbox_info(name)?;
+    let p = Provider::parse(&prov_name).context("unknown sandbox provider")?;
     match (sub, rest) {
         ("busy", []) => busy::probe(name),
         ("state", []) => {
-            println!("{}", state(ib, &id)?);
+            println!("{}", state(p, Some(name), &id)?);
             Ok(())
         }
-        ("resume", []) => resume(name, ib, &id, ""),
-        ("resume", ["--size" | "--type", size]) => resume(name, ib, &id, size),
+        ("resume", []) => resume(name, p, &id, ""),
+        ("resume", ["--size" | "--type", size]) => resume(name, p, &id, size),
         ("extend", [seconds]) => {
             let secs = seconds.parse()?;
             check_ttl(secs)?;
-            if ib {
-                extend_remote(name, secs)
-            } else {
-                power(false, "extend", &id, &["--ttl", seconds])
+            match p {
+                Provider::Gcp | Provider::Instabox => extend_remote(name, secs),
+                Provider::Boat => power(p, Some(name), "extend", &id, &["--ttl", seconds]),
             }
         }
-        ("lapse", []) => lapse(name, ib, &id, ttl(name)),
-        ("lapse", [fallback]) => lapse(name, ib, &id, fallback.parse()?),
-        ("hold", [holder, panes @ ..]) => hold(name, ib, &id, holder, panes),
+        ("lapse", []) => lapse(name, p, &id, ttl_for(p, name)),
+        ("lapse", [fallback]) => lapse(name, p, &id, fallback.parse()?),
+        ("hold", [holder, panes @ ..]) => hold(name, p, &id, holder, panes),
         ("pause" | "off", []) => {
             if connected(name) {
                 let _ = rsh(
@@ -289,12 +348,12 @@ pub(super) fn run(sub: &str, name: &str, rest: &[&str]) -> Result<()> {
                     r#"rm -f "$HOME/.reflex/held"/* 2>/dev/null; systemctl --user stop reflex-keep >/dev/null 2>&1; true"#,
                 );
             }
-            let decision = transition(ib, sub, None, false, false);
+            let decision = transition(p, sub, None, false, false);
             if decision.suspend {
-                power(ib, "suspend", &id, &[])?;
+                power(p, Some(name), "suspend", &id, &[])?;
                 println!("paused")
             } else if decision.stop {
-                power(ib, "stop", &id, &[])?;
+                power(p, Some(name), "stop", &id, &[])?;
                 println!("stopped")
             }
             Ok(())
@@ -313,23 +372,34 @@ mod tests {
     #[test]
     fn provider_states() {
         assert_eq!(
+            normalize(Provider::Gcp, &json!({"status":"RUNNING"})).unwrap(),
+            "running"
+        );
+        assert_eq!(
+            normalize(Provider::Gcp, &json!({"status":"TERMINATED"})).unwrap(),
+            "stopped"
+        );
+        assert_eq!(
+            normalize(Provider::Boat, &json!({"sandbox":{"state":"idle"}})).unwrap(),
+            "idle"
+        );
+        assert_eq!(
             normalize(
-                true,
+                Provider::Instabox,
                 &json!({"state":"running","runtime":{"hostUnreachable":true}})
             )
             .unwrap(),
             "error"
         );
         assert_eq!(
-            normalize(true, &json!({"state":"paused"})).unwrap(),
+            normalize(Provider::Instabox, &json!({"state":"paused"})).unwrap(),
             "suspended"
         );
-        assert_eq!(
-            normalize(false, &json!({"sandbox":{"state":"idle"}})).unwrap(),
-            "idle"
-        );
-        assert!(transition(true, "lapse", Some(true), false, false).suspend);
-        assert!(!transition(false, "pause", None, false, false).suspend);
-        assert!(!transition(false, "recover", None, true, true).force);
+        assert!(transition(Provider::Gcp, "lapse", Some(true), false, false).stop);
+        assert!(!transition(Provider::Gcp, "pause", None, false, false).suspend);
+        assert!(transition(Provider::Gcp, "pause", None, false, false).stop);
+        assert!(transition(Provider::Instabox, "lapse", Some(true), false, false).suspend);
+        assert!(!transition(Provider::Boat, "pause", None, false, false).suspend);
+        assert!(!transition(Provider::Boat, "recover", None, true, true).force);
     }
 }

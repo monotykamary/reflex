@@ -1,6 +1,6 @@
 ---
 name: reflex
-description: Use Reflex to start or supervise agents, post updates, read the feed, select profiles like claude[work], request supervised desktop access, or inspect Permission Guard decisions. Use for Amp threads, Orb tasks, preview URLs and private transcript imports. Use for moving a session between Macs or sandboxes, fetching files from the originating Mac, building an instabox template, or running isolated work in a lane.
+description: Use Reflex to start or supervise agents, post updates, read the feed, select profiles like claude[work], request supervised desktop access, or inspect Permission Guard decisions. Use for Amp threads, Orb tasks, preview URLs and private transcript imports. Use for moving a session between Macs or sandboxes (Google Cloud, boat, instabox), fetching files from the originating Mac, building a sandbox template, or running isolated work in a lane.
 ---
 
 # Working with Reflex
@@ -53,12 +53,14 @@ this skill directory.
   to choose a destination, include required files, or fetch missing files
   from the originating Mac. Moves happen between turns. After requesting
   one, report the handoff and end the turn.
-- **New machine** — For a new instabox destination, check
-  `reflex setup template` on the Mac. If current, use
+- **New machine** — Reflex selects sandbox providers in order: `gcp`
+  (Google Cloud), `boat`, `instabox`. Check `reflex setup template` on the
+  Mac (or add `--provider gcp|boat|instabox`). If current, use
   `reflex machine new --template`. If missing or stale, or when asked to
   build a template, read [templates](references/templates.md) first.
-  Keep credentials and machine identities out of snapshots. Use
-  `--provider boat` on both commands only when Reflex specifies boat.
+  Keep credentials and machine identities out of images and snapshots. Use
+  `--provider boat` or `--provider instabox` on both commands when Reflex
+  specifies that provider.
 - **Independent work** — Read [lanes](references/lanes.md) to create an
   isolated machine and checkout, collect changes, or retire a lane.
   A lane leaves the current session in place.

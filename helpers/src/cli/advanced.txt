@@ -1,6 +1,6 @@
 
 Advanced operations
-  machine new --size VxG | resume NAME [--size VxG] | available
+  machine new --size T | resume NAME [--size T] | available [--providers [--json]]
   machine busy|sessions|terminals|unshare|stream-via NAME | hold NAME HOLDER [PANE...]
   feed dismiss|snooze|hint|profile|prefs      See reflex feed --help
   permissions log|list|deferred|state | status | install|uninstall [HARNESS...]
@@ -15,31 +15,30 @@ use these steps; so does the reflex skill, which an agent follows to build
 your template the first time.
 
   reflex amp install | run [ARGS...] | orb PROJECT PROMPT | follow THREAD PROMPT | import SPEC ID [--upload-to EMAIL]
-  reflex machine new [--provider boat|instabox] [--template | --from SNAPSHOT]
-                     [--type T] [--name N] [--no-link]   (instabox's T: VCPUSxGB, "8x16")
+  reflex machine new [--provider gcp|boat|instabox] [--template | --from SNAPSHOT]
+                     [--project P] [--zone Z] [--no-iap]
+                     [--type T] [--name N] [--no-link]   (gcp: e2-standard-4; instabox: VCPUSxGB, "8x16")
+  reflex machine available [--providers [--json]]  connected machines, or sandbox provider status (gcp, boat, instabox)
   reflex machine link NAME       pair a connected sandbox over Tailscale
   reflex machine rm NAME          reflex machine ls
   reflex machine extend NAME SECONDS | state NAME | resume NAME
-  reflex machine lapse NAME       an instabox box past its time, no window
-                                  open on it anywhere: paused
-  reflex machine pause NAME       now: an instabox box paused (its programs
-                                  kept, only its disk costs); a boat sandbox
-                                  stopped (boat can't pause)
+  reflex machine lapse NAME       a gcp VM or instabox box past its time, no window
+                                  open on it anywhere: stopped (gcp) or paused (instabox)
+  reflex machine pause NAME       now: a gcp VM or boat sandbox stopped (disk kept);
+                                  an instabox box paused (programs kept, only disk costs)
   reflex machine off NAME         now: stopped (programs end, its disk stays)
-  reflex lane new NAME [--desktop] [--repo DIR] [--branch B] [--base REF] [--from M]
-                 [--size VxG]     a box of its own for one worktree: a fork of
-                                  M (a clean Instabox box with every
-                                  repo and build as they are), else a new box
-                                  with the repo; the worktree made there on B
-                                  (lane/NAME) from REF. Prints the machine
-                                  (lane-NAME) and the worktree's path.
+  reflex lane new NAME [--provider gcp|instabox] [--desktop] [--repo DIR] [--branch B] [--base REF] [--from M]
+                 [--size T]       a sandbox of its own for one worktree: a new gcp VM
+                                  or instabox box (or a fork of a clean instabox M),
+                                  with the worktree made there on B (lane/NAME) from
+                                  REF. Prints the machine (lane-NAME) and worktree path.
   reflex lane ls | fetch NAME [--into M] | rm NAME [--force]
                                   lanes; NAME's branch back into the repo it
                                   came from; removed only once its work is
                                   back (fetched or pushed) and nothing is
                                   left uncommitted, unless --force
-  (In a session on a box with no instabox login, lane asks the Reflex that
-  moved it, which makes the box with its own.)
+  (In a session on a box with no provider login, lane asks the Reflex that
+  moved it, which makes the sandbox with its own.)
   reflex mesh sync                every machine here, in your other Macs' too
                                   its sandbox's lifetime, state, restart
   reflex where MACHINE PATH       the path there (~/x here is ~/x there,
@@ -98,7 +97,8 @@ your template the first time.
     default SPEC                  what a bare harness starts as on this machine
                                   (claude[] again: your own)
 
-Machines are herdr-core's (`hc machine ls`); `machine new` makes an instabox
-box (or, --provider boat, a boat.dev sandbox) and adds it as a temporary one. Nothing here
+Machines are herdr-core's (`hc machine ls`); `machine new` picks the first
+available provider in order `gcp` (Google Cloud), `boat` (boat.dev), `instabox`
+(or the one named with `--provider`) and adds it as a temporary one. Nothing here
 prints a secret.
   machine migrate-routes [--apply] NAME...  Preview or migrate legacy stream routes

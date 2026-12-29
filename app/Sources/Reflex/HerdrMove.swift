@@ -111,11 +111,11 @@ final class HerdrMove: ObservableObject {
         }
     }
 
-    /// The window's button: a new machine on boat or instabox. From your
+    /// The window's button: a new machine on gcp, boat, or instabox. From your
     /// template there when you have one; otherwise the agent builds it with
     /// the reflex skill first. Either way the agent moves itself (prepare).
     /// `rebuild`: build it again.
-    func toBoat(_ a: AgentInfo, rebuild: Bool = false, on p: Sandbox = .instabox) {
+    func toBoat(_ a: AgentInfo, rebuild: Bool = false, on p: Sandbox = .gcp) {
         notes[a.pane] = "Checking your \(p.rawValue) template…"
         problem = nil
         Task {

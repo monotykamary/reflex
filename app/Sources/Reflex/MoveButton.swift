@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// The terminal window's move button: this session to a new boat machine or
-/// instabox box, or to another machine herdr-core reaches. Pressing it is the OK; a session
+/// The terminal window's move button: this session to a new Google Cloud VM,
+/// boat machine, or instabox box, or to another machine herdr-core reaches. Pressing it is the OK; a session
 /// mid-turn moves once the turn ends.
 struct MoveButton: View {
     var agent: AgentInfo?
     var tint: Color
     @ObservedObject private var move = HerdrMove.shared
+    @ObservedObject private var gcp = BoatTemplate.gcp
     @ObservedObject private var template = BoatTemplate.shared
     @ObservedObject private var instabox = BoatTemplate.instabox
     @State private var machines: [CoreMachines.Machine] = CoreMachines.listed ? CoreMachines.known : (ViewCache.load("machines") ?? [])
@@ -44,8 +45,16 @@ struct MoveButton: View {
             Text("Reflex doesn't know this session's id yet")
         default:
             ForEach(Sandbox.available) { p in
-                let t = p == .boat ? template : instabox
-                let new = p == .boat ? "New Boat Machine" : "New instabox Box"
+                let t: BoatTemplate = switch p {
+                case .gcp: gcp
+                case .boat: template
+                case .instabox: instabox
+                }
+                let new: String = switch p {
+                case .gcp: "New Google Cloud VM"
+                case .boat: "New Boat Machine"
+                case .instabox: "New instabox Box"
+                }
                 Section(p.title) {
                     Button(t.exists ? new : "\(new) (builds your template first)") { move.toBoat(a, on: p) }
                     if case .stale(_, let changed) = t.state {
@@ -67,7 +76,7 @@ struct MoveButton: View {
                 }
             }
             if !Boat.hasSandbox && others.isEmpty && !a.remote {
-                Text("No other machine: install the boat or instabox CLI, or add one in Settings → Machines")
+                Text("No other machine: install the gcloud, boat, or instabox CLI, or add one in Settings → Machines")
             }
             if move.readiness(a, to: Boat.key) == .busy {
                 Text("It moves once this turn ends")

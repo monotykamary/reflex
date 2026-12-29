@@ -1,7 +1,7 @@
 import Foundation
 
 /// Pure helpers for inspecting, checking, and updating external CLIs
-/// (`herdr-core`, `herdr`, `jev-fabric`, `instabox`, `boat`, `voxl`).
+/// (`herdr-core`, `herdr`, `jev-fabric`, `gcloud`, `boat`, `instabox`, `voxl`).
 enum CLIUpdates {
     static var boatArch: String {
         #if arch(arm64)

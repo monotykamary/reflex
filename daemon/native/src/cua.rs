@@ -217,6 +217,36 @@ impl Drop for Driver {
         }
     }
 }
+fn gcp_box(target: &str) -> Option<(String, String, String, bool)> {
+    let words: Vec<&str> = target.split_whitespace().collect();
+    if words.len() < 9 || words[0] != "gcloud" || words[1] != "compute" || words[2] != "ssh" {
+        return None;
+    }
+    let inst = words[3];
+    if inst.is_empty()
+        || inst.starts_with('-')
+        || !inst
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return None;
+    }
+    let proj = words[4].strip_prefix("--project=")?;
+    let zone = words[5].strip_prefix("--zone=")?;
+    if proj.is_empty()
+        || zone.is_empty()
+        || !proj
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-.:".contains(&b))
+        || !zone
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return None;
+    }
+    let iap = words.contains(&"--tunnel-through-iap");
+    Some((inst.to_owned(), proj.to_owned(), zone.to_owned(), iap))
+}
 fn box_id(target: &str) -> Option<&str> {
     let mut words = target.split_whitespace();
     if words.next() != Some("instabox") || words.next() != Some("ssh") {
@@ -265,6 +295,32 @@ impl Driver {
         let mut command = if local {
             let mut c = Command::new(worker);
             c.args(["cua", "_worker"]).args(flags);
+            c
+        } else if let Some((inst, proj, zone, iap)) = gcp_box(text(machine, "target")) {
+            let line = format!(
+                r#"exec "$HOME/.local/bin/reflex-helper" cua _worker {}"#,
+                flags.join(" ")
+            );
+            let mut c = Command::new("gcloud");
+            c.args([
+                "compute",
+                "ssh",
+                &inst,
+                &format!("--project={proj}"),
+                &format!("--zone={zone}"),
+                "--quiet",
+            ]);
+            if iap {
+                c.arg("--tunnel-through-iap");
+            }
+            c.args([
+                "--ssh-flag=-T",
+                "--ssh-flag=-oBatchMode=yes",
+                "--ssh-flag=-oServerAliveInterval=10",
+                "--ssh-flag=-oServerAliveCountMax=2",
+                "--command",
+                &line,
+            ]);
             c
         } else if let Some(id) = box_id(text(machine, "target")) {
             let line = format!(

@@ -764,7 +764,7 @@ struct Rail: View {
             .raySurface(Capsule())
 
             if updater.pending != nil || !tools.updates.isEmpty {
-                // Reflex's own update first; CLI updates (herdr-core, herdr, jev-fabric, instabox, boat) are in Setup.
+                // Reflex's own update first; CLI updates (herdr-core, herdr, jev-fabric, boat, instabox) are in Setup.
                 RoundButton(help: updater.pending.map { "Update to \($0)" } ?? tools.updates.map(\.title).joined(separator: "\n"),
                             action: { if updater.pending != nil { AppDelegate.current?.checkForUpdates() } else { AppDelegate.current?.showSettings(pane: .setup) } }) {
                     Image(systemName: "arrow.down.circle.fill").font(.system(size: 17)).foregroundStyle(Tone.done)

@@ -134,7 +134,14 @@ fn authorize(name: &str, target: &str) -> Result<()> {
         key.pop();
     }
     ensure!(auth_key(&key), "invalid Tailscale provisioner output");
-    let command=format!("sudo -n tailscale up --timeout=45s --auth-key=file:/dev/stdin --hostname={} --accept-dns=false --accept-routes=false",q(&target.replace('_',"-")));
+    let mut host = target.replace('_', "-");
+    if host.len() > 63 {
+        host.truncate(63);
+        while host.ends_with('-') {
+            host.pop();
+        }
+    }
+    let command=format!("sudo -n tailscale up --timeout=45s --auth-key=file:/dev/stdin --hostname={} --accept-dns=false --accept-routes=false",q(&host));
     let ok = rsh_input(name, &command, &key).is_ok();
     key.fill(0);
     ensure!(ok, "Tailscale enrollment failed");

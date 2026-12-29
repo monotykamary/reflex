@@ -3,20 +3,22 @@
 Most work needs no machine of its own: a worktree where you are is enough.
 When some doesn't fit here (several agents at once that would fight over
 this machine's CPUs or memory, a long build or test loop, something you
-want kept apart), you can give it a lane: an instabox box of its own. It's
+want kept apart), you can give it a lane: a Google Cloud VM (`gcp`) or
+instabox box of its own (provider priority: `gcp`, then `instabox`). It's
 your call; nothing makes one for you.
 
 ```sh
 reflex lane new alg-a --repo ~/src/project                # worktree ~/src/project-alg-a on lane/alg-a
 reflex lane new alg-b --repo ~/src/project-alg-b          # that worktree itself, on its own branch
-reflex lane new perf --repo ~/src/project --branch fix/x --base origin/main --size 16x32
+reflex lane new perf --repo ~/src/project --branch fix/x --base origin/main --size e2-standard-8
 ```
 
 It prints the machine (`lane-NAME`) and the worktree's path there. A clean
 Instabox source can fork with repositories and dependencies in place.
-For signed-in or unverifiable sources, Macs and Boat, Reflex creates a new
-box and copies the repository. Check any dependencies outside the repository. From a box with no instabox login, the Reflex
-that moved you makes it, with its own. At most 10 lanes are up at once.
+For Google Cloud, Macs, Boat, or signed-in/unverifiable sources, Reflex creates
+a new sandbox and copies the repository. Check any dependencies outside the
+repository. From a sandbox with no provider login, the Reflex that moved you
+makes it, with its own. At most 10 lanes are up at once.
 
 You can run several agents on one lane. Give each agent its own checkout
 using the project's preferred tools. For example, after preparing a second

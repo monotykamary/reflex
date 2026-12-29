@@ -5,16 +5,17 @@ use gdp_wired_macros::gdp_fun;
 use regex::Regex;
 use std::{os::unix::fs::PermissionsExt, sync::LazyLock, thread::sleep, time::Duration};
 mod busy;
+pub(super) mod gcp;
 mod lifecycle;
 mod mesh;
 mod provision;
 pub(super) use provision::clean_identity;
 
-fn executable(p: &Path) -> bool {
+pub(super) fn executable(p: &Path) -> bool {
     p.metadata()
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
-fn which(tool: &str) -> Option<PathBuf> {
+pub(super) fn which(tool: &str) -> Option<PathBuf> {
     env::split_paths(&env::var_os("PATH").unwrap_or_default())
         .map(|d| d.join(tool))
         .find(|p| executable(p))
@@ -30,14 +31,32 @@ fn check(s: &str) -> Result<()> {
     ensure!(valid(s), "invalid machine name or id");
     Ok(())
 }
-fn record(name: &str) -> PathBuf {
+pub(super) fn record(name: &str) -> PathBuf {
     dir().join("machines").join(name)
 }
-fn id_provider(id: &str) -> &'static str {
-    if id.starts_with("m_") {
+pub(super) fn id_provider(id: &str) -> &'static str {
+    if id.starts_with("gcp_") {
+        "gcp"
+    } else if id.starts_with("bx_") {
+        "boat"
+    } else if id.starts_with("m_") {
         "instabox"
     } else {
         "boat"
+    }
+}
+pub(super) fn valid_provider_id(id: &str) -> bool {
+    id.starts_with("gcp_") || id.starts_with("bx_") || id.starts_with("m_")
+}
+pub(super) fn ttl_for(provider: Provider, name: &str) -> u64 {
+    if name.starts_with("lane-") {
+        timing::LANE_IDLE
+    } else {
+        match provider {
+            Provider::Gcp => timing::GCP_IDLE,
+            Provider::Boat => timing::BOAT_IDLE,
+            Provider::Instabox => timing::INSTABOX_IDLE,
+        }
     }
 }
 pub(super) fn ttl(name: &str) -> u64 {
@@ -51,14 +70,14 @@ fn id_check(id: &str) -> Result<()> {
     ensure!(valid(id) && !id.contains('@'), "invalid sandbox id");
     Ok(())
 }
-fn quiet(c: &mut Command) -> bool {
+pub(super) fn quiet(c: &mut Command) -> bool {
     c.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
 }
-fn raw(c: &mut Command) -> Result<String> {
+pub(super) fn raw(c: &mut Command) -> Result<String> {
     let o = c.stdin(Stdio::null()).output()?;
     ensure!(
         o.status.success(),
@@ -75,13 +94,71 @@ fn machines() -> Result<Vec<Value>> {
     let mut v: Value = serde_json::from_str(&data)?;
     serde_json::from_value(v["machines"].take()).context("missing machine list")
 }
-fn target(name: &str) -> Option<String> {
+pub(super) fn target(name: &str) -> Option<String> {
     let m = machines().ok()?.into_iter().find(|m| m["name"] == name)?;
     Some(m["target"].as_str()?.to_owned())
 }
+pub(super) fn provider_ready(p: Provider) -> bool {
+    match p {
+        Provider::Gcp => gcp::available(),
+        Provider::Boat => {
+            which("boat").is_some()
+                && quiet(Command::new("boat").args(["status", "--check", "--no-update"]))
+        }
+        Provider::Instabox => {
+            which("instabox").is_some() && quiet(Command::new("instabox").arg("whoami"))
+        }
+    }
+}
+/// Auto-select sandbox provider in canonical priority order:
+/// 1) gcp, 2) boat, 3) instabox.
+/// Prefers the first installed & authenticated provider, then falls back to
+/// the first installed CLI, then `gcp`.
+pub(super) fn default_provider() -> Provider {
+    for p in Provider::ALL {
+        if provider_ready(p) {
+            return p;
+        }
+    }
+    for p in Provider::ALL {
+        if which(p.cli_bin()).is_some() {
+            return p;
+        }
+    }
+    Provider::Gcp
+}
+fn providers_status() -> Vec<Value> {
+    let selected = provider();
+    Provider::ALL
+        .iter()
+        .map(|&p| {
+            let installed = which(p.cli_bin()).is_some();
+            let ready = installed && provider_ready(p);
+            let mut row = json!({
+                "provider": p.as_str(),
+                "cli": p.cli_bin(),
+                "installed": installed,
+                "ready": ready,
+                "selected": selected == p.as_str(),
+            });
+            if p == Provider::Gcp && installed {
+                if let Ok(proj) = gcp::resolve_project(None) {
+                    row["project"] = proj.into();
+                }
+                if let Ok(zone) = gcp::resolve_zone(None) {
+                    row["zone"] = zone.into();
+                }
+            }
+            row
+        })
+        .collect()
+}
 fn parsed_target(s: &str, shared: bool) -> Option<(String, String)> {
+    if let Some((id, _)) = gcp::parse_via(s) {
+        return Some(("gcp".into(), id));
+    }
     static PROVIDERS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:^|\s)\S*?(instabox|boat)\s+ssh\s+([a-zA-Z0-9_.-]+)(?:\s|$)").unwrap()
+        Regex::new(r"(?:^|\s)\S*?(boat|instabox)\s+ssh\s+([a-zA-Z0-9_.-]+)(?:\s|$)").unwrap()
     });
     let c = PROVIDERS.captures(s)?;
     if !valid(&c[2]) || &c[1] == "boat" && (!shared || !c[2].starts_with("bx_")) {
@@ -160,10 +237,11 @@ fn stream_via(via: &str) -> String {
     super::routes::wrap(&path, via)
 }
 fn new_machine(args: &[String]) -> Result<()> {
-    let mut service = provider();
+    let mut explicit_provider: Option<String> = None;
     let (mut from, mut size, mut name, mut idle) =
         (String::new(), String::new(), String::new(), String::new());
-    let (mut no_link, mut template) = (false, false);
+    let (mut gcp_project, mut gcp_zone) = (None::<String>, None::<String>);
+    let (mut no_link, mut template, mut no_iap) = (false, false, false);
     let mut lifetime = None;
     let mut meta = vec![];
     let mut it = args.iter();
@@ -176,12 +254,18 @@ fn new_machine(args: &[String]) -> Result<()> {
             template = true;
             continue;
         }
+        if k == "--no-iap" {
+            no_iap = true;
+            continue;
+        }
         let value = it
             .next()
             .with_context(|| format!("machine new: missing value for {k}"))?
             .clone();
         match k.as_str() {
-            "--provider" => service = value,
+            "--provider" => explicit_provider = Some(value),
+            "--project" => gcp_project = Some(value),
+            "--zone" => gcp_zone = Some(value),
             "--from" => from = value,
             "--size" | "--type" => size = value,
             "--name" => name = value,
@@ -191,10 +275,10 @@ fn new_machine(args: &[String]) -> Result<()> {
             _ => bail!("machine new: unknown {k}"),
         }
     }
-    ensure!(
-        matches!(service.as_str(), "boat" | "instabox"),
-        "machine new: no provider {service} (boat or instabox)"
-    );
+    let service = explicit_provider.unwrap_or_else(provider);
+    let Some(prov) = Provider::parse(&service) else {
+        bail!("machine new: no provider {service} (gcp, boat or instabox)");
+    };
     if !name.is_empty() {
         check(&name)?;
         ensure!(
@@ -203,16 +287,12 @@ fn new_machine(args: &[String]) -> Result<()> {
         );
     }
     ensure!(
-        which(&service).is_some(),
-        "the {service} CLI isn't installed"
+        which(prov.cli_bin()).is_some(),
+        "the {} CLI isn't installed",
+        prov.cli_bin()
     );
-    let ib = service == "instabox";
     if template {
-        let file = dir().join(if ib {
-            "template-instabox.json"
-        } else {
-            "template.json"
-        });
+        let file = template_file_for(prov.as_str());
         let v: Value = serde_json::from_slice(&fs::read(file).with_context(|| {
             format!("no {service} template yet: build one with the reflex skill")
         })?)?;
@@ -222,87 +302,106 @@ fn new_machine(args: &[String]) -> Result<()> {
             .to_owned();
     }
     ensure!(!from.contains(['\r', '\n']), "invalid snapshot");
-    let lifetime = lifetime.unwrap_or_else(|| if ib { ttl(&name) } else { timing::BOAT_IDLE });
+    let lifetime = lifetime.unwrap_or_else(|| ttl_for(prov, &name));
     check_ttl(lifetime)?;
     fs::create_dir_all(dir().join("machines"))?;
     eprintln!("Starting {service} sandbox...");
-    let (id, via) = if ib {
-        let flags = size_flags(&size)?;
-        if idle.is_empty() {
-            idle = env::var("REFLEX_INSTABOX_IDLE").unwrap_or_else(|_| "15m".into())
-        }
-        if meta.is_empty() {
-            meta.push("reflex=1".into())
-        }
-        let display = if name.is_empty() {
-            format!("reflex-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
-        } else {
-            name.clone()
-        };
-        let create = |suspend: bool| {
-            let mut c = Command::new("instabox");
-            c.args(["create", "--json"]);
-            if suspend {
-                c.args(["--auto-suspend", &idle]);
+    let (id, via, gcp_meta) = match prov {
+        Provider::Gcp => {
+            let (display, id, via, gmeta) = gcp::create(
+                &name,
+                &from,
+                &size,
+                &meta,
+                gcp_project.as_deref(),
+                gcp_zone.as_deref(),
+                no_iap,
+            )?;
+            if name.is_empty() {
+                name = display;
             }
-            for m in &meta {
-                c.args(["--meta", m]);
-            }
+            (id, via, Some(gmeta))
+        }
+        Provider::Boat => {
+            let mut c = Command::new("boat");
+            c.args(["new", "--json", "--no-update"]);
             if !from.is_empty() {
-                c.args(["--snapshot", &from]);
+                c.args(["--from", &from]);
             }
-            c.args(&flags).args(["--name", &display]).output()
-        };
-        let mut result = create(true)?;
-        if !result.status.success()
-            && String::from_utf8_lossy(&result.stdout).contains("spec_not_allowed")
-        {
-            result = create(false)?;
+            if !size.is_empty() {
+                c.args(["--type", &size]);
+            }
+            let out = c
+                .arg("--ttl")
+                .arg(lifetime.to_string())
+                .args(["--name", if name.is_empty() { "reflex" } else { &name }])
+                .output()?;
+            ensure!(out.status.success(), "boat new failed");
+            let mut data = out.stdout;
+            data.extend(out.stderr);
+            let id = regex::bytes::Regex::new(r#""id"\s*:\s*"(bx_[A-Za-z0-9]+)""#)?
+                .captures_iter(&data)
+                .last()
+                .context("boat new gave no sandbox id")?;
+            let id = std::str::from_utf8(&id[1])?;
+            if name.is_empty() {
+                name = format!("boat-{}", &id[3..])
+            }
+            (id.to_owned(), format!("boat ssh {id}"), None)
         }
-        let v: Value = serde_json::from_slice(&result.stdout).context("instabox create failed")?;
-        ensure!(
-            result.status.success(),
-            "instabox create failed: {}",
-            v["error"]["message"].as_str().unwrap_or("no details")
-        );
-        let id = v["id"].as_str().context("instabox create gave no box id")?;
-        let short = id
-            .strip_prefix("m_")
-            .filter(|s| !s.is_empty())
-            .context("invalid instabox id")?;
-        id_check(id)?;
-        if name.is_empty() {
-            name = format!("instabox-{}", &short[..short.len().min(8)])
+        Provider::Instabox => {
+            let flags = size_flags(&size)?;
+            if idle.is_empty() {
+                idle = env::var("REFLEX_INSTABOX_IDLE").unwrap_or_else(|_| "15m".into())
+            }
+            if meta.is_empty() {
+                meta.push("reflex=1".into())
+            }
+            let display = if name.is_empty() {
+                format!("reflex-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
+            } else {
+                name.clone()
+            };
+            let create = |suspend: bool| {
+                let mut c = Command::new("instabox");
+                c.args(["create", "--json"]);
+                if suspend {
+                    c.args(["--auto-suspend", &idle]);
+                }
+                for m in &meta {
+                    c.args(["--meta", m]);
+                }
+                if !from.is_empty() {
+                    c.args(["--snapshot", &from]);
+                }
+                c.args(&flags).args(["--name", &display]).output()
+            };
+            let mut result = create(true)?;
+            if !result.status.success()
+                && String::from_utf8_lossy(&result.stdout).contains("spec_not_allowed")
+            {
+                result = create(false)?;
+            }
+            let v: Value =
+                serde_json::from_slice(&result.stdout).context("instabox create failed")?;
+            ensure!(
+                result.status.success(),
+                "instabox create failed: {}",
+                v["error"]["message"].as_str().unwrap_or("no details")
+            );
+            let id = v["id"].as_str().context("instabox create gave no box id")?;
+            let short = id
+                .strip_prefix("m_")
+                .filter(|s| !s.is_empty())
+                .context("invalid instabox id")?;
+            id_check(id)?;
+            if name.is_empty() {
+                name = format!("instabox-{}", &short[..short.len().min(8)])
+            }
+            (id.to_owned(), format!("instabox ssh {id} --"), None)
         }
-        (id.to_owned(), format!("instabox ssh {id} --"))
-    } else {
-        let mut c = Command::new("boat");
-        c.args(["new", "--json", "--no-update"]);
-        if !from.is_empty() {
-            c.args(["--from", &from]);
-        }
-        if !size.is_empty() {
-            c.args(["--type", &size]);
-        }
-        let out = c
-            .arg("--ttl")
-            .arg(lifetime.to_string())
-            .args(["--name", if name.is_empty() { "reflex" } else { &name }])
-            .output()?;
-        ensure!(out.status.success(), "boat new failed");
-        let mut data = out.stdout;
-        data.extend(out.stderr);
-        let id = regex::bytes::Regex::new(r#""id"\s*:\s*"(bx_[A-Za-z0-9]+)""#)?
-            .captures_iter(&data)
-            .last()
-            .context("boat new gave no sandbox id")?;
-        let id = std::str::from_utf8(&id[1])?;
-        if name.is_empty() {
-            name = format!("boat-{}", &id[3..])
-        }
-        (id.to_owned(), format!("boat ssh {id}"))
     };
-    join(&name, &id, &via, &from, lifetime, no_link)?;
+    join_with_meta(&name, &id, &via, &from, lifetime, no_link, gcp_meta.as_ref())?;
     println!("{name}");
     Ok(())
 }
@@ -352,13 +451,21 @@ pub(super) fn join(
     lifetime: u64,
     no_link: bool,
 ) -> Result<()> {
+    join_with_meta(name, id, via, from, lifetime, no_link, None)
+}
+fn join_with_meta(
+    name: &str,
+    id: &str,
+    via: &str,
+    from: &str,
+    lifetime: u64,
+    no_link: bool,
+    gcp_meta: Option<&gcp::GcpMeta>,
+) -> Result<()> {
     check(name)?;
     id_check(id)?;
     check_ttl(lifetime)?;
-    ensure!(
-        id.starts_with("m_") || id.starts_with("bx_"),
-        "invalid provider id"
-    );
+    ensure!(valid_provider_id(id), "invalid provider id");
     ensure!(!from.contains(['\r', '\n']), "invalid snapshot");
     fs::create_dir_all(dir().join("machines"))?;
     let path = record(name);
@@ -370,7 +477,11 @@ pub(super) fn join(
         );
     }
     let mut f = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    writeln!(f, "{id}\n{from}")?;
+    if let Some(meta) = gcp_meta {
+        writeln!(f, "{id}\n{from}\n{}", serde_json::to_string(meta)?)?;
+    } else {
+        writeln!(f, "{id}\n{from}")?;
+    }
     f.persist(&path)?;
     let via = stream_via(via);
     eprintln!("Adding {id} to herdr-core as {name}...");
@@ -382,7 +493,7 @@ pub(super) fn join(
             if target(name).as_deref() == Some(via.as_str()) {
                 disconnect(name);
             }
-            if delete(id) {
+            if delete_with_meta(Some(name), id, gcp_meta) {
                 fs::remove_file(&path)?
             }
             bail!("hc machine add {name} failed")
@@ -390,7 +501,7 @@ pub(super) fn join(
         sleep(Duration::from_secs(5))
     }
     wait_for(name, None)?;
-    if id_provider(id) == "instabox" {
+    if matches!(id_provider(id), "gcp" | "instabox") {
         let _ = lifecycle::extend_remote(name, lifetime);
     }
     if provision::automatic(no_link) {
@@ -412,11 +523,24 @@ pub(super) fn join(
     let _ = mesh::sync();
     Ok(())
 }
-fn delete(id: &str) -> bool {
-    if id_provider(id) == "instabox" {
-        quiet(Command::new("instabox").args(["rm", "--yes", id]))
-    } else {
-        quiet(Command::new("boat").args(["delete", "--yes", "--no-update", id]))
+fn delete_with_meta(name: Option<&str>, id: &str, gcp_meta: Option<&gcp::GcpMeta>) -> bool {
+    match id_provider(id) {
+        "gcp" => {
+            let owned_meta;
+            let meta = match gcp_meta {
+                Some(m) => m,
+                None => match gcp::meta_for(name, id) {
+                    Ok(m) => {
+                        owned_meta = m;
+                        &owned_meta
+                    }
+                    Err(_) => return false,
+                },
+            };
+            gcp::delete(id, meta)
+        }
+        "boat" => quiet(Command::new("boat").args(["delete", "--yes", "--no-update", id])),
+        _ => quiet(Command::new("instabox").args(["rm", "--yes", id])),
     }
 }
 pub(super) fn remove(name: &str) -> Result<()> {
@@ -426,14 +550,16 @@ pub(super) fn remove(name: &str) -> Result<()> {
         path.is_file() && !path.is_symlink(),
         "{name} isn't a machine Reflex made: remove it with hc machine rm"
     );
-    let (_, id) = sandbox_info(name)?;
-    ensure!(
-        id.starts_with("m_") || id.starts_with("bx_"),
-        "invalid managed machine record"
-    );
+    let (prov, id) = sandbox_info(name)?;
+    ensure!(valid_provider_id(&id), "invalid managed machine record");
+    let gcp_meta = if prov == "gcp" {
+        gcp::meta_for(Some(name), &id).ok()
+    } else {
+        None
+    };
     disconnect(name);
     let _ = mesh::unshare(name);
-    if !delete(&id) {
+    if !delete_with_meta(Some(name), &id, gcp_meta.as_ref()) {
         eprintln!("deleting {id} failed: delete it with {}", id_provider(&id))
     }
     fs::remove_file(path)?;
@@ -466,11 +592,37 @@ fn list() -> Result<()> {
     }
     Ok(())
 }
+fn print_providers(as_json: bool) -> Result<()> {
+    let list = providers_status();
+    if as_json {
+        println!("{}", Value::Array(list));
+    } else {
+        for p in list {
+            let name = p["provider"].as_str().unwrap_or_default();
+            let state = if p["ready"] == true {
+                "ready"
+            } else if p["installed"] == true {
+                "installed (not configured)"
+            } else {
+                "not installed"
+            };
+            let mark = if p["selected"] == true { "*" } else { " " };
+            println!("{mark} {name}\t{state}");
+        }
+    }
+    Ok(())
+}
 pub(super) fn run(a: &[String]) -> Result<()> {
     let args: Vec<_> = a.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["new", ..] => new_machine(&a[1..]),
         ["ls"] => list(),
+        ["providers"] => print_providers(false),
+        ["providers", "--json"] => print_providers(true),
+        ["available", "--providers"] => print_providers(false),
+        ["available", "--providers", "--json"] | ["available", "--json", "--providers"] => {
+            print_providers(true)
+        }
         ["available"] => {
             if home().join(".reflex/home").metadata().is_ok_and(|f|f.len()>0) {
                 run_cmd(&mut cli(&["home", "machines"]))
@@ -503,13 +655,18 @@ pub(super) fn run(a: &[String]) -> Result<()> {
             Ok(())
         }
         [sub, name, rest @ ..] => lifecycle::run(sub, name, rest),
-        _ => bail!("machine new|link|rm|ls|extend|state|resume|pause|off|lapse|busy|hold|terminals|sessions")
+        _ => bail!("machine new|link|rm|ls|available|providers|extend|state|resume|pause|off|lapse|busy|hold|terminals|sessions")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn provider_canonical_order() {
+        let names: Vec<_> = Provider::ALL.iter().map(|p| p.as_str()).collect();
+        assert_eq!(names, ["gcp", "boat", "instabox"]);
+    }
     #[test]
     fn native_relay_location() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -533,6 +690,13 @@ mod tests {
     fn targets() {
         assert_eq!(
             parsed_target(
+                "sh -c 'relay' reflex-stream /bin/app /opt/homebrew/bin/gcloud compute ssh gcp-abc12345 --project=demo-proj --zone=us-central1-a --tunnel-through-iap --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command",
+                false
+            ),
+            Some(("gcp".into(), "gcp_gcp-abc12345".into()))
+        );
+        assert_eq!(
+            parsed_target(
                 "sh -c 'relay' reflex-stream /bin/app /bin/instabox ssh m_abc --",
                 false
             ),
@@ -543,6 +707,9 @@ mod tests {
             parsed_target("boat ssh bx_abc", true),
             Some(("boat".into(), "bx_abc".into()))
         );
+        assert_eq!(id_provider("gcp_demo"), "gcp");
+        assert_eq!(id_provider("bx_abc"), "boat");
+        assert_eq!(id_provider("m_abc"), "instabox");
         assert_eq!(
             size_flags("8x16").unwrap(),
             ["--vcpus", "8", "--mem-mib", "16384"]
@@ -557,10 +724,13 @@ mod tests {
 }
 pub(super) fn delete_sandbox(id: &str) -> Result<()> {
     id_check(id)?;
-    ensure!(
-        id.starts_with("m_") || id.starts_with("bx_"),
-        "invalid sandbox id"
-    );
-    ensure!(delete(id), "deleting {id} failed");
+    ensure!(valid_provider_id(id), "invalid sandbox id");
+    ensure!(delete_with_meta(None, id, None), "deleting {id} failed");
+    Ok(())
+}
+pub(super) fn delete_gcp_sandbox(id: &str, meta: &gcp::GcpMeta) -> Result<()> {
+    id_check(id)?;
+    ensure!(id.starts_with("gcp_"), "invalid gcp sandbox id");
+    ensure!(gcp::delete(id, meta), "deleting {id} failed");
     Ok(())
 }

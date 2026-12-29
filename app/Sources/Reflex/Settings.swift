@@ -102,6 +102,29 @@ final class Settings: ObservableObject {
     /// home`): "ask", "macs" (allowed for your other Macs), or "always"
     /// (boat sandboxes too).
     @Published var runApproval: String { didSet { d.set(runApproval, forKey: "runApproval") } }
+    /// Google Cloud project ID for GCP sandboxes: "" resolves from env
+    /// (`REFLEX_GCP_PROJECT` / `GCP_PROJECT` / `GOOGLE_CLOUD_PROJECT`) or `gcloud config`.
+    @Published var gcpProject: String {
+        didSet {
+            d.set(gcpProject, forKey: "gcpProject")
+            writeProjectSettings()
+        }
+    }
+    /// Google Cloud zone for GCP sandboxes: "" resolves from env, `gcloud config`, or `us-central1-a`.
+    @Published var gcpZone: String {
+        didSet {
+            d.set(gcpZone, forKey: "gcpZone")
+            writeProjectSettings()
+        }
+    }
+    /// The GCE machine type for Google Cloud VMs Reflex makes: "" (`e2-standard-4`),
+    /// or e.g. `e2-standard-2`, `e2-standard-8`, `n2-standard-4`.
+    @Published var gcpMachineType: String {
+        didSet {
+            d.set(gcpMachineType, forKey: "gcpMachineType")
+            writeProjectSettings()
+        }
+    }
     /// The size of boat machines Reflex makes or resumes: "" (boat's
     /// default, 4 CPUs), "small", "large" or "xlarge".
     @Published var boatType: String { didSet { d.set(boatType, forKey: "boatType") } }
@@ -109,7 +132,7 @@ final class Settings: ObservableObject {
     /// vCPUs and 8 GiB), or VCPUSxGB ("8x16").
     @Published var instaboxSize: String { didSet { d.set(instaboxSize, forKey: "instaboxSize") } }
     /// Where the ⌥⌥ bar starts new sessions: "" this Mac, a machine's name,
-    /// or "boat" / "instabox" (a new machine from your template each time).
+    /// or "gcp" / "boat" / "instabox" (a new machine from your template each time).
     @Published var defaultMachine: String { didSet { d.set(defaultMachine, forKey: "defaultMachine"); Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine) } }
     /// Opt-in Jev permission guard: "off" (default), "harmless", or "intent".
     @Published var gateMode: String { didSet { d.set(gateMode, forKey: "gateMode") } }
@@ -159,6 +182,9 @@ final class Settings: ObservableObject {
         moveApproval = d.string(forKey: "moveApproval") ?? "ask"
         fileApproval = d.string(forKey: "fileApproval") ?? "ask"
         runApproval = d.string(forKey: "runApproval") ?? "ask"
+        gcpProject = d.string(forKey: "gcpProject") ?? ""
+        gcpZone = d.string(forKey: "gcpZone") ?? ""
+        gcpMachineType = d.string(forKey: "gcpMachineType") ?? ""
         boatType = d.string(forKey: "boatType") ?? ""
         instaboxSize = d.string(forKey: "instaboxSize") ?? ""
         defaultMachine = d.string(forKey: "defaultMachine") ?? ""
@@ -174,7 +200,8 @@ final class Settings: ObservableObject {
 
     private func writeProjectSettings() {
         Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine,
-                                     decisionImages: decisionImages, newFolderParent: newFolderParent, newKeyword: newKeyword)
+                                     decisionImages: decisionImages, newFolderParent: newFolderParent, newKeyword: newKeyword,
+                                     gcpProject: gcpProject, gcpZone: gcpZone, gcpMachineType: gcpMachineType)
     }
 
     /// Light, dark, or whatever macOS is using. (Agent terminals keep their
@@ -217,9 +244,9 @@ final class Settings: ObservableObject {
 
     static var daemonSettingsFile: URL { supportDir.appendingPathComponent("settings.json") }
 
-    /// Persists the Mac's default harness/profile, target machine, and signed-in
-    /// harness choices for reflexd and the remote web UI.
-    static func writeDaemonSettings(harness: String, defaultMachine: String, choices: [String]? = nil, decisionImages: Bool? = nil, newFolderParent: String? = nil, newKeyword: String? = nil) {
+    /// Persists the Mac's default harness/profile, target machine, GCP sandbox settings, and signed-in
+    /// harness choices for reflexd, the Rust CLI, and the remote web UI.
+    static func writeDaemonSettings(harness: String, defaultMachine: String, choices: [String]? = nil, decisionImages: Bool? = nil, newFolderParent: String? = nil, newKeyword: String? = nil, gcpProject: String? = nil, gcpZone: String? = nil, gcpMachineType: String? = nil) {
         var payload: [String: Any] = [:]
         if let existing = try? Data(contentsOf: daemonSettingsFile),
            let obj = try? JSONSerialization.jsonObject(with: existing) as? [String: Any] {
@@ -231,6 +258,9 @@ final class Settings: ObservableObject {
         if let newKeyword { payload["newKeyword"] = newKeyword }
         if let newFolderParent { payload["newFolderParent"] = newFolderParent }
         if let choices { payload["choices"] = choices }
+        if let gcpProject { payload["gcpProject"] = gcpProject }
+        if let gcpZone { payload["gcpZone"] = gcpZone }
+        if let gcpMachineType { payload["gcpMachineType"] = gcpMachineType }
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
             try? data.write(to: daemonSettingsFile, options: .atomic)
         }

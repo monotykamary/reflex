@@ -18,7 +18,7 @@ pub(crate) mod supervisor;
 mod timing;
 mod transfer;
 use mailbox::{ask_home, self_id};
-use setup::{send_tool, template_file};
+use setup::{send_tool, template_file_for};
 use transfer::{put, send};
 
 #[derive(Debug)]
@@ -32,11 +32,29 @@ impl std::error::Error for Exit {}
 fn home() -> PathBuf {
     PathBuf::from(env::var_os("HOME").expect("HOME"))
 }
-fn dir() -> PathBuf {
+fn data_dir() -> PathBuf {
     env::var_os("REFLEX_DATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join("Library/Application Support/Reflex"))
-        .join("boat")
+}
+fn dir() -> PathBuf {
+    data_dir().join("boat")
+}
+fn settings_json() -> Value {
+    fs::read(data_dir().join("settings.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(Value::Null)
+}
+fn settings_string(key: &str) -> Option<String> {
+    settings_json()[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+fn settings_bool(key: &str) -> Option<bool> {
+    settings_json()[key].as_bool()
 }
 fn here() -> PathBuf {
     env::var_os("REFLEX_SCRIPTS")
@@ -55,8 +73,52 @@ fn helper() -> PathBuf {
         .and_then(fs::canonicalize)
         .expect("cannot resolve reflex-helper")
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Provider {
+    Gcp,
+    Boat,
+    Instabox,
+}
+impl Provider {
+    pub(super) const ALL: [Self; 3] = [Self::Gcp, Self::Boat, Self::Instabox];
+    pub(super) fn parse(s: &str) -> Option<Self> {
+        match s {
+            "gcp" => Some(Self::Gcp),
+            "boat" => Some(Self::Boat),
+            "instabox" => Some(Self::Instabox),
+            _ => None,
+        }
+    }
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Gcp => "gcp",
+            Self::Boat => "boat",
+            Self::Instabox => "instabox",
+        }
+    }
+    pub(super) fn cli_bin(self) -> &'static str {
+        match self {
+            Self::Gcp => "gcloud",
+            Self::Boat => "boat",
+            Self::Instabox => "instabox",
+        }
+    }
+    pub(super) fn template_filename(self) -> &'static str {
+        match self {
+            Self::Gcp => "template-gcp.json",
+            Self::Boat => "template.json",
+            Self::Instabox => "template-instabox.json",
+        }
+    }
+}
 fn provider() -> String {
-    env::var("REFLEX_PROVIDER").unwrap_or_else(|_| "instabox".into())
+    if let Ok(p) = env::var("REFLEX_PROVIDER") {
+        let trimmed = p.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    machine::default_provider().as_str().to_owned()
 }
 fn q(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))

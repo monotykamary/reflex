@@ -384,7 +384,7 @@ private struct DesktopMachineRow: View {
 
     private var iconName: String {
         let hay = "\(desktop.name) \(desktop.host ?? "") \(desktop.model ?? "") \(desktop.os ?? "")".lowercased()
-        if hay.contains("instabox") || desktop.os == "linux" { return "server.rack" }
+        if hay.contains("google cloud") || hay.contains("gcp") || hay.contains("instabox") || desktop.os == "linux" { return "server.rack" }
         if hay.contains("mini") { return "macmini" }
         if hay.contains("studio") { return "macstudio" }
         return "laptopcomputer"

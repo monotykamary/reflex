@@ -39,7 +39,7 @@ const COMMON_WORDS: &[&str] = &[
     "enum", "impl", "def", "pub", "true", "false", "null", "undefined", "void", "string",
     "number", "boolean", "array", "object", "map", "set", "promise", "error", "result", "value",
     "src", "lib", "bin", "docs", "web", "app", "daemon", "scripts", "tests", "config", "json",
-    "yaml", "toml", "claude", "codex", "agy", "reflex", "herdr", "voxl", "instabox", "tmux",
+    "yaml", "toml", "claude", "codex", "agy", "reflex", "herdr", "voxl", "gcloud", "boat", "instabox", "tmux",
     "vim", "nvim", "echo", "cat", "mkdir", "chmod", "kill", "env", "pwd", "sed", "awk",
 ];
 
@@ -78,6 +78,12 @@ fn subcommands(cmd: &str) -> &'static [&'static str] {
         "kubectl" => &["get", "describe", "logs", "exec", "apply", "delete", "rollout"],
         "swift" => &["build", "test", "run", "package"],
         "reflex" => &["status", "start", "stop", "restart", "logs", "pair"],
+        "gcloud" => &[
+            "compute", "auth", "config", "projects", "ssh", "instances", "images", "storage",
+        ],
+        "boat" => &[
+            "new", "ssh", "ls", "delete", "stop", "resume", "snapshot", "extend", "info",
+        ],
         "instabox" => &[
             "create", "ssh", "exec", "ls", "rm", "push", "pull", "pause", "resume", "snapshot",
         ],

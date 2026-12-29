@@ -77,19 +77,11 @@ pub(super) fn run(m: &str, a: &[String]) -> Result<()> {
         provider()
     };
     let cswap = owned && available("cswap");
-    if owned && service == "instabox" && !cswap {
+    if owned && matches!(service.as_str(), "gcp" | "instabox") && !cswap {
         claude = true
     }
     let rh = remote_home(m)?;
-    let template = if service == provider() {
-        template_file()
-    } else {
-        dir().join(if service == "instabox" {
-            "template-instabox.json"
-        } else {
-            "template.json"
-        })
-    };
+    let template = template_file_for(&service);
     let manifest = fs::read(template)
         .ok()
         .and_then(|s| serde_json::from_slice::<Value>(&s).ok())

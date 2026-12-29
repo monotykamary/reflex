@@ -7,7 +7,7 @@
     { group: "Safety & Fleet", step: "04", title: "Permission Guard", path: "/docs/permissions/", desc: "Thin-Wall Intent Policy, hard-never guardrails, Away mode, hooks & gate-log." },
     { group: "Safety & Fleet", step: "05", title: "Other Macs", path: "/docs/machines/", desc: "hc machine add, SSH checks, folder permissions, session moves, reflex files." },
     { group: "Safety & Fleet", step: "06", title: "Reflex Link", path: "/docs/reflex-link/", desc: "Pair machines, test direct QUIC connections, and understand SSH fallback, terminal recovery and v6 compression." },
-    { group: "Safety & Fleet", step: "07", title: "Sandboxes & Lanes", path: "/docs/sandboxes/", desc: "Cloud sandboxes (Instabox, Boat), templates, idle auto-pause & reflex lane." },
+    { group: "Safety & Fleet", step: "07", title: "Sandboxes & Lanes", path: "/docs/sandboxes/", desc: "Cloud sandboxes (Google Cloud, Boat, Instabox), templates, idle lifecycle & reflex lane." },
     { group: "Safety & Fleet", step: "08", title: "Profiles & Usage", path: "/docs/profiles/", desc: "7 harnesses, named accounts, reflex-keys single-holder sync & 5h/weekly bars." },
     { group: "Safety & Fleet", step: "09", title: "Amp & standalone adapter", path: "/docs/amp/", desc: "Launch a named Amp profile, use Permission Guard, run Orb tasks from Codex or Claude, and import transcripts privately." },
     { group: "Remote & Upgrade", step: "10", title: "Phone, voxl & Camera", path: "/docs/phone-and-desktops/", desc: "Tailscale HTTPS QR, mobile terminal, 60 fps voxl, Reflex Microphone & Reflex Camera." },
@@ -45,7 +45,7 @@
   function highlightShell(code) {
     const source = code.textContent;
     // The guides also contain an architecture diagram and a JSON credential array.
-    if (!/^(?:reflex(?:-keys)?|hc|herdr|instabox|curl|brew|cargo)\s/m.test(source)) return;
+    if (!/^(?:reflex(?:-keys)?|hc|herdr|gcloud|boat|instabox|curl|brew|cargo)\s/m.test(source)) return;
     const parts = document.createDocumentFragment();
     // Color the verb too, so "reflex amp orb" stands apart from the project name.
     let command = true, verb = false;

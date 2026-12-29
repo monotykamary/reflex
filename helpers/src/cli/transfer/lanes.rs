@@ -3,32 +3,76 @@
 // here so branch names and user paths never become shell program text.
 use super::*;
 use sha2::{Digest, Sha256};
-const USAGE:&str="lane new NAME [--desktop] [--repo DIR] [--branch B] [--base REF] [--from M] [--size VxG] | ls | fetch NAME [--into M] | rm NAME [--force]";
+const USAGE:&str="lane new NAME [--provider gcp|instabox] [--desktop] [--repo DIR] [--branch B] [--base REF] [--from M] [--size VxG] | ls | fetch NAME [--into M] | rm NAME [--force]";
 struct Lane {
     name: String,
     id: String,
     state: String,
+    gcp_meta: Option<machine::gcp::GcpMeta>,
+}
+fn lane_provider(explicit: Option<&str>) -> Result<Provider> {
+    if let Some(p) = explicit {
+        return match Provider::parse(p) {
+            Some(Provider::Gcp) => Ok(Provider::Gcp),
+            Some(Provider::Instabox) => Ok(Provider::Instabox),
+            _ => bail!("lane --provider supports gcp or instabox"),
+        };
+    }
+    if let Ok(p) = env::var("REFLEX_PROVIDER") {
+        match p.trim() {
+            "gcp" => return Ok(Provider::Gcp),
+            "instabox" => return Ok(Provider::Instabox),
+            _ => {}
+        }
+    }
+    if machine::provider_ready(Provider::Gcp) {
+        return Ok(Provider::Gcp);
+    }
+    if machine::provider_ready(Provider::Instabox) {
+        return Ok(Provider::Instabox);
+    }
+    bail!("no lane provider available (configure gcloud for gcp, or log in to instabox)")
 }
 fn list() -> Result<Vec<Lane>> {
-    let payload = output(Command::new("instabox").args(["ls", "--meta", "reflex=lane", "--json"]))
-        .context("instabox ls failed")?;
-    let v: Value = serde_json::from_str(&payload)?;
-    let rows = v
-        .as_array()
-        .or_else(|| v["sandboxes"].as_array())
-        .or_else(|| v["machines"].as_array())
-        .context("invalid instabox ls response")?;
-    Ok(rows
-        .iter()
-        .map(|v| Lane {
-            name: v["metadata"]["lane"]
-                .as_str()
-                .unwrap_or_else(|| text(v, "name"))
-                .into(),
-            id: text(v, "id").into(),
-            state: text(v, "state").into(),
-        })
-        .collect())
+    let mut out = vec![];
+    if machine::provider_ready(Provider::Gcp) {
+        if let Ok(rows) = machine::gcp::list_lanes() {
+            for (name, id, state, meta) in rows {
+                out.push(Lane {
+                    name,
+                    id,
+                    state,
+                    gcp_meta: Some(meta),
+                });
+            }
+        }
+    }
+    if machine::provider_ready(Provider::Instabox) {
+        if let Ok(payload) =
+            output(Command::new("instabox").args(["ls", "--meta", "reflex=lane", "--json"]))
+        {
+            if let Ok(v) = serde_json::from_str::<Value>(&payload) {
+                if let Some(rows) = v
+                    .as_array()
+                    .or_else(|| v["sandboxes"].as_array())
+                    .or_else(|| v["machines"].as_array())
+                {
+                    for v in rows {
+                        out.push(Lane {
+                            name: v["metadata"]["lane"]
+                                .as_str()
+                                .unwrap_or_else(|| text(v, "name"))
+                                .into(),
+                            id: text(v, "id").into(),
+                            state: text(v, "state").into(),
+                            gcp_meta: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 fn validate(name: &str) -> Result<()> {
     ensure!(
@@ -142,6 +186,7 @@ rm -rf "$HOME/.local/state/herdr-core" "$HOME/.reflex/held" "$HOME/.reflex/bus" 
 }
 #[derive(Default)]
 struct Options<'a> {
+    provider: Option<&'a str>,
     repo: &'a str,
     branch: &'a str,
     base: &'a str,
@@ -166,6 +211,7 @@ fn options(a: &[String]) -> Result<Options<'_>> {
         let value = arg(a, i, USAGE)?;
         i += 1;
         match k {
+            "--provider" => opts.provider = Some(value),
             "--repo" => opts.repo = value,
             "--branch" => opts.branch = value,
             "--base" => opts.base = value,
@@ -243,7 +289,8 @@ if [ "$g" != "$c" ]; then git rev-parse --show-toplevel; git branch --show-curre
             && quiet(Command::new("git").args(["check-ref-format", "--branch", branch])),
         "invalid git branch"
     );
-    let mut source_box = if opts.desktop || from == "." {
+    let target_provider = lane_provider(opts.provider)?;
+    let mut source_box = if opts.desktop || from == "." || target_provider != Provider::Instabox {
         None
     } else {
         machine::sandbox_info(from)
@@ -261,9 +308,9 @@ if [ "$g" != "$c" ]; then git rev-parse --show-toplevel; git branch --show-curre
         fork(&opts, from, &m, &id, name, &idle)?;
         (top.to_owned(), worktree.to_owned())
     } else {
-        let mut create = cli(&["machine", "new", "--provider", "instabox"]);
+        let mut create = cli(&["machine", "new", "--provider", target_provider.as_str()]);
         if !opts.desktop
-            && fs::read(dir().join("template-instabox.json"))
+            && fs::read(template_file_for(target_provider.as_str()))
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
                 .is_some_and(|v| !text(&v, "snapshot").is_empty())
@@ -579,17 +626,25 @@ fn remove(name: &str, a: &[String]) -> Result<()> {
     if owned {
         return machine::remove(&m);
     }
-    let id = lane.context("missing lane")?.id;
-    ensure!(id.starts_with("m_"), "invalid lane id");
+    let found = lane.context("missing lane")?;
+    let id = found.id;
+    ensure!(
+        id.starts_with("gcp_") || id.starts_with("m_"),
+        "invalid lane id"
+    );
     quiet(Command::new("hc").args(["machine", "rm", &m]));
-    machine::delete_sandbox(&id)?;
+    if let Some(meta) = found.gcp_meta.as_ref() {
+        machine::delete_gcp_sandbox(&id, meta)?;
+    } else {
+        machine::delete_sandbox(&id)?;
+    }
     println!("removed {m} ({id})");
     Ok(())
 }
 pub(super) fn run(a: &[String]) -> Result<()> {
     let sub = arg(a, 0, USAGE)?;
     ensure!(matches!(sub, "ls" | "new" | "fetch" | "rm"), USAGE);
-    if !quiet(Command::new("instabox").arg("whoami")) {
+    if !machine::provider_ready(Provider::Gcp) && !machine::provider_ready(Provider::Instabox) {
         return ask(a);
     }
     if sub == "ls" {

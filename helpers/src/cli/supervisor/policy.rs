@@ -2,26 +2,26 @@
 use gdp_wired_macros::gdp_fun;
 gdp_fun! {
     pub fn Active {
-        inputs { instabox:Bool, working:Bool, blocked:Bool }
-        returns { active:bool = working || (!instabox && blocked) }
+        inputs { local_expiry:Bool, working:Bool, blocked:Bool }
+        returns { active:bool = working || (!local_expiry && blocked) }
         law working_keeps("Work prevents automatic idle") { working => out.active }
-        law waiting("A blocked prompt alone cannot extend an Instabox") { (instabox && !working) => !out.active }
+        law waiting("A blocked prompt alone cannot extend a locally-expiring sandbox") { (local_expiry && !working) => !out.active }
     }
 }
 gdp_fun! {
     pub fn Tick {
-        inputs { instabox:Bool, active:Bool, previous:Bool, first:Bool, due:Bool, probeDue:Bool, lapseDue:Bool }
+        inputs { local_expiry:Bool, active:Bool, previous:Bool, first:Bool, due:Bool, probeDue:Bool, lapseDue:Bool }
         returns {
-            extend:bool = (active && due) || (!active && (previous || (first && !instabox))),
+            extend:bool = (active && due) || (!active && (previous || (first && !local_expiry))),
             resetIdle:bool = !active && previous,
             probe:bool = !active && probeDue,
-            lapse:bool = !active && !previous && instabox && lapseDue
+            lapse:bool = !active && !previous && local_expiry && lapseDue
         }
         law running("No automatic lapse while agents work") { active => !out.lapse }
-        law preserve("A first idle observation preserves the existing box deadline") { (first && !previous && instabox && !active) => !out.extend }
+        law preserve("A first idle observation preserves the existing sandbox deadline") { (first && !previous && local_expiry && !active) => !out.extend }
         law edge("Finishing work starts a full idle interval") { (!active && previous) => (out.resetIdle && out.extend) }
-        law no_race("A renewal never races a suspend") { out.extend => !out.lapse }
-        law provider("Only Instabox expires locally") { out.lapse => instabox }
+        law no_race("A renewal never races a suspend or stop") { out.extend => !out.lapse }
+        law provider("Only locally-expiring sandboxes lapse locally") { out.lapse => local_expiry }
     }
 }
 gdp_fun! {
