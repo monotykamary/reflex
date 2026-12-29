@@ -16,7 +16,8 @@ import UniformTypeIdentifiers
 final class InboxModel: ObservableObject {
     static let shared = InboxModel()
     @Published var shown = false
-    @Published var reviewingPrompt: Int?
+    /// When Reflex pops up the Feed for a newly arrived prompt, jump directly to it.
+    @Published var requestedPromptId: Int?
     /// True while a feed video is presented in fullscreen (hides Inbox + edge rail).
     @Published var videoFullScreen = false
     /// Session-wide mute preference for inline video reels (audio reels auto-unmute on play).
@@ -39,43 +40,6 @@ final class InboxModel: ObservableObject {
     @Published var size: CGSize = .zero
     /// Tallest height for the vertical Reels stage.
     @Published var maxList: CGFloat = 740
-}
-
-/// The end of an agent's screen, as prose: no rules, prompts, status lines
-/// or hard wraps.
-enum InboxText {
-    private static let rule = CharacterSet(charactersIn: "─━═—-_│┃╭╮╰╯┌┐└┘├┤┬┴┼ ")
-    private static let status = try! NSRegularExpression(
-        pattern: #"^[*✻✽✶✳✢·⏵⎿]\s*\S+ for \d|esc to interrupt|\? for shortcuts|^⏵⏵|bypass permissions|accept edits"#,
-        options: [.caseInsensitive]
-    )
-
-    static func gist(_ body: String) -> String {
-        var paragraphs: [String] = []
-        var current = ""
-        func flush() {
-            let t = current.trimmingCharacters(in: .whitespaces)
-            if !t.isEmpty { paragraphs.append(t) }
-            current = ""
-        }
-        for raw in body.components(separatedBy: .newlines) {
-            let line = raw.replacingOccurrences(of: "\t", with: " ")
-            let t = line.trimmingCharacters(in: .whitespaces)
-            if t.isEmpty || t.unicodeScalars.allSatisfy({ rule.contains($0) }) { flush(); continue }
-            if ["❯", ">", "›", "$"].contains(t) || (t.hasPrefix("❯ ") && t.count < 3) { flush(); continue }
-            if status.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil { flush(); continue }
-            var text = t
-            for mark in ["⏺ ", "● ", "• "] where text.hasPrefix(mark) { text.removeFirst(mark.count) }
-            if !current.isEmpty && (line.hasPrefix(" ") || !current.hasSuffix(".")) {
-                current += " " + text
-            } else {
-                flush()
-                current = text
-            }
-        }
-        flush()
-        return paragraphs.suffix(3).joined(separator: "\n")
-    }
 }
 
 // Only the active slide offers a player to the floating header. Observe
@@ -116,20 +80,41 @@ private struct PlaybackButton: View {
     }
 }
 
+private enum FeedEntry: Identifiable, Equatable {
+    case prompt(ItemInfo)
+    case post(FeedPostInfo)
+
+    var id: String {
+        switch self {
+        case .prompt(let item): return "prompt:\(item.id)"
+        case .post(let post): return "post:\(post.id)"
+        }
+    }
+
+    var prompt: ItemInfo? {
+        if case .prompt(let item) = self { return item }
+        return nil
+    }
+
+    var post: FeedPostInfo? {
+        if case .post(let post) = self { return post }
+        return nil
+    }
+}
+
 struct InboxView: View {
     static let width: CGFloat = 460
 
     @ObservedObject var store = Store.shared
     @ObservedObject var model = InboxModel.shared
-    @ObservedObject var replies = Replies.shared
     @Environment(\.accessibilityReduceMotion) private var reduce
     @FocusState private var replyFocusedPostId: String?
     @State private var activeReelId: String?
-    @State private var reels: [FeedPostInfo] = []
+    @State private var entries: [FeedEntry] = []
     @State private var backlog = Set<String>()
     @State private var arrivals = ReelArrivals()
     @State private var refreshed = false
-    private var ready: Bool { model.shown && (refreshed || !reels.isEmpty) }
+    private var ready: Bool { model.shown && (refreshed || !entries.isEmpty) }
     @State private var headerPlayer: HeaderPlayer?
     @State private var hudBtnHovered = false
     var openPane: (String) -> Void
@@ -139,50 +124,81 @@ struct InboxView: View {
         store.state.inbox.filter(\.isLivePrompt).sorted { $0.at > $1.at }
     }
 
-    private var reviewedPrompt: ItemInfo? {
-        guard let id = model.reviewingPrompt else { return nil }
-        return liveAsks.first { $0.id == id }
-    }
-
-    // Only posts occupy pages. Inserting even a temporary prompt above the
-    // current slot changes the pager geometry during scrolling and typing.
-    private func updateReels(opening: Bool = false) {
+    private func updateEntries(opening: Bool = false) {
         guard model.shown else { return }
-        let old = opening ? [] : reels.map(\.id)
+        let old = opening ? [] : entries.map(\.id)
+        let oldPostIds = opening ? [] : entries.compactMap(\.post).map(\.id)
         let fresh = store.feed.posts.filter { $0.priority == true }
         let older = opening ? [] : fresh.filter { backlog.contains($0.id) }
-        let items = stableReels(opening ? fresh : fresh.filter { !backlog.contains($0.id) },
-                                history: older + store.feed.posts.filter { $0.priority != true }, order: old)
+        let orderedPosts = stableReels(
+            opening ? fresh : fresh.filter { !backlog.contains($0.id) },
+            history: older + store.feed.posts.filter { $0.priority != true },
+            order: oldPostIds
+        )
         backlog = Set(store.feed.overflow ?? [])
-        reels = items
+        let promptEntries = liveAsks.map(FeedEntry.prompt)
+        let postEntries = orderedPosts.map(FeedEntry.post)
+        let combined = promptEntries + postEntries
+        entries = combined
+
         if opening {
-            activeReelId = items.first?.id
+            if let req = model.requestedPromptId,
+               combined.contains(where: { $0.id == "prompt:\(req)" }) {
+                activeReelId = "prompt:\(req)"
+            } else {
+                activeReelId = combined.first?.id
+            }
+            model.requestedPromptId = nil
             return
         }
-        if items.isEmpty { model.hudHidden = false }
-        arrivals.refresh(previous: old, current: items.map(\.id), active: activeReelId,
-                         unseen: Set(fresh.map(\.id)), overflow: Set(older.map(\.id)))
-        if !items.contains(where: { $0.id == activeReelId }) {
+
+        if combined.isEmpty { model.hudHidden = false }
+
+        // If Reflex explicitly surfaced a new prompt and the user isn't actively
+        // typing a reply or inspecting comments, jump straight to that prompt.
+        if let req = model.requestedPromptId {
+            let target = "prompt:\(req)"
+            if combined.contains(where: { $0.id == target }) {
+                if replyFocusedPostId == nil && model.commentsOpenPostId == nil && !model.videoFullScreen {
+                    activeReelId = target
+                }
+                model.requestedPromptId = nil
+            }
+        }
+
+        let unseenIds = Set(fresh.map { "post:\($0.id)" })
+        let overflowIds = Set(older.map { "post:\($0.id)" })
+        arrivals.refresh(previous: old, current: combined.map(\.id), active: activeReelId,
+                         unseen: unseenIds, overflow: overflowIds)
+        if !combined.contains(where: { $0.id == activeReelId }) {
             let index = activeReelId.flatMap { old.firstIndex(of: $0) } ?? 0
-            activeReelId = items.isEmpty ? nil : items[min(index, items.count - 1)].id
+            activeReelId = combined.isEmpty ? nil : combined[min(index, combined.count - 1)].id
         }
     }
 
     private var currentIndex: Int {
-        guard let activeReelId, let idx = reels.firstIndex(where: { $0.id == activeReelId }) else { return 0 }
+        guard let activeReelId, let idx = entries.firstIndex(where: { $0.id == activeReelId }) else { return 0 }
         return idx
     }
 
     private var canStartAtTop: Bool {
-        !refreshed && reels.isEmpty
+        !refreshed && entries.isEmpty
+    }
+
+    private var currentEntry: FeedEntry? {
+        entries.first { $0.id == activeReelId } ?? entries.first
+    }
+
+    private var currentPrompt: ItemInfo? {
+        currentEntry?.prompt
     }
 
     private var currentReel: FeedPostInfo? {
-        reels.first { $0.id == activeReelId }
+        currentEntry?.post
     }
 
     private var readingPost: FeedPostInfo? {
-        guard ready, reviewedPrompt == nil, let post = currentReel,
+        guard ready, let post = currentReel,
               post.status == "open", post.read == false else { return nil }
         return post
     }
@@ -203,15 +219,14 @@ struct InboxView: View {
     var body: some View {
         ScrollViewReader { scrollProxy in
             ZStack(alignment: .top) {
-                // Keep the cards mounted so closing the panel preserves per-slide drafts.
-                ReelPager(items: reels, width: InboxView.width, height: stageHeight,
+                // Prompts and posts live together as first-class pages in the Feed.
+                ReelPager(items: entries, width: InboxView.width, height: stageHeight,
                           position: $activeReelId, shown: model.shown && ready, proxy: scrollProxy) {
                     entry, nearby in
-                    reelRow(entry, nearby: ready && nearby)
+                    entryRow(entry, nearby: ready && nearby)
                 }
-                .opacity(ready && reviewedPrompt == nil ? 1 : 0)
-                .allowsHitTesting(ready && reviewedPrompt == nil)
-                .accessibilityHidden(reviewedPrompt != nil)
+                .opacity(ready ? 1 : 0)
+                .allowsHitTesting(ready)
                 if !ready {
                     ReelPlaceholder()
                         .padding(.horizontal, ReelLayout.inset)
@@ -219,12 +234,8 @@ struct InboxView: View {
                         .padding(.bottom, ReelLayout.inset)
                 }
 
-                if let prompt = reviewedPrompt {
-                    promptReview(prompt)
-                } else {
-                    if ready && reels.isEmpty { emptyStage }
-                    floatingHeader
-                }
+                if ready && entries.isEmpty { emptyStage }
+                floatingHeader
             }
             .frame(width: InboxView.width, height: stageHeight)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -245,9 +256,9 @@ struct InboxView: View {
                 if shown {
                     // Seed the pager before starting I/O. Subsequent snapshots
                     // reconcile against the page the reader has reached.
-                    updateReels(opening: true)
+                    updateEntries(opening: true)
                 } else {
-                    model.reviewingPrompt = nil
+                    model.requestedPromptId = nil
                     refreshed = false
                     activeReelId = nil
                     arrivals = ReelArrivals()
@@ -258,80 +269,54 @@ struct InboxView: View {
             }
             .task(id: model.shown) {
                 guard model.shown else { return }
-                replies.refresh(liveAsks, agents: store.state.agents)
                 await store.refreshFeed()
                 guard !Task.isCancelled, model.shown else { return }
-                // SwiftUI may deliver the snapshot change after this task resumes.
-                updateReels(opening: canStartAtTop)
+                updateEntries(opening: canStartAtTop)
                 refreshed = true
             }
             .onChange(of: activeReelId) { _, new in
                 if model.commentsOpenPostId != nil { model.commentsOpenPostId = nil }
-                arrivals.visit(new, first: reels.first?.id)
+                arrivals.visit(new, first: entries.first?.id)
             }
             .onChange(of: readingPost, initial: true) { _, post in
                 if let post { store.markFeedRead(post) }
             }
             .onChange(of: store.feed) { _, _ in
-                // A visible cached card already belongs to the reader.
-                updateReels(opening: canStartAtTop)
+                updateEntries(opening: canStartAtTop)
             }
-            .onChange(of: liveAsks) { _, requests in
-                if let id = model.reviewingPrompt, !requests.contains(where: { $0.id == id }) {
-                    model.reviewingPrompt = nil
-                }
-                replies.refresh(requests, agents: store.state.agents)
+            .onChange(of: liveAsks) { _, _ in
+                updateEntries(opening: canStartAtTop)
             }
-            .task(id: model.shown) {
-                while model.shown && !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    replies.refresh(liveAsks, agents: store.state.agents)
-                }
+            .onChange(of: model.requestedPromptId) { _, req in
+                guard req != nil, model.shown else { return }
+                updateEntries(opening: false)
             }
         }
     }
 
-    private func reply(_ item: ItemInfo) -> String? {
-        Replies.session(of: item, in: store.state.agents) == nil ? nil : replies.text[item.id]
-    }
-
-    private func promptReview(_ item: ItemInfo) -> some View {
-        let requests = liveAsks
-        let index = requests.firstIndex { $0.id == item.id } ?? 0
-        return ZStack(alignment: .top) {
+    @ViewBuilder
+    private func entryRow(_ entry: FeedEntry, nearby: Bool) -> some View {
+        switch entry {
+        case .prompt(let item):
             LivePromptReelCard(
                 item: item,
+                agent: store.state.agents.first { $0.pane == item.pane },
                 harness: HarnessLogo.harness(for: item, agent: store.state.agents.first { $0.pane == item.pane }) ?? "",
-                reply: (item.options.isEmpty || item.isQueuedCodexQuestion || item.isCodexFolderAccess) ? item.body : reply(item),
                 now: nowMs,
                 pending: store.state.pending.first { $0.item == item.id },
                 answer: { store.answer(item: item, key: $0) },
+                dismiss: { store.dismiss([item.id]) },
                 open: { if !item.pane.isEmpty { openPane(item.pane) } }
             )
-            .id(item.id)
-            HStack {
-                ReelNotice("Back to feed") { model.reviewingPrompt = nil }
-                Spacer()
-                if requests.count > 1 {
-                    ReelNavigation(index: index, count: requests.count,
-                                   scrollToTop: { model.reviewingPrompt = requests.first?.id },
-                                   step: stepPrompt)
-                }
-            }
-            .padding(ReelLayout.inset)
+            .id(entry.id)
+        case .post(let post):
+            reelRow(post, nearby: nearby)
         }
-    }
-
-    private func stepPrompt(_ delta: Int) {
-        let requests = liveAsks
-        guard let index = requests.firstIndex(where: { $0.id == model.reviewingPrompt }),
-              requests.indices.contains(index + delta) else { return }
-        model.reviewingPrompt = requests[index + delta].id
     }
 
     @ViewBuilder
     private func reelRow(_ post: FeedPostInfo, nearby: Bool) -> some View {
-        let isActive = ready && model.shown && reviewedPrompt == nil && post.id == (activeReelId ?? reels.first?.id)
+        let isActive = ready && model.shown && ("post:\(post.id)") == (activeReelId ?? entries.first?.id)
         let live = nearby && store.liveAgent(for: post) != nil
             && (post.machine.isEmpty || !BoatLifetime.shared.needsWake(post.machine))
         FeedReelCard(
@@ -375,23 +360,25 @@ struct InboxView: View {
 
     private func scrollToTop() {
         arrivals = ReelArrivals()
-        activeReelId = reels.first?.id
+        activeReelId = entries.first?.id
     }
 
     private var floatingHeader: some View {
         let commentsOpen = model.commentsOpenPostId != nil
         let hideChrome = model.hudHidden || commentsOpen
         return HStack(spacing: 6) {
-            if !hideChrome, let prompt = liveAsks.first {
-                ReelNotice("Needs you · \(liveAsks.count)") {
+            if !hideChrome, currentPrompt == nil, let prompt = liveAsks.first {
+                ReelNotice("↑ Needs you · \(liveAsks.count)") {
                     replyFocusedPostId = nil
-                    model.reviewingPrompt = prompt.id
+                    withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
+                        activeReelId = "prompt:\(prompt.id)"
+                    }
                 }
             }
-            if !hideChrome, currentIndex > 0 {
-                if let post = reels.first(where: { arrivals.posts.contains($0.id) }) {
+            if !hideChrome, currentIndex > 0, currentPrompt == nil {
+                if let entry = entries.first(where: { arrivals.posts.contains($0.id) }) {
                     let count = arrivals.posts.count
-                    ReelNotice(count == 1 ? "↑ New post" : "↑ \(count) new posts") { activeReelId = post.id }
+                    ReelNotice(count == 1 ? "↑ New post" : "↑ \(count) new posts") { activeReelId = entry.id }
                 }
             }
             Spacer(minLength: 4)
@@ -408,8 +395,8 @@ struct InboxView: View {
                     .allowsHitTesting(!hideChrome)
             }
 
-            if !ready || reels.count > 1 {
-                ReelNavigation(index: currentIndex, count: ready ? reels.count : 0,
+            if !ready || entries.count > 1 {
+                ReelNavigation(index: currentIndex, count: ready ? entries.count : 0,
                                scrollToTop: scrollToTop, step: stepReel)
                     .opacity(hideChrome ? 0 : 1)
                     .allowsHitTesting(!hideChrome)
@@ -417,13 +404,13 @@ struct InboxView: View {
 
             // The preference arrives a layout pass after the active ID. Keep
             // the slot during handoff, but never dispatch to the previous post.
-            if ready && !hideChrome, let headerPlayer {
+            if ready && !hideChrome, currentPrompt == nil, let headerPlayer {
                 PlaybackButton(controller: headerPlayer.controller, imageStory: headerPlayer.imageStory)
-                    .disabled(headerPlayer.post != activeReelId)
+                    .disabled("post:\(headerPlayer.post)" != activeReelId)
                     .transition(.scale.combined(with: .opacity))
             }
 
-            if ready && !reels.isEmpty && !commentsOpen {
+            if ready && !entries.isEmpty && currentPrompt == nil && !commentsOpen {
                 Button {
                     withAnimation(Motion.micro) {
                         replyFocusedPostId = nil
@@ -500,24 +487,24 @@ struct InboxView: View {
     // MARK: Keyboard Navigation
 
     private func stepReel(_ delta: Int) {
-        guard !reels.isEmpty else { return }
-        let next = max(0, min(reels.count - 1, currentIndex + delta))
+        guard !entries.isEmpty else { return }
+        let next = max(0, min(entries.count - 1, currentIndex + delta))
         withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
-            activeReelId = reels[next].id
+            activeReelId = entries[next].id
         }
     }
 
     private func handle(_ press: KeyPress) -> KeyPress.Result {
-        if let item = reviewedPrompt {
+        if let item = currentPrompt {
             switch press.key {
-            case .escape: model.reviewingPrompt = nil
-            case .downArrow: stepPrompt(1)
-            case .upArrow: stepPrompt(-1)
+            case .escape: close()
+            case .downArrow: stepReel(1)
+            case .upArrow: stepReel(-1)
             case .return: if !item.pane.isEmpty { openPane(item.pane) }
             default:
                 let key = press.characters.lowercased()
-                if key == "j" { stepPrompt(1) }
-                else if key == "k" { stepPrompt(-1) }
+                if key == "j" { stepReel(1) }
+                else if key == "k" { stepReel(-1) }
                 else if (key == "r" && item.isQueuedCodexQuestion) ||
                             (key.count == 1 && "123456789".contains(key) && item.options.contains { $0.key == key }) {
                     store.answer(item: item, key: key)
@@ -2176,74 +2163,111 @@ private struct FeedReplyImageThumb: View {
 
 private struct LivePromptReelCard: View {
     let item: ItemInfo
+    let agent: AgentInfo?
     let harness: String
-    let reply: String?
     let now: Int
     let pending: PendingInfo?
     let answer: (String) -> Void
+    let dismiss: () -> Void
     let open: () -> Void
 
-    @ObservedObject private var inbox = InboxModel.shared
+    @ObservedObject private var asks = Asks.shared
+    @ObservedObject private var lifetime = BoatLifetime.shared
     @Environment(\.colorScheme) private var scheme
     @State private var hoveredTip: String?
+    @State private var screenPrompt: ScreenPrompt?
+    @State private var expanded = false
+    @State private var codeHeight: CGFloat = 0
 
-    @State private var prepared: (prompt: ScreenPrompt, text: String)?
-
-    private nonisolated static func prepare(_ item: ItemInfo) -> (ScreenPrompt, String) {
-        let prompt = ScreenPrompt(item)
-        if let ask = prompt.detail, ask.header?.hasPrefix("Subagent") == true {
-            if let code = ask.code, !code.isEmpty {
-                return (prompt, "\(ask.question)\n```\n\(code)\n```")
-            }
-            return (prompt, ask.question)
-        }
-        return (prompt, InboxText.gist(item.body))
+    private var ask: AskDetail? {
+        guard item.kind != "route", !item.options.isEmpty else { return nil }
+        return asks.ask(for: item) ?? screenPrompt?.detail(for: item)
     }
+
+    private var headerTitle: String {
+        if item.kind == "route" { return "Where should this go?" }
+        if let t = agent?.title, !t.isEmpty { return t }
+        return item.agent
+    }
+
+    private var questionText: String {
+        if item.kind == "route" { return item.body }
+        if let q = ask?.question, !q.isEmpty { return q }
+        if let q = questionLine(item.body), !q.isEmpty { return q }
+        return "Waiting for your answer in terminal"
+    }
+
+    private var subtitleText: String {
+        if item.kind == "route" { return "Pick where your request goes" }
+        let m = Machines.machine(of: item.pane)
+        if !m.isEmpty, lifetime.resuming.contains(m) { return "Resuming \(m)…" }
+        if !m.isEmpty, lifetime.isDown(m) { return "\(m) paused · answering or opening resumes it" }
+        if item.body.hasSuffix("Draft focused · answering will stash it") {
+            return "Draft focused · answering will stash it"
+        }
+        if let agent {
+            let place = agent.remote ? "\(agent.folder) on \(agent.machine)" : agent.folder
+            return place.isEmpty ? item.agent : "\(item.agent) · \(place)"
+        }
+        return item.agent
+    }
+
+    private func choice(_ o: OptionInfo) -> AskChoice {
+        ask?.choices[o.key] ?? AskChoice(label: o.label.bare)
+    }
+
     private var kind: String { item.kind == "route" ? "discovery" : "decision" }
 
     var body: some View {
-        let current = prepared?.prompt.item == item ? prepared : nil
-        let askDetail = current?.prompt.detail
-        let gist = current?.text ?? ""
-        return ZStack {
+        ZStack {
             ReelBackdrop(kind: kind)
 
             VStack(spacing: 0) {
-                Spacer(minLength: 64)
-                VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 5) {
+                Spacer(minLength: 56)
+                VStack(alignment: .leading, spacing: 11) {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
-                            Text(item.agent)
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text(askDetail?.header?.hasPrefix("Subagent") == true ? (askDetail?.header ?? "Needs you") : "Needs you")
-                                .font(.system(size: 10, weight: .bold))
+                            Text(ask?.header ?? "Needs you")
+                                .font(.system(size: 10.5, weight: .bold))
                                 .foregroundStyle(Tone.blocked)
-                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .padding(.horizontal, 8).padding(.vertical, 2.5)
                                 .background(Tone.blocked.opacity(0.16), in: Capsule())
+                            if let step = ask?.step {
+                                Text("Question \(step.n) of \(step.of)")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
                             Circle().fill(Tone.blocked).frame(width: 6, height: 6)
                         }
 
-                        if !item.title.isEmpty && item.title != "needs you" {
-                            Text(FeedMarkdown.inline(item.title, fontSize: FeedMarkdown.bodyFontSize, baseBold: true, onDark: scheme == .dark))
-                                .font(.system(size: FeedMarkdown.bodyFontSize, weight: .semibold))
+                        Text(headerTitle)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+
+                        Text(subtitleText)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+
+                        Text(questionText)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 4)
+
+                        if ask?.code == nil, let note = ask?.note, !note.isEmpty {
+                            Text(note)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
                                 .lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .padding(.top, 2)
-                                .padding(.bottom, 4)
                         }
 
-                        if let text = reply ?? (gist.isEmpty ? nil : gist) {
-                            ViewThatFits(in: .vertical) {
-                                FeedMarkdownView(text: text, fontSize: FeedMarkdown.bodyFontSize, onDark: scheme == .dark)
-
-                                ScrollView {
-                                    FeedMarkdownView(text: text, fontSize: FeedMarkdown.bodyFontSize, onDark: scheme == .dark)
-                                        .padding(.trailing, 4)
-                                }
-                                .frame(maxHeight: 260)
-                            }
+                        if let code = ask?.code, !code.isEmpty {
+                            codeBlock(code, note: ask?.note)
+                                .padding(.top, 2)
                         }
                     }
                     .padding(.trailing, 54)
@@ -2251,27 +2275,45 @@ private struct LivePromptReelCard: View {
                     if let pending {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text(pending.label)
+                            Text(pending.label.bare)
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(Color.primary.opacity(0.06), in: Capsule())
-                    } else {
+                    } else if !item.options.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(item.options) { opt in
+                                let c = choice(opt)
                                 Button { answer(opt.key) } label: {
-                                    HStack(spacing: 9) {
+                                    HStack(alignment: .top, spacing: 9) {
                                         Text(opt.key)
                                             .font(.system(size: 11, weight: .bold, design: .monospaced))
                                             .foregroundStyle(Tone.blocked)
                                             .frame(minWidth: 22, minHeight: 22)
                                             .padding(.horizontal, 4)
                                             .background(Tone.blocked.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        Text(askDetail?.choices[opt.key]?.label ?? opt.label)
-                                            .font(.system(size: 12.5, weight: .semibold))
-                                            .foregroundStyle(.primary)
-                                            .multilineTextAlignment(.leading)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(c.label)
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                                .foregroundStyle(.primary)
+                                                .multilineTextAlignment(.leading)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                            if let detail = c.detail, !detail.isEmpty {
+                                                Text(detail)
+                                                    .font(.system(size: 11.5))
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(3)
+                                                    .multilineTextAlignment(.leading)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                            if c.preview {
+                                                Label("Preview in terminal", systemImage: "rectangle.on.rectangle")
+                                                    .font(.system(size: 10.5, weight: .medium))
+                                                    .foregroundStyle(.secondary)
+                                                    .padding(.top, 1)
+                                            }
+                                        }
                                         Spacer(minLength: 0)
                                     }
                                     .padding(.horizontal, 11).padding(.vertical, 8)
@@ -2283,18 +2325,26 @@ private struct LivePromptReelCard: View {
                             }
                         }
                         .padding(.trailing, 54)
+                    } else if !item.pane.isEmpty {
+                        Button(action: open) {
+                            Label("Answer in terminal", systemImage: "terminal")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 12).padding(.vertical, 9)
+                                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8))
+                        }
+                        .buttonStyle(Pressable())
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+                .padding(.bottom, 18)
             }
-            .opacity(inbox.hudHidden ? 0 : 1)
-            .allowsHitTesting(!inbox.hudHidden)
 
-            // Live prompts stay pending until the terminal moves on.
+            // Right-side action rail: Open terminal & Dismiss
             VStack {
                 Spacer()
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     if !item.pane.isEmpty {
                         Button(action: open) {
                             VStack(spacing: 3) {
@@ -2321,21 +2371,78 @@ private struct LivePromptReelCard: View {
                             }
                         }
                     }
+                    Button(action: dismiss) {
+                        VStack(spacing: 3) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 32, height: 32)
+                                .background(.regularMaterial, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.8))
+                            Text("Clear")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.trailing, 14)
                 .padding(.bottom, 22)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
-            .opacity(inbox.hudHidden ? 0 : 1)
-            .allowsHitTesting(!inbox.hudHidden)
         }
         .clipped()
-        .animation(Motion.micro, value: inbox.hudHidden)
+        .animation(Motion.swap, value: ask)
         .task(id: item) {
-            let result = await Blocking.run { [item] in Self.prepare(item) }
+            guard asks.ask(for: item) == nil else { return }
+            let parsed = await Blocking.run { [item] in ScreenPrompt(item) }
             guard !Task.isCancelled else { return }
-            prepared = result
+            screenPrompt = parsed
         }
+        .task(id: item) {
+            await asks.load(item, agent: agent)
+        }
+        .onChange(of: item.pane) { expanded = false }
+    }
+
+    private func codeBlock(_ code: String, note: String?) -> some View {
+        let long = code.count > 160 || code.filter { $0 == "\n" }.count > 2
+        let text = Text(code)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        return VStack(alignment: .leading, spacing: 6) {
+            if expanded {
+                ScrollView {
+                    text.textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { codeHeight = $0 }
+                }
+                .scrollIndicators(.automatic)
+                .frame(height: min(max(codeHeight, 14), 220))
+            } else {
+                text.lineLimit(4).truncationMode(.tail)
+            }
+            if long || (note != nil && !(note ?? "").isEmpty) {
+                HStack(spacing: 6) {
+                    if let note, !note.isEmpty {
+                        Text(note).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if long {
+                        Button(expanded ? "Less" : "Show all") {
+                            withAnimation(Motion.swap) { expanded.toggle() }
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.system(size: 10.5, weight: .medium))
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Color.primary.opacity(scheme == .dark ? 0.08 : 0.055), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.7))
     }
 
     private func askTooltipPill(_ tip: String) -> some View {

@@ -618,6 +618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let sideView = RailSide(openAgent: { [weak self] a in self?.showPane(a.pane) },
                                 openBar: { [weak self] a in self?.openBar(pinned: a) },
+                                openInbox: { [weak self] in self?.presentInbox() },
                                 reveal: { a in HerdrWindow.reveal(pane: a.pane) })
         let sp = Panels.floating(sideView, size: NSSize(width: 1, height: 1), key: false)
         sp.level = .statusBar
@@ -660,15 +661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.placeStrip()
         }
         edge.keepOpen = { false }
-        edge.showingPermission = {
-            let rail = RailModel.shared
-            let store = Store.shared
-            guard Rail.side(rail, store, otherSideOpen: Rail.otherSideOpen) == .question,
-                  let item = Rail.card(rail, store.state.inbox), item.isActionableAsk else { return false }
-            return store.state.agents.contains {
-                $0.pane == item.pane && $0.status == "blocked" && $0.blockKind == "permission"
-            }
-        }
+        edge.showingPermission = { false }
         edge.menuOpen = { [weak self] in self?.hasOpenPopupMenu ?? false }
         // Quiet while the bar, inbox, desktops, or pairing panel actually has
         // the keys: one left behind another window must not deaden the edge.
@@ -681,10 +674,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return bar || inbox || desktops || pairing
         }
         // Only claim keyboard focus when the rail side shows an interactive
-        // surface (agent list or question card), never for the bare column.
+        // surface (agent list), never for the bare column.
         edge.wantsKeys = {
             switch Rail.side(RailModel.shared, Store.shared, otherSideOpen: Rail.otherSideOpen) {
-            case .agents, .question: return true
+            case .agents: return true
             case .none, .pill: return false
             }
         }
@@ -798,17 +791,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Store.shared.$peek.map { $0?.id }.removeDuplicates().sink { [weak self] id in
             guard let id, Settings.shared.surfaceQuestions else { return }
             DispatchQueue.main.async {
-                // The open feed has its own prompt notice. Do not surface a
-                // second panel or change the rail selection behind the reader.
-                guard !InboxModel.shared.shown else { return }
-                let rail = RailModel.shared
-                let cards = Rail.questions(Store.shared.state.inbox)
-                guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
-                if !rail.visible || !rail.hovering {
-                    rail.closeSide()
-                    rail.cardIndex = index
-                }
-                self?.edge.surface()
+                self?.presentInbox(focusPromptId: id)
             }
         }.store(in: &bag)
         setupClickAway()
@@ -907,7 +890,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hideDesktops()
         }
         if InboxModel.shared.shown, !(inboxRect()?.contains(p) ?? false) {
-            hideInbox()
+            if ProcessInfo.processInfo.systemUptime >= inboxSurfacedGraceUntil {
+                hideInbox()
+            }
         }
         // (Dev launches that pin the rail open for a screenshot keep it open.)
         let pinned = ProcessInfo.processInfo.environment["REFLEX_SHOW"].map { ["rail", "agents", "railclick"].contains($0) } ?? false
@@ -1052,6 +1037,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     enum SidePanel { case inbox, desktops, pairing }
     private var desktopsTicket = 0
     private var inboxTicket = 0
+    private var inboxSurfacedGraceUntil: TimeInterval = 0
     private var pairingTicket = 0
 
     /// Hide all dedicated floating panels that share the rail's side slot
@@ -1321,14 +1307,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Inbox — grows out of the rail
 
     @objc func showInbox() {
+        if InboxModel.shared.shown { hideInbox(); return }
+        presentInbox()
+    }
+
+    /// Open the Feed (without toggling it closed if already open), optionally
+    /// focusing a newly surfaced prompt card.
+    func presentInbox(focusPromptId: Int? = nil) {
+        if let focusPromptId {
+            InboxModel.shared.requestedPromptId = focusPromptId
+            inboxSurfacedGraceUntil = ProcessInfo.processInfo.systemUptime + 0.8
+        }
         if inbox == nil {
             let view = InboxView(openPane: { [weak self] p in self?.showPane(p) },
                                  close: { [weak self] in self?.hideInbox() })
             let p = Panels.floating(view, size: NSSize(width: InboxView.width, height: 320), key: true)
             p.onEscape = { [weak self] in
-                if InboxModel.shared.reviewingPrompt != nil {
-                    InboxModel.shared.reviewingPrompt = nil
-                } else if InboxModel.shared.commentsOpenPostId != nil {
+                if InboxModel.shared.commentsOpenPostId != nil {
                     InboxModel.shared.commentsOpenPostId = nil
                 } else if InboxModel.shared.hudHidden {
                     InboxModel.shared.hudHidden = false
@@ -1345,7 +1340,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             inbox = p
         }
-        if InboxModel.shared.shown { hideInbox(); return }
+        if InboxModel.shared.shown {
+            if focusPromptId != nil, let w = inbox, !InboxModel.shared.videoFullScreen {
+                w.orderFrontRegardless()
+                w.makeKey()
+            }
+            return
+        }
         RailModel.shared.closeSide()
         edge.hide(returnFocus: false)
         closeMenuPanel()
@@ -1493,11 +1494,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if command.target == pane { command.target = nil }
     }
 
-    /// The rail out where it's anchored, like a notification (a machine
-    /// event that needs you).
+    /// Surface the Feed when a machine event or prompt needs attention.
     func surfaceRail() {
-        guard !InboxModel.shared.shown else { return }
-        edge.surface()
+        presentInbox()
     }
 
     func showPane(_ pane: String, forceLocal: Bool = false) {

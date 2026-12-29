@@ -78,7 +78,7 @@ final class Asks: ObservableObject {
     func load(_ item: ItemInfo, agent: AgentInfo?) async {
         // A pane with no question any more: its last one is not shown again.
         forget(keeping: Set(Store.shared.state.inbox.filter { $0.kind == "ask" }.map(\.pane)))
-        if item.options.isEmpty || item.isQueuedCodexQuestion || item.isCodexFolderAccess || item.isArrowFolderAccess || detail[item.pane]?.item == item.id { return }
+        if item.options.isEmpty || item.isQueuedCodexQuestion || item.isCodexFolderAccess || item.isArrowFolderAccess || item.isCodexHooksReview || detail[item.pane]?.item == item.id { return }
         let screen = await Client.local.pane(item.pane, lines: 30)
         var url: URL?
         if let a = agent, a.kind == "claude", !a.session.isEmpty {
@@ -348,6 +348,12 @@ final class Asks: ObservableObject {
     /// screen (never older scrollback prose), including header, reason, command
     /// or target code block, and formatted choices across harnesses.
     nonisolated static func fromScreen(_ item: ItemInfo, _ screen: String) -> AskDetail? {
+        if item.isQueuedCodexQuestion {
+            let first = item.body.components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty } ?? "Codex has a question for you."
+            return AskDetail(header: "Question", question: first)
+        }
         if item.isCodexFolderAccess {
             let parts = item.body.components(separatedBy: "\n")
             return AskDetail(header: "Folder access", question: parts[0], code: parts[1], note: parts.dropFirst(2).joined(separator: " "))
@@ -358,6 +364,15 @@ final class Asks: ObservableObject {
             let question = rows.last { $0.hasPrefix("Quick safety check:") || $0.hasPrefix("Do you trust ") }
             let path = rows.last { $0.hasPrefix("/") || $0.hasPrefix("~/") }
             return AskDetail(header: "Folder access", question: question ?? "Trust this folder?", code: path)
+        }
+        if item.isCodexHooksReview {
+            let rows = rawLines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let start = rows.lastIndex { $0.lowercased() == "hooks need review" } ?? 0
+            let stop = rows[start...].firstIndex {
+                $0.hasPrefix("›") || $0.hasPrefix("❯") || $0.hasPrefix(">") || $0.hasPrefix("1.")
+            } ?? rows.endIndex
+            let details = rows[min(start + 1, stop)..<stop].joined(separator: " ")
+            return AskDetail(header: "Hooks", question: "Hooks need review", note: details.isEmpty ? nil : details)
         }
         guard let anchor = optionsAnchor(rawLines, item: item) else { return nil }
         if rawLines[..<anchor.start].last(where: { !stripBox($0).isEmpty }).map({ stripBox($0) }) == "Do you want to proceed?",

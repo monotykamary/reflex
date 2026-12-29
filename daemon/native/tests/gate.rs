@@ -1232,6 +1232,99 @@ Antigravity CLI requires permission to read, edit, and execute files here.
 }
 
 #[tokio::test]
+async fn codex_hooks_review_surfaces_as_ask_without_auto_approving_and_answers() -> Result<()> {
+    let codex_hooks = "\
+Hooks need review
+1 hook is new or changed.
+Hooks can run outside the sandbox after you trust them.
+
+› 1. Review hooks
+  2. Trust all and continue
+  3. Continue without trusting (hooks won't run)
+
+enter confirm · esc skip";
+
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let core = MockCore::start(&dir.path().join("core.sock"))?;
+    let term = json!({
+        "address": "t-hooks",
+        "name": "t-hooks",
+        "state": "live",
+        "cwd": "/tmp/elmo-stalks-shrek",
+        "title": "codex · elmo-stalks-shrek",
+        "status": {"state": "unknown", "kind": "", "app": "codex"},
+        "status_ms": 402,
+        "labels": {"reflex.kind": "codex", "reflex.profile": "tom", "reflex.session": ""},
+        "foreground": {"pid": 4243, "cwd": "/tmp/elmo-stalks-shrek", "argv": ["codex"]},
+        "argv": ["codex"],
+        "keep": false
+    });
+    core.set_terminal(term, vec![codex_hooks.to_owned()]);
+    let server = Server::start_in(dir, "intent", "on").await?;
+
+    let state = timeout(Duration::from_secs(6), async {
+        loop {
+            let st = server.get("/api/state").await?;
+            if st["inbox"]
+                .as_array()
+                .is_some_and(|xs| xs.iter().any(|i| i["pane"] == "t-hooks" && i["kind"] == "ask"))
+            {
+                break Ok::<_, anyhow::Error>(st);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+
+    // Permission Guard must NEVER auto-approve Codex hooks review even in intent+away mode.
+    assert!(core.keys().is_empty(), "hooks review must require human approval");
+    let agent = state["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["pane"] == "t-hooks")
+        .unwrap();
+    assert_eq!(agent["status"], "blocked");
+    let ask = state["inbox"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["pane"] == "t-hooks" && i["kind"] == "ask")
+        .unwrap();
+    let opts = ask["options"].as_array().unwrap();
+    assert_eq!(opts.len(), 3);
+    assert_eq!(opts[0]["key"], "1");
+    assert_eq!(opts[0]["label"], "Review hooks");
+    assert_eq!(opts[0]["action"]["key"], "enter");
+    assert_eq!(opts[1]["key"], "2");
+    assert_eq!(opts[1]["label"], "Trust all and continue");
+    assert_eq!(opts[1]["action"]["key"], "down enter");
+    assert_eq!(opts[2]["key"], "3");
+    assert_eq!(opts[2]["label"], "Continue without trusting (hooks won't run)");
+    assert_eq!(opts[2]["action"]["key"], "down down enter");
+
+    // Answering choice 2 via Reflex delivers `down enter` to the terminal.
+    let ans = server
+        .post("/api/answer", json!({"item": ask["id"], "key": "2"}))
+        .await?;
+    assert_eq!(ans["ok"], true);
+    timeout(Duration::from_secs(6), async {
+        loop {
+            if !core.keys().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    assert_eq!(
+        core.keys()[0],
+        ("t-hooks".to_owned(), vec!["down".to_owned(), "enter".to_owned()])
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn tiered_fast_path_skips_jev_for_safe_work_and_catches_second_order_effects() -> Result<()> {
     let dir = tempfile::tempdir_in("/tmp")?;
     let logs = dir

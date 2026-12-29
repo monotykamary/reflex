@@ -178,6 +178,12 @@ extension ItemInfo: Identifiable {
             (body.lowercased().hasSuffix("esc to cancel") || hasTrustQuestion)
     }
 
+    public var isCodexHooksReview: Bool {
+        let low = body.lowercased()
+        return isActionableAsk
+            && (low.contains("hooks need review") || low.contains("hooks can run outside the sandbox"))
+    }
+
     /// Focusing a terminal acknowledges passive notices, never a pending choice.
     public func clearsOnFocus(of focusedPane: String) -> Bool {
         !focusedPane.isEmpty && pane == focusedPane && kind != "route" && !isActionableAsk
@@ -186,7 +192,7 @@ extension ItemInfo: Identifiable {
     /// Redraws and edits can generate new item IDs for the same prompt.
     public func shouldSurface(seen: Set<Int>?, lastAsked: Date?, now: Date) -> Bool {
         guard isActionableAsk else { return false }
-        let immediate = seen == nil || isQueuedCodexQuestion || isCodexFolderAccess || isArrowFolderAccess
+        let immediate = seen == nil || isQueuedCodexQuestion || isCodexFolderAccess || isArrowFolderAccess || isCodexHooksReview
         guard let seen else { return immediate }
         return !seen.contains(id) && (immediate || now.timeIntervalSince(lastAsked ?? .distantPast) > 10)
     }

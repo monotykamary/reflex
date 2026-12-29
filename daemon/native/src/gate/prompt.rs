@@ -212,6 +212,7 @@ impl Prompt {
         if tail
             .iter()
             .any(|l| l.to_ascii_lowercase().contains("trust this folder"))
+            || startup_review_prompt(screen)
         {
             return None;
         }
@@ -614,7 +615,7 @@ impl Gate {
                 let kind = s(a, "kind");
                 let pane = s(a, "pane");
                 let status = s(a, "status");
-                if folder_trust_prompt(&screen) {
+                if folder_trust_prompt(&screen) || startup_review_prompt(&screen) {
                     a["status"] = json!("blocked");
                     a["blockKind"] = json!("question");
                     a["screen"] = json!(screen);
@@ -707,7 +708,8 @@ impl Gate {
                 p.evaluating = None;
                 p.first_seen = None;
                 if s(agent, "status") == "blocked" {
-                    let is_trust = folder_trust_prompt(s(agent, "screen"));
+                    let is_trust = folder_trust_prompt(s(agent, "screen"))
+                        || startup_review_prompt(s(agent, "screen"));
                     if is_trust {
                         agent["blockKind"] = json!("question");
                     }
@@ -1836,6 +1838,153 @@ pub(super) fn folder_trust_prompt(screen: &str) -> bool {
     folder_trust_parse(screen, "").is_some()
 }
 
+// Startup/review selection menus (such as Codex's "Hooks need review" prompt)
+// that sit in `status=unknown` at launch with numbered options and an
+// `enter confirm` / `esc skip` footer. Never auto-approved by Permission Guard.
+fn startup_review_parse(screen: &str, pane: &str) -> Option<(String, Vec<Value>)> {
+    use std::sync::LazyLock;
+    static NUMBER: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^([❯›>▶●]?)\s*([1-9])[.)]\s+(.+)$").unwrap());
+    let mut lines: Vec<_> = screen
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if let Some(at) = lines
+        .iter()
+        .rposition(|l| l.contains("Queued") && l.contains("ctrl+enter to send now"))
+    {
+        lines.drain(..=at);
+    }
+    let rows = &lines[lines.len().saturating_sub(24)..];
+    if rows.is_empty() {
+        return None;
+    }
+    let mut found: Vec<(usize, bool, String, String)> = Vec::new();
+    for (idx, row) in rows.iter().enumerate() {
+        if let Some(c) = NUMBER.captures(row) {
+            let key = c[2].to_owned();
+            if key == "1" {
+                found.clear();
+            }
+            if key.parse::<usize>().ok() != Some(found.len() + 1) {
+                found.clear();
+                continue;
+            }
+            found.push((idx, !c[1].is_empty(), key, c[3].trim().to_owned()));
+        }
+    }
+    if found.len() < 2 || found.iter().filter(|f| f.1).count() != 1 {
+        return None;
+    }
+    let first_idx = found[0].0;
+    let last_idx = found.last()?.0;
+    if last_idx != first_idx + found.len() - 1 {
+        return None;
+    }
+    let tail = &rows[last_idx + 1..];
+    if tail.is_empty() || tail.len() > 4 {
+        return None;
+    }
+    if tail.iter().any(|l| {
+        let low = l.to_ascii_lowercase();
+        l.starts_with(['❯', '›', '>', '▶'])
+            || low.contains("send or clear your message")
+            || low.contains("ctrl+s to stash")
+            || low.contains("ctrl+enter to send now")
+            || low.contains("more lines")
+    }) {
+        return None;
+    }
+    let has_confirm_footer = tail.iter().any(|l| {
+        let low = l.to_ascii_lowercase();
+        (low.contains("enter confirm") || low.contains("enter to confirm"))
+            && (low.contains("esc skip")
+                || low.contains("esc to cancel")
+                || low.contains("esc cancel"))
+    });
+    if !has_confirm_footer {
+        return None;
+    }
+    let header_lines = &rows[..first_idx];
+    let has_review_heading = header_lines.iter().any(|l| {
+        let low = l.to_ascii_lowercase();
+        low == "hooks need review"
+            || low.contains("hook is new or changed")
+            || low.contains("hooks are new or changed")
+            || low.contains("hooks can run outside the sandbox")
+            || low.starts_with("review ")
+            || low.ends_with('?')
+    });
+    if !has_review_heading {
+        return None;
+    }
+    // Exclude ordinary tool-execution permission prompts so they go through Permission Guard.
+    if header_lines.iter().any(|l| {
+        matches!(
+            *l,
+            "Do you want to proceed?"
+                | "Would you like to run the following command?"
+                | "Would you like to make the following edits?"
+                | "Run this command?"
+                | "Accept this file edit?"
+                | "Allow creation of this file?"
+                | "Bash command"
+        ) || edit_heading(l).is_some()
+            || l.starts_with("Requesting permission for:")
+    }) {
+        return None;
+    }
+    let cursor = found.iter().position(|f| f.1)?;
+    let options: Vec<Value> = found
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, _, key, label))| {
+            let action = if idx == cursor {
+                "enter".to_owned()
+            } else if idx > cursor {
+                format!("{}enter", "down ".repeat(idx - cursor))
+            } else {
+                format!("{}enter", "up ".repeat(cursor - idx))
+            };
+            json!({"key": key, "label": label, "action": {"type": "press", "key": action, "pane": pane}})
+        })
+        .collect();
+    let heading = header_lines
+        .iter()
+        .copied()
+        .rev()
+        .take(3)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n");
+    let key = format!(
+        "startup-review\n{}\n{}",
+        heading,
+        serde_json::to_string(&options).unwrap_or_default()
+    );
+    Some((key, options))
+}
+
+pub(super) fn startup_review_prompt(screen: &str) -> bool {
+    startup_review_parse(screen, "").is_some()
+}
+
+fn startup_review_options(screen: &str, pane: &str) -> Vec<Value> {
+    startup_review_parse(screen, pane)
+        .map(|(_, opts)| opts)
+        .unwrap_or_default()
+}
+
+fn startup_review_same(expected: &str, live: &str, pane: &str) -> bool {
+    matches!(
+        (startup_review_parse(expected, pane), startup_review_parse(live, pane)),
+        (Some((a, _)), Some((b, _))) if a == b
+    )
+}
+
 fn folder_trust_options(screen: &str, pane: &str) -> Vec<Value> {
     folder_trust_parse(screen, pane)
         .map(|(_, opts)| opts)
@@ -1853,6 +2002,7 @@ pub fn same_prompt(expected: &str, live: &str, pane: &str) -> bool {
     agy::same_active_prompt(expected, live, pane)
         || claude_same_modal(expected, live)
         || folder_trust_same(expected, live, pane)
+        || startup_review_same(expected, live, pane)
 }
 
 // Use only the focused group at the bottom of the active screen. A menu that
@@ -1875,6 +2025,10 @@ pub fn menu_options(screen: &str, pane: &str) -> Vec<Value> {
     let rows_offset = lines.len().saturating_sub(24);
     let rows = &lines[rows_offset..];
     let choice = |key: &str, label: &str, action: &str| json!({"key":key,"label":label,"action":{"type":"press","key":action,"pane":pane}});
+    let review = startup_review_options(screen, pane);
+    if !review.is_empty() {
+        return review;
+    }
     if let Some(at) = rows.iter().rposition(|l| *l == "• Queued follow-up inputs") {
         if rows.get(at + 2) == Some(&"⇧← to answer")
             && rows.get(at + 3).is_some_and(|l| l.starts_with('›'))
@@ -2156,5 +2310,33 @@ Do you trust the contents of this project?
   No, exit";
         assert!(!folder_trust_prompt(prose_trust));
         assert!(menu_options(prose_trust, "t1yj").is_empty());
+
+        // Codex "Hooks need review" startup modal is caught as a non-auto-approvable question
+        // with arrow+enter key actions.
+        let hooks_review = "\
+Hooks need review
+1 hook is new or changed.
+Hooks can run outside the sandbox after you trust them.
+
+› 1. Review hooks
+  2. Trust all and continue
+  3. Continue without trusting (hooks won't run)
+
+enter confirm · esc skip";
+        assert!(startup_review_prompt(hooks_review));
+        assert!(Prompt::parse(&json!({
+            "pane": "mini2/t5", "kind": "codex", "status": "blocked", "blockKind": "question",
+            "screen": hooks_review
+        }))
+        .is_none());
+        let hooks_opts = menu_options(hooks_review, "mini2/t5");
+        assert_eq!(hooks_opts.len(), 3);
+        assert_eq!(hooks_opts[0]["label"], "Review hooks");
+        assert_eq!(hooks_opts[0]["action"]["key"], "enter");
+        assert_eq!(hooks_opts[1]["label"], "Trust all and continue");
+        assert_eq!(hooks_opts[1]["action"]["key"], "down enter");
+        assert_eq!(hooks_opts[2]["label"], "Continue without trusting (hooks won't run)");
+        assert_eq!(hooks_opts[2]["action"]["key"], "down down enter");
+        assert!(same_prompt(hooks_review, hooks_review, "mini2/t5"));
     }
 }

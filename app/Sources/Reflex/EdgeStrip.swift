@@ -20,10 +20,8 @@ final class RailModel: ObservableObject {
     @Published var visible = false
     /// 0…1 while the pointer rests on the edge (drawn by the sliver panel).
     @Published var dwell: CGFloat = CGFloat(Double(ProcessInfo.processInfo.environment["REFLEX_DEBUG_DWELL"] ?? "") ?? 0)
-    /// Which question card is showing when several wait.
-    @Published var cardIndex = 0
-    /// Beside the buttons: the question, the agent list, or whichever fits.
-    enum Panel { case auto, question, agents }
+    /// Beside the buttons: the agent list, or hover pill.
+    enum Panel { case auto, agents }
     @Published var panel: Panel = .auto
     /// Typed while the pointer is on the agent list: filters it.
     @Published var filter = ""
@@ -393,7 +391,7 @@ private struct PillButton: View {
 
 /// What sits beside the column.
 enum RailSideMode: Equatable {
-    case none, question, agents
+    case none, agents
     /// A hovered dot's status pill, at that dot's row.
     case pill(index: Int, status: String, harness: String?, label: String, word: String)
 }
@@ -475,11 +473,6 @@ extension Rail {
         inbox.filter(\.isLivePrompt)
     }
 
-    static func card(_ rail: RailModel, _ inbox: [ItemInfo]) -> ItemInfo? {
-        let q = questions(inbox)
-        return q.indices.contains(rail.cardIndex) ? q[rail.cardIndex] : q.first
-    }
-
     /// Whether any dedicated floating panel beside the rail (Inbox, Desktops,
     /// or Pairing QR) is currently open.
     @MainActor static var otherSideOpen: Bool {
@@ -500,11 +493,10 @@ extension Rail {
             case .state(let s, let n): return .pill(index: i, status: s, harness: nil, label: "\(n)", word: StatusPill.word(s).lowercased())
             }
         }
-        return card(rail, store.state.inbox) != nil ? .question : .none
+        return .none
     }
 
-    /// With the pointer over the rail: 1–9 answer the card, ⇥ shows the next
-    /// one, U takes back the last send.
+    /// With the pointer over the rail: typing filters the agent list, Esc closes it.
     @MainActor static func key(_ press: KeyPress) -> KeyPress.Result {
         let rail = RailModel.shared
         guard rail.visible else { return .ignored }
@@ -516,68 +508,44 @@ extension Rail {
         return key(press, mode: mode)
     }
 
-    /// The same, for whatever shows the question or the list (the menu bar's panel too).
+    /// The same, for the agent list (the menu bar's panel too).
     @MainActor static func key(_ press: KeyPress, mode: RailSideMode) -> KeyPress.Result {
-        let rail = RailModel.shared, store = Store.shared
-        if mode == .agents {
-            if press.key == .escape { rail.filter = ""; return .handled }
-            if press.isBackspace { if !rail.filter.isEmpty { rail.filter.removeLast() }; return .handled }
-            let c = press.characters
-            if c.count == 1, let ch = c.first, ch.isLetter || ch.isNumber || ch == " " || ch == "-" || ch == "_" || ch == "." {
-                rail.filter.append(ch)
-                return .handled
-            }
-            return .ignored
-        }
-        guard mode == .question else { return .ignored }
-        let qs = questions(store.state.inbox)
-        if press.key == .tab, qs.count > 1 {
-            rail.cardIndex = (rail.cardIndex + 1) % qs.count
+        let rail = RailModel.shared
+        guard mode == .agents else { return .ignored }
+        if press.key == .escape { rail.filter = ""; return .handled }
+        if press.isBackspace { if !rail.filter.isEmpty { rail.filter.removeLast() }; return .handled }
+        let c = press.characters
+        if c.count == 1, let ch = c.first, ch.isLetter || ch.isNumber || ch == " " || ch == "-" || ch == "_" || ch == "." {
+            rail.filter.append(ch)
             return .handled
         }
-        guard let c = card(rail, store.state.inbox), press.characters.count == 1,
-              c.options.contains(where: { $0.key == press.characters }) else { return .ignored }
-        Store.shared.answer(item: c, key: press.characters)
-        return .handled
+        return .ignored
     }
 
     /// Direct AppKit `NSEvent` key handler used by `railKeys`'s `KeyPanel` so
-    /// searching sessions and answering questions never depend on SwiftUI
-    /// `@FocusState` inside a 1×1 transparent window.
+    /// searching sessions never depends on SwiftUI `@FocusState` inside a 1×1 transparent window.
     @MainActor static func keyEvent(_ e: NSEvent) -> Bool {
         let mods = e.modifierFlags.intersection([.command, .control, .option])
         guard mods.isEmpty else { return false }
         let rail = RailModel.shared
         guard rail.visible else { return false }
         let mode = side(rail, Store.shared, otherSideOpen: otherSideOpen)
-        if mode == .agents {
-            if e.keyCode == 53 {
-                if !rail.filter.isEmpty {
-                    rail.filter = ""
-                } else {
-                    AppDelegate.current?.dismissRailOnEscape()
-                }
-                return true
+        guard mode == .agents else { return false }
+        if e.keyCode == 53 {
+            if !rail.filter.isEmpty {
+                rail.filter = ""
+            } else {
+                AppDelegate.current?.dismissRailOnEscape()
             }
-            if e.keyCode == 51 { if !rail.filter.isEmpty { rail.filter.removeLast() }; return true }
-            let c = e.characters ?? ""
-            if c.count == 1, let ch = c.first, ch.isLetter || ch.isNumber || ch == " " || ch == "-" || ch == "_" || ch == "." {
-                rail.filter.append(ch)
-                return true
-            }
-            return false
-        }
-        guard mode == .question else { return false }
-        let qs = questions(Store.shared.state.inbox)
-        if e.keyCode == 48, qs.count > 1 {
-            rail.cardIndex = (rail.cardIndex + 1) % qs.count
             return true
         }
+        if e.keyCode == 51 { if !rail.filter.isEmpty { rail.filter.removeLast() }; return true }
         let c = e.characters ?? ""
-        guard let card = card(rail, Store.shared.state.inbox), c.count == 1,
-              card.options.contains(where: { $0.key == c }) else { return false }
-        Store.shared.answer(item: card, key: c)
-        return true
+        if c.count == 1, let ch = c.first, ch.isLetter || ch.isNumber || ch == " " || ch == "-" || ch == "_" || ch == "." {
+            rail.filter.append(ch)
+            return true
+        }
+        return false
     }
 
     /// Above and below the dots. A state row (glyph and count) fills more of
@@ -977,6 +945,7 @@ struct RailSide: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     var openAgent: (AgentInfo) -> Void
     var openBar: (AgentInfo?) -> Void
+    var openInbox: () -> Void
     var reveal: (AgentInfo) -> Void
 
     private var otherSideOpen: Bool { inbox.shown || desktops.shown || pairing.shown }
@@ -1003,23 +972,11 @@ struct RailSide: View {
 
     @ViewBuilder private var content: some View {
         switch mode {
-        case .question:
-            if let q = Rail.card(rail, store.state.inbox) {
-                VStack(spacing: 10) {
-                    QuestionCard(item: q, count: questions.count, index: rail.cardIndex,
-                                 agent: store.state.agents.first { $0.pane == q.pane },
-                                 pending: store.state.pending.first { $0.item == q.id },
-                                 openAgent: openAgent,
-                                 showAgents: (store.state.agents.isEmpty && store.stopped.isEmpty && store.starting.isEmpty) ? nil : { rail.openAgents() })
-                    KeyHint(keys: q.options.map(\.key).filter { $0 != "⇥" })
-                }
-                .transition(.surface(reduce: reduce))
-            }
         case .agents:
             AgentList(agents: store.state.railAgents, pulses: store.pulses, waiting: questions.count,
                       starting: store.starting, background: archive.backgroundSessions, stopped: store.stopped,
                       open: openAgent, ask: { openBar($0) }, reveal: reveal,
-                      showQuestion: { rail.panel = .question })
+                      showQuestion: openInbox)
                 .transition(.surface(reduce: reduce))
         case .pill(let i, let status, let harness, let label, let word):
             // Level with its dot: the same height as the column, pill at the dot's row.
@@ -1792,260 +1749,6 @@ func questionLine(_ body: String) -> String? {
     let anchor = numbered ?? lines.lastIndex(where: { $0.range(of: #"^[❯>›▶]\s+\S"#, options: .regularExpression) != nil })
     guard let first = anchor else { return lines.last }
     return first > 0 ? lines[first - 1] : nil
-}
-
-struct QuestionCard: View {
-    var item: ItemInfo
-    var count: Int
-    var index: Int
-    var agent: AgentInfo?
-    var pending: PendingInfo?
-    var openAgent: (AgentInfo) -> Void
-    var showAgents: (() -> Void)?
-    @State private var hoverKey: String?
-    @ObservedObject private var asks = Asks.shared
-    @State private var screenPrompt: ScreenPrompt?
-    @ObservedObject private var lifetime = BoatLifetime.shared
-    /// The command or plan, all of it.
-    @State private var expanded = false
-    @State private var codeHeight: CGFloat = 0
-
-    /// What the agent's session file or active prompt screen says it is asking (see Asks).
-    private var ask: AskDetail? {
-        guard item.kind != "route", !item.options.isEmpty else { return nil }
-        return asks.ask(for: item) ?? screenPrompt?.detail(for: item)
-    }
-
-    private var title: String {
-        if item.kind == "route" { return "Where should this go?" }
-        if let t = agent?.title, !t.isEmpty { return t }
-        return "Needs you"
-    }
-
-    private var question: String {
-        item.kind == "route" ? item.body : (ask?.question ?? questionLine(item.body) ?? "Waiting for your answer")
-    }
-
-    /// Wider when there is more to read than a short question and its choices.
-    private var width: CGFloat {
-        guard let a = ask else { return 340 }
-        return a.code != nil || a.question.count > 90 || a.choices.values.contains { $0.detail != nil } ? 420 : 340
-    }
-
-    private func choice(_ o: OptionInfo) -> AskChoice { ask?.choices[o.key] ?? AskChoice(label: o.label.bare) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
-                Spacer()
-                if count > 1 {
-                    HStack(spacing: 4) {
-                        ForEach(0..<min(count, 5), id: \.self) { i in
-                            Capsule().fill(i == index ? Tone.working : Color.primary.opacity(0.25))
-                                .frame(width: i == index ? 14 : 5, height: 5)
-                        }
-                    }
-                    .onTapGesture { RailModel.shared.cardIndex = (index + 1) % count }
-                    .help("⇥ next question")
-                }
-                if let showAgents {
-                    Button(action: showAgents) {
-                        Image(systemName: "list.bullet").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.dim)
-                    }
-                    .buttonStyle(.plain)
-                    .help("All agents")
-                }
-                Button {
-                    Store.shared.dismiss([item.id])
-                } label: {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.dim)
-                }
-                .buttonStyle(.plain)
-                .help("Clear")
-            }
-            HStack(spacing: 10) {
-                if let harness = HarnessLogo.harness(for: item, agent: agent) {
-                    HarnessLogo(harness: harness, size: 26)
-                        .overlay(alignment: .bottomTrailing) {
-                            Circle()
-                                .fill(Tone.blocked)
-                                .frame(width: 8, height: 8)
-                                .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
-                                .offset(x: 2, y: 2)
-                        }
-                } else {
-                    AgentGlyph(status: item.kind == "route" ? "working" : "blocked", size: 14)
-                        .frame(width: 26, height: 26)
-                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.agent).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
-                    let m = Machines.machine(of: item.pane)
-                    let sub: String = {
-                        if item.kind == "route" { return "Pick where your request goes" }
-                        if !m.isEmpty, lifetime.resuming.contains(m) { return "Resuming \(m)…" }
-                        if !m.isEmpty, lifetime.isDown(m) { return "\(m) paused · answering or opening resumes it" }
-                        if item.body.hasSuffix("Draft focused · answering will stash it") { return "Draft focused · answering will stash it" }
-                        return "Waiting for your answer · \(agent.map { $0.remote ? "\($0.folder) on \($0.machine)" : $0.folder } ?? "")"
-                    }()
-                    Text(sub)
-                        .font(.system(size: 11.5)).foregroundStyle(Ink.dim)
-                }
-            }
-            if ask?.header != nil || ask?.step != nil {
-                HStack(spacing: 6) {
-                    if let h = ask?.header {
-                        Text(h).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Ink.text)
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.1), in: Capsule())
-                    }
-                    if let s = ask?.step {
-                        Text("Question \(s.n) of \(s.of)").font(.system(size: 10.5)).foregroundStyle(Ink.dim)
-                    }
-                }
-                .padding(.bottom, -6)
-            }
-            Text(question).font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.text)
-                .lineLimit(10).fixedSize(horizontal: false, vertical: true)
-            if let code = ask?.code { codeBlock(code, note: ask?.note) }
-            VStack(spacing: 6) {
-                ForEach(item.options) { o in
-                    Button {
-                        Store.shared.answer(item: item, key: o.key)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(o.key).font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Ink.dim)
-                                .frame(width: 18, height: 18)
-                                .background(Ink.hover, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            let c = choice(o)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(c.label).font(.system(size: 13)).foregroundStyle(Ink.text)
-                                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                                if let d = c.detail {
-                                    Text(d).font(.system(size: 11.5)).foregroundStyle(Ink.dim)
-                                        .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                                }
-                                if c.preview {
-                                    Label("Preview in terminal", systemImage: "rectangle.on.rectangle")
-                                        .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Ink.dim)
-                                        .padding(.top, 2)
-                                }
-                            }
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 9)
-                        .background(Color.primary.opacity(hoverKey == o.key ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Ink.line))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(Pressable())
-                    .onHover { h in hoverKey = h ? o.key : (hoverKey == o.key ? nil : hoverKey) }
-                    .help(choice(o).label == o.label.bare ? "" : o.label.bare)
-                    .disabled(pending != nil)
-                    .opacity(pending != nil ? 0.5 : 1)
-                }
-            }
-            if let p = pending {
-                Label(p.label.bare, systemImage: "arrow.turn.down.right")
-                    .font(.system(size: 11.5)).foregroundStyle(Ink.dim).lineLimit(1)
-                    .transition(.blurSwap)
-            }
-            if let a = agent {
-                Button { openAgent(a) } label: {
-                    Label(item.options.isEmpty ? "Answer in terminal" : "Open terminal", systemImage: "terminal").font(.system(size: 11.5)).foregroundStyle(Ink.dim)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(16)
-        .frame(width: width)
-        .raySurface(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .animation(Motion.enter, value: pending?.id)
-        .animation(Motion.swap, value: ask)
-        .task(id: item) {
-            guard asks.ask(for: item) == nil else { return }
-            let parsed = await Blocking.run { [item] in ScreenPrompt(item) }
-            guard !Task.isCancelled else { return }
-            screenPrompt = parsed
-        }
-        .task(id: item) { await asks.load(item, agent: agent) }
-        .onChange(of: item.pane) { expanded = false }
-    }
-
-    /// The command, plan or file, a few lines of it until you ask for all.
-    private func codeBlock(_ code: String, note: String?) -> some View {
-        let long = code.count > 160 || code.filter { $0 == "\n" }.count > 2
-        let text = Text(code).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        return VStack(alignment: .leading, spacing: 6) {
-            if expanded {
-                ScrollView {
-                    text.textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { codeHeight = $0 }
-                }
-                .scrollIndicators(.automatic)
-                .frame(height: min(max(codeHeight, 14), 220))
-            } else {
-                text.lineLimit(3).truncationMode(.tail)
-            }
-            if long || note != nil {
-                HStack(spacing: 6) {
-                    if let note { Text(note).foregroundStyle(Ink.dim) }
-                    Spacer(minLength: 0)
-                    if long {
-                        Button(expanded ? "Less" : "Show all") { withAnimation(Motion.swap) { expanded.toggle() } }
-                            .buttonStyle(.plain).foregroundStyle(Ink.dim)
-                    }
-                }
-                .font(.system(size: 10.5, weight: .medium))
-            }
-        }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-    }
-}
-
-struct KeyHint: View {
-    var keys: [String]
-    var body: some View {
-        if !keys.isEmpty {
-            HStack(spacing: 6) {
-                Text("Press").foregroundStyle(Ink.dim)
-                if keys.count > 5, let first = keys.first, let last = keys.last {
-                    HStack(spacing: 3) {
-                        cap(first)
-                        Text("–").foregroundStyle(Ink.dim)
-                        cap(last)
-                    }
-                } else {
-                    ForEach(Array(keys.enumerated()), id: \.offset) { i, k in
-                        // The comma hugs its key ("1, 2 or 3"); "or" keeps normal spacing.
-                        HStack(spacing: 1) {
-                            cap(k)
-                            if i < keys.count - 2 { Text(",").foregroundStyle(Ink.dim) }
-                        }
-                        if i == keys.count - 2 { Text("or").foregroundStyle(Ink.dim) }
-                    }
-                }
-                Text("to answer").foregroundStyle(Ink.dim)
-            }
-            .font(.system(size: 12.5))
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .raySurface(Capsule())
-        }
-    }
-
-    private func cap(_ k: String) -> some View {
-        Text(k).font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(Ink.text)
-            .frame(width: 17, height: 17)
-            .background(Ink.hover, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-    }
 }
 
 // MARK: - Sliver

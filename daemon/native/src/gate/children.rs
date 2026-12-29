@@ -63,7 +63,10 @@ impl Children {
             .and_then(prompt::Prompt::parse);
         let trust = agent
             .filter(|a| a["status"] == "blocked")
-            .is_some_and(|a| prompt::folder_trust_prompt(s(a, "screen")));
+            .is_some_and(|a| {
+                prompt::folder_trust_prompt(s(a, "screen"))
+                    || prompt::startup_review_prompt(s(a, "screen"))
+            });
         let kind = s(&t["status"], "kind");
         let permission = kind == "permission" || prompt.is_some() || trust;
         let blocked =

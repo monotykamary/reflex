@@ -477,6 +477,41 @@ let subPending = Asks.pending(mainTranscript)
 check(subPending.contains { $0.name == "Bash" && ($0.input["command"] as? String) == "gh pr edit 2455 --add-reviewer teammate" },
       "claude subagent pending tool call missing: \(subPending)")
 
+// 16. Codex startup "Hooks need review" modal surfaces immediately and parses cleanly without raw bleed
+let hooksScreen = """
+Hooks need review
+1 hook is new or changed.
+Hooks can run outside the sandbox after you trust them.
+
+› 1. Review hooks
+  2. Trust all and continue
+  3. Continue without trusting (hooks won't run)
+
+enter confirm · esc skip
+"""
+let hooksItem = makeItem([
+    ("1", "Review hooks"),
+    ("2", "Trust all and continue"),
+    ("3", "Continue without trusting (hooks won't run)"),
+], body: hooksScreen)
+check(hooksItem.isCodexHooksReview, "hooks review item recognized")
+check(hooksItem.shouldSurface(seen: nil, lastAsked: nil, now: now), "hooks review surfaces at startup")
+check(hooksItem.shouldSurface(seen: [], lastAsked: now, now: now), "hooks review bypasses redraw cooldown")
+let hooksDetail = Asks.fromScreen(hooksItem, hooksScreen)
+check(hooksDetail?.header == "Hooks", "hooks header: \(String(describing: hooksDetail?.header))")
+check(hooksDetail?.question == "Hooks need review", "hooks question: \(String(describing: hooksDetail?.question))")
+check(hooksDetail?.note == "1 hook is new or changed. Hooks can run outside the sandbox after you trust them.",
+      "hooks note: \(String(describing: hooksDetail?.note))")
+
+// 17. Queued Codex question parses clean question text without raw body fallback
+let queuedBody = ItemInfo(
+    body: "Codex has 1 question for you.\nDraft focused · answering will stash it",
+    options: [OptionInfo(key: "r", label: "Review question", action: ActionInfo(key: "shift-left"))]
+)
+let queuedDetail = Asks.fromScreen(queuedBody, queuedBody.body)
+check(queuedDetail?.header == "Question", "queued header: \(String(describing: queuedDetail?.header))")
+check(queuedDetail?.question == "Codex has 1 question for you.", "queued question: \(String(describing: queuedDetail?.question))")
+
 print("Asks.swift permission & question parsing: ok")
 EOF
 

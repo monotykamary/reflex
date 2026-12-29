@@ -23,7 +23,7 @@ struct MenuBarPanel: View {
     /// The panel window: as large as the content can get, and clear.
     static let windowSize = NSSize(width: 520, height: 760)
 
-    enum Mode: Equatable { case question, agents, empty }
+    enum Mode: Equatable { case agents, empty }
 
     @ObservedObject var model = MenuBarModel.shared
     @ObservedObject var store = Store.shared
@@ -44,13 +44,10 @@ struct MenuBarPanel: View {
     var quit: () -> Void
     var close: () -> Void
 
-    /// The waiting question, unless you asked for the list; the list when
-    /// nothing waits (here, unlike the rail, it is what you came for).
+    /// The agent list when any agent exists; prompts live first-class in the Feed.
     static func mode(_ rail: RailModel, _ store: Store) -> Mode {
         let agents = store.state.agents
         let none = agents.isEmpty && store.stopped.isEmpty && store.starting.isEmpty
-        if rail.panel == .agents && !none { return .agents }
-        if Rail.card(rail, store.state.inbox) != nil { return .question }
         return none ? .empty : .agents
     }
 
@@ -61,6 +58,24 @@ struct MenuBarPanel: View {
         ZStack(alignment: .topLeading) {
             if model.open {
                 VStack(alignment: .leading, spacing: 8) {
+                    if !questions.isEmpty {
+                        Button { close(); openInbox() } label: {
+                            HStack(spacing: 8) {
+                                Circle().fill(Tone.blocked).frame(width: 7, height: 7)
+                                Text(questions.count == 1 ? "1 prompt needs you" : "\(questions.count) prompts need you")
+                                    .foregroundStyle(Ink.text)
+                                Spacer(minLength: 8)
+                                Text("Open Feed →").foregroundStyle(Tone.blocked)
+                            }
+                            .font(.system(size: 12, weight: .semibold))
+                            .padding(.horizontal, 12).padding(.vertical, 9)
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(Pressable())
+                        .raySurface(Capsule())
+                        .transition(.surface(reduce: reduce))
+                    }
                     content
                     if let v = updater.pending {
                         update("Reflex \(v) is available", "Update…") { close(); Updater.check() }
@@ -104,23 +119,11 @@ struct MenuBarPanel: View {
 
     @ViewBuilder private var content: some View {
         switch mode {
-        case .question:
-            if let q = Rail.card(rail, store.state.inbox) {
-                VStack(alignment: .leading, spacing: 8) {
-                    QuestionCard(item: q, count: questions.count, index: rail.cardIndex,
-                                 agent: store.state.agents.first { $0.pane == q.pane },
-                                 pending: store.state.pending.first { $0.item == q.id },
-                                 openAgent: openAgent,
-                                 showAgents: (store.state.agents.isEmpty && store.stopped.isEmpty && store.starting.isEmpty) ? nil : { rail.openAgents() })
-                    KeyHint(keys: q.options.map(\.key).filter { $0 != "⇥" })
-                }
-                .transition(.surface(reduce: reduce))
-            }
         case .agents:
             AgentList(agents: store.state.railAgents, pulses: store.pulses, waiting: questions.count,
                       starting: store.starting, background: archive.backgroundSessions, stopped: store.stopped,
                       open: openAgent, ask: { openBar($0) }, reveal: reveal,
-                      showQuestion: { rail.panel = .question })
+                      showQuestion: { close(); openInbox() })
                 .transition(.surface(reduce: reduce))
         case .empty:
             VStack(spacing: 6) {
@@ -211,13 +214,11 @@ struct MenuBarPanel: View {
         .help(help)
     }
 
-    /// As on the rail (1–9 answer, ⇥ next, typing filters the list); esc
-    /// clears a filter first, then closes.
+    /// Typing filters the agent list; esc clears a filter first, then closes.
     private func key(_ press: KeyPress) -> KeyPress.Result {
         guard model.open else { return .ignored }
         if press.key == .escape && (mode != .agents || rail.filter.isEmpty) { close(); return .handled }
         switch mode {
-        case .question: return Rail.key(press, mode: .question)
         case .agents: return Rail.key(press, mode: .agents)
         case .empty: return .ignored
         }
