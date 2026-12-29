@@ -31,7 +31,7 @@ static NEVER: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
 ]
 });
 static HEREDOC_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"<<(-?)\s*(?:'([^'\s]+)'|"([^"\s]+)"|\\([^\s;&|<>]+)|([A-Za-z_][A-Za-z0-9_]*))"#)
+    Regex::new(r#"<<(-?)\s*(?:'\\''([^'\s]+)'\\''|'([^'\s]+)'|"([^"\s]+)"|\\([^\s;&|<>]+)|([A-Za-z_][A-Za-z0-9_]*))"#)
         .unwrap()
 });
 static REDIR_TARGET_RE: LazyLock<Regex> =
@@ -193,6 +193,7 @@ fn sanitize_shell_line(line: &str) -> String {
 enum HeredocKind {
     FileWrite,
     Python,
+    Prompt,
     Other,
 }
 
@@ -231,6 +232,11 @@ fn classify_heredoc(header: &str) -> (HeredocKind, Option<String>) {
         }
     } else if matches!(cmd, "python" | "python3") {
         return (HeredocKind::Python, None);
+    } else if cmd == "reflex"
+        && (words.get(1).copied() == Some("post")
+            || (words.get(1).copied() == Some("amp") && words.get(2).copied() == Some("run")))
+    {
+        return (HeredocKind::Prompt, None);
     }
     (HeredocKind::Other, None)
 }
@@ -246,33 +252,60 @@ fn target_executed_in(rest: &str, target: &str) -> bool {
     })
 }
 
+fn has_trailing_continuation(line: &str) -> bool {
+    let trimmed = line.trim_end_matches([' ', '\t', '\r']);
+    let slashes = trimmed.bytes().rev().take_while(|&b| b == b'\\').count();
+    slashes % 2 == 1
+}
+
 /// Strips provably inert data (file-write heredoc bodies, pure text-editing
-/// Python heredocs without exec/db primitives, read-only grep/rg searches, and
-/// prose message literals on `reflex post` / `git commit` / `gh`) before
-/// running regex hard guardrails. Note: commands that pass `guard()` still go
-/// to Jev in full unmodified form.
+/// Python heredocs without exec/db primitives, `reflex amp run` / `reflex post`
+/// prompt heredocs, read-only grep/rg searches, and prose message literals on
+/// `reflex post` / `git commit` / `gh`) before running regex hard guardrails.
+/// Note: commands that pass `guard()` still go to Jev in full unmodified form.
 fn scrub_inert_data(command: &str) -> String {
     let lines: Vec<&str> = command.lines().collect();
     let mut out = Vec::with_capacity(lines.len());
+    let mut logical = String::new();
     let mut i = 0usize;
     while i < lines.len() {
         let line = lines[i];
-        if line.trim_start().starts_with('#') {
+        if line.trim_start().starts_with('#') && logical.is_empty() {
             i += 1;
             continue;
         }
         out.push(sanitize_shell_line(line));
+        let continued = has_trailing_continuation(line);
+        let piece = if continued {
+            let trimmed = line.trim_end_matches([' ', '\t', '\r']);
+            &trimmed[..trimmed.len() - 1]
+        } else {
+            line
+        };
+        if !logical.is_empty() {
+            logical.push(' ');
+        }
+        logical.push_str(piece.trim_start());
         let Some(cap) = HEREDOC_RE.captures(line) else {
+            if !continued {
+                logical.clear();
+            }
             i += 1;
             continue;
         };
+        let header = std::mem::take(&mut logical);
         let strip_tabs = !cap[1].is_empty();
-        let quoted = cap.get(2).is_some() || cap.get(3).is_some() || cap.get(4).is_some();
+        let nested_single_quoted = cap.get(2).is_some();
+        let quoted = nested_single_quoted
+            || cap.get(3).is_some()
+            || cap.get(4).is_some()
+            || cap.get(5).is_some();
         let delim = cap
             .get(2)
             .or_else(|| cap.get(3))
             .or_else(|| cap.get(4))
             .or_else(|| cap.get(5))
+            .or_else(|| cap.get(6))
             .map(|m| m.as_str())
             .unwrap_or("");
         if delim.is_empty() {
@@ -300,21 +333,22 @@ fn scrub_inert_data(command: &str) -> String {
         } else {
             String::new()
         };
-        let (kind, target) = classify_heredoc(line);
-        let inert = match kind {
-            HeredocKind::FileWrite => {
-                let no_unquoted_subst = quoted || (!body.contains("$(") && !body.contains('`'));
-                let not_executed = target
+        // A nested `<<'\''DELIM'\''` lives inside an outer single-quoted string
+        // (e.g. `ssh host '...'`). Never scrub if the body contains `'` (which
+        // could break out of the outer quote and execute locally).
+        let quote_safe = !nested_single_quoted || !body.contains('\'');
+        let no_unquoted_subst = quoted || (!body.contains("$(") && !body.contains('`'));
+        let (kind, target) = classify_heredoc(&header);
+        let inert = quote_safe
+            && no_unquoted_subst
+            && match kind {
+                HeredocKind::FileWrite => target
                     .as_deref()
-                    .is_some_and(|t| !target_executed_in(&rest, t));
-                no_unquoted_subst && not_executed
-            }
-            HeredocKind::Python => {
-                let no_unquoted_subst = quoted || (!body.contains("$(") && !body.contains('`'));
-                no_unquoted_subst && !PYTHON_EXEC_RE.is_match(&body) && !EXEC_CMD_RE.is_match(&rest)
-            }
-            HeredocKind::Other => false,
-        };
+                    .is_some_and(|t| !target_executed_in(&rest, t)),
+                HeredocKind::Python => !PYTHON_EXEC_RE.is_match(&body) && !EXEC_CMD_RE.is_match(&rest),
+                HeredocKind::Prompt => true,
+                HeredocKind::Other => false,
+            };
         if !inert {
             for b_line in &lines[body_start..body_end] {
                 if !b_line.trim_start().starts_with('#') {
@@ -1062,7 +1096,7 @@ impl Gate {
                         messages,
                         proposal: ctx["proposalBeforeLastUser"]
                             .as_str()
-                            .filter(|p| p.len() <= 3200)
+                            .filter(|p| p.len() <= 12_000)
                             .map(str::to_owned),
                         ..Default::default()
                     },
@@ -1420,6 +1454,10 @@ mod tests {
             "python3 - <<'P'\ncur.execute('DELETE FROM users')\nP",
             "sh -c 'rm -rf /'",
             "cat > /tmp/a.md <<'E'\nharmless\nE\ngit reset --hard",
+            "reflex amp run <<PROMPT\n$(rm -rf /)\nPROMPT",
+            "reflex amp run <<'PROMPT' | sh\ngit reset --hard\nPROMPT",
+            "ssh box '\nreflex amp run <<'\\''PROMPT'\\''\n' && rm -rf / && echo '\nPROMPT\n'",
+            "ssh box '\nreflex amp run <<'\\''PROMPT'\\''\nharmless\nPROMPT\ngit clean -fd\n'",
         ] {
             assert!(guard(c).is_some(), "expected hard block for: {c}")
         }
@@ -1432,6 +1470,8 @@ mod tests {
             "git -C /tmp/repo commit -m 'mention git reset --hard in commit'",
             "reflex post \"Do not run git reset --hard or git clean -fdx\" --for @t145",
             "python3 - <<'P'\np='LANDING2.md'; s=open(p).read()\ns=s.replace('old', 'avoid git reset --hard and DELETE FROM notes')\nopen(p,'w').write(s)\nP",
+            "ssh -o BatchMode=yes builder '\nD=~/work\nreflex amp run \\\n  --visibility private \\\n  --title \"PR check\" \\\n  -ox <<'\\''PROMPT'\\''\nClean repo (`git reset --hard && git clean -fd`), then run tests.\nPROMPT\n'",
+            "reflex amp run \\\n  --visibility private \\\n  <<'PROMPT'\nReset scratch checkout with `git reset --hard && git clean -fd`.\nPROMPT",
         ] {
             assert!(guard(c).is_none(), "expected no hard block for: {c}, got {:?}", guard(c))
         }

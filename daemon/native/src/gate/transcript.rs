@@ -137,6 +137,8 @@ fn attachments(parts: &Value) -> Vec<Value> {
     out
 }
 
+const MAX_PROPOSAL_BYTES: usize = 12_000;
+
 // Context for a short user reply, never independent evidence of consent.
 // Keep whole messages only, so truncation cannot drop an important condition.
 pub(super) fn assistant_text(kind: &str, v: &Value) -> Option<String> {
@@ -263,7 +265,7 @@ fn read_turns(
             continue;
         };
         if let Some(text) = assistant_text(kind, &v) {
-            last = (!text.trim().is_empty() && text.len() <= 3200).then_some(text);
+            last = (!text.trim().is_empty() && text.len() <= MAX_PROPOSAL_BYTES).then_some(text);
             continue;
         }
         let payload = &v["payload"];
@@ -398,6 +400,24 @@ mod tests {
         assert!(turns("codex", "", proposal.to_string().as_bytes(), false)
             .messages
             .is_empty());
+
+        // Whole proposals up to MAX_PROPOSAL_BYTES (e.g. multi-option tables) are kept intact,
+        // while oversized proposals are dropped rather than truncated.
+        let medium_text = format!("{}1. Merge the PRs?", "a".repeat(4200));
+        let medium_prop = json!({"type":"PLANNER_RESPONSE","source":"MODEL","content":medium_text});
+        let agy_reply = json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>(1) Yes.</USER_REQUEST>"});
+        let medium_pair = format!("{medium_prop}\n{agy_reply}");
+        assert_eq!(
+            turns("agy", "", medium_pair.as_bytes(), false)
+                .proposal
+                .as_deref(),
+            Some(medium_text.as_str())
+        );
+        let huge_prop = json!({"type":"PLANNER_RESPONSE","source":"MODEL","content":"b".repeat(MAX_PROPOSAL_BYTES + 1)});
+        let huge_pair = format!("{huge_prop}\n{agy_reply}");
+        assert!(turns("agy", "", huge_pair.as_bytes(), false)
+            .proposal
+            .is_none());
     }
 
     #[test]

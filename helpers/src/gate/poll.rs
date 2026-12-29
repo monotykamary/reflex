@@ -120,7 +120,7 @@ fn context(req: &Value) -> Result<Value> {
                     .collect();
             }
             // Don't use the shortened display excerpt to interpret a go-ahead.
-            candidate = if txt.len() <= 3200 {
+            candidate = if txt.len() <= 12_000 {
                 txt
             } else {
                 String::new()
