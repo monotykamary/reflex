@@ -3,6 +3,7 @@
 // guardrails and Guided Defer work on pi too. Strictly inert outside Reflex
 // terminals (HC_TERMINAL_ID / HERDR_PANE_ID) and fails open when reflexd is off.
 // @ts-nocheck
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
@@ -153,7 +154,26 @@ export default function reflexGate(pi) {
       rawProfile.startsWith("pi-fabric[") ||
       (typeof process.argv?.[1] === "string" && /(?:^|[/\\])pi-fabric(?:[/\\]|$)/.test(process.argv[1]));
   const harness = isPiFabric ? "pi-fabric" : "pi";
+  const hcPane = process.env.HC_TERMINAL_ID || "";
+  let labeledSession = "";
+  const publishSession = (ctx) => {
+    const sid = ctx?.sessionManager?.getSessionId?.();
+    if (
+      typeof sid !== "string" ||
+      !sid ||
+      sid === labeledSession ||
+      !/^[\w.:-]+$/.test(hcPane) ||
+      !/^[a-zA-Z0-9._-]+$/.test(sid)
+    ) {
+      return;
+    }
+    labeledSession = sid;
+    execFile("hc", ["label", hcPane, "reflex.session=" + sid], { timeout: 2000 }, () => {});
+  };
+  pi.on("session_start", (_event, ctx) => publishSession(ctx));
+  pi.on("agent_start", (_event, ctx) => publishSession(ctx));
   pi.on("agent_before_settle", async (event, ctx) => {
+    publishSession(ctx);
     const last = event.lastAssistantMessage;
     if (event.aborted || ctx.signal?.aborted || last?.errorMessage ||
         ["aborted", "error"].includes(last?.stopReason)) return;

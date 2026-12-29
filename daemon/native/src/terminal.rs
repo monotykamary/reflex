@@ -285,16 +285,59 @@ fn agent(t: &Value) -> Value {
  "cwd":first(&[text(&t["foreground"],"cwd"),text(t,"cwd")]),"title":title,"seq":num(&t["status_ms"])%1_000_000_000,
  "createdAtMs":num(&t["created_ms"]),"session":text(&t["labels"],"reflex.session"),"parent":text(t,"parent"),"profile":text(&t["labels"],"reflex.profile")})
 }
+// Root session IDs reported by local turn hooks (PreInvocation / Stop) before
+// or instead of process-file inspection (e.g. agy --server or Linux).
+struct HookSession {
+    kind: String,
+    created_ms: u64,
+    session: String,
+}
+static HOOK_SESSIONS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, HookSession>>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub(crate) fn record_hook_session(pane: &str, kind: &str, created_ms: u64, session: &str) {
+    if pane.is_empty() || pane.contains('/') || kind.is_empty() || !simple(session) {
+        return;
+    }
+    HOOK_SESSIONS.lock().unwrap().insert(
+        pane.to_owned(),
+        HookSession {
+            kind: kind.to_owned(),
+            created_ms,
+            session: session.to_owned(),
+        },
+    );
+}
+
+fn clear_hook_session(pane: &str) {
+    if !pane.is_empty() {
+        HOOK_SESSIONS.lock().unwrap().remove(pane);
+    }
+}
+
+fn hook_session(pane: &str, kind: &str, created_ms: u64) -> String {
+    let map = HOOK_SESSIONS.lock().unwrap();
+    let Some(entry) = map.get(pane) else {
+        return String::new();
+    };
+    if entry.kind == kind && (entry.created_ms == 0 || created_ms == 0 || entry.created_ms == created_ms) {
+        entry.session.clone()
+    } else {
+        String::new()
+    }
+}
+
 // Mark a kept shell only after the foreground job is known. A replaced
 // shell retains the old pid, which distinguishes restart from a normal exit.
-async fn mark_shell(core: &str, t: &Value) {
+// Returns true when this kept terminal currently holds a marked foreground agent.
+async fn mark_shell(core: &str, t: &Value) -> bool {
+    if text(t, "state") == "finished" {
+        clear_hook_session(text(t, "address"));
+        return false;
+    }
     let pid = num(&t["pid"]);
-    if t["keep"] != true
-        || t["state"] == "finished"
-        || pid == 0
-        || num(&t["foreground"]["pid"]) == 0
-    {
-        return;
+    if t["keep"] != true || pid == 0 || num(&t["foreground"]["pid"]) == 0 {
+        return false;
     }
     let previous = text(&t["labels"], "reflex.shell");
     let pid = pid.to_string();
@@ -306,55 +349,113 @@ async fn mark_shell(core: &str, t: &Value) {
         previous
     };
     if next != previous {
-        let _ = rpc(
+        let mut labels = json!({"reflex.shell": next});
+        if next.is_empty() {
+            clear_hook_session(text(t, "address"));
+            if !text(&t["labels"], "reflex.session").is_empty() {
+                labels["reflex.session"] = json!("");
+            }
+        }
+        if rpc(
             core,
             "terminal.label",
-            json!({"terminal":t["address"],"labels":{"reflex.shell":next}}),
+            json!({"terminal":t["address"],"labels":labels}),
         )
-        .await;
+        .await
+        .is_err()
+        {
+            return false;
+        }
     }
+    next == pid
 }
 // A freshly listed pane may lack a label even when its process identifies
 // the session. Use the same evidence for the rail and for ownership checks.
 // Only the background poll may publish labels or reuse cached rollout IDs.
-async fn recover_local_session(t: &Value, a: &mut Value, publish_to: Option<&str>) {
-    if a["kind"] == "claude" && a["session"] == "" && !text(&a, "pane").contains('/') {
-        let pid = num(&t["foreground"]["pid"]);
-        let profile = text(&a, "profile");
-        if pid > 0 && (profile.is_empty() || simple(profile)) {
-            let home = env::var("HOME").unwrap_or_default();
-            let dir = if profile.is_empty() {
-                format!("{home}/.claude")
-            } else {
-                format!("{home}/.reflex/profiles/claude/{profile}/claude")
-            };
-            if let Ok(raw) = tokio::fs::read(format!("{dir}/sessions/{pid}.json")).await {
-                if let Ok(record) = serde_json::from_slice::<Value>(&raw) {
-                    let id = text(&record, "sessionId");
-                    a["session"] = json!(id);
-                    // Only the owning Mac can read Claude's PID record.
-                    // Share the identity with peers for the lifetime of
-                    // this direct agent, never a reusable shell.
-                    if let Some(core) =
-                        publish_to.filter(|_| t["keep"] == false && !id.is_empty() && simple(id))
+async fn recover_local_session(t: &Value, a: &mut Value, publish_to: Option<&str>, marked: bool) {
+    if !text(a, "session").is_empty() || text(a, "pane").contains('/') {
+        return;
+    }
+    let id = match text(a, "kind") {
+        "claude" => {
+            let pid = num(&t["foreground"]["pid"]);
+            let profile = text(a, "profile");
+            let mut found = String::new();
+            if pid > 0 && (profile.is_empty() || simple(profile)) {
+                let home = env::var("HOME").unwrap_or_default();
+                let mut dirs = if profile.is_empty() {
+                    vec![format!("{home}/.claude")]
+                } else {
+                    vec![format!("{home}/.reflex/profiles/claude/{profile}/claude")]
+                };
+                if profile.is_empty() {
+                    if let Ok(mut entries) =
+                        tokio::fs::read_dir(format!("{home}/.reflex/profiles/claude")).await
                     {
-                        let _ = rpc(
-                            core,
-                            "terminal.label",
-                            json!({"terminal":t["address"],"labels":{"reflex.session":id}}),
-                        )
-                        .await;
+                        while let Ok(Some(entry)) = entries.next_entry().await {
+                            if let Some(name) = entry.file_name().to_str().filter(|s| simple(s)) {
+                                dirs.push(format!("{home}/.reflex/profiles/claude/{name}/claude"));
+                            }
+                        }
+                    }
+                }
+                for dir in dirs {
+                    if let Ok(raw) = tokio::fs::read(format!("{dir}/sessions/{pid}.json")).await {
+                        if let Ok(record) = serde_json::from_slice::<Value>(&raw) {
+                            let id = text(&record, "sessionId");
+                            if !id.is_empty() {
+                                found = id.to_owned();
+                                break;
+                            }
+                        }
                     }
                 }
             }
+            if found.is_empty() {
+                found = hook_session(text(a, "pane"), "claude", num(&t["created_ms"]));
+            }
+            found
         }
+        "codex" => {
+            let mut found = if cfg!(target_os = "macos") {
+                rollout::recover(a, t, publish_to.is_some()).await
+            } else {
+                String::new()
+            };
+            if found.is_empty() {
+                found = hook_session(text(a, "pane"), "codex", num(&t["created_ms"]));
+            }
+            found
+        }
+        "agy" => {
+            let mut found = if cfg!(target_os = "macos") {
+                rollout::recover_agy(a, t, publish_to.is_some()).await
+            } else {
+                String::new()
+            };
+            if found.is_empty() {
+                found = hook_session(text(a, "pane"), "agy", num(&t["created_ms"]));
+            }
+            found
+        }
+        k if !k.is_empty() => hook_session(text(a, "pane"), k, num(&t["created_ms"])),
+        _ => String::new(),
+    };
+    if id.is_empty() {
+        return;
     }
-    if cfg!(target_os = "macos")
-        && a["kind"] == "codex"
-        && a["session"] == ""
-        && !text(&a, "pane").contains('/')
-    {
-        a["session"] = json!(rollout::recover(a, t, publish_to.is_some()).await)
+    a["session"] = json!(id);
+    // Only the owning Mac can inspect local PID/file records. Share the
+    // identity with peers for direct agents and marked kept shells (mark_shell
+    // clears reflex.session when a kept shell returns to the prompt).
+    let publishable = t["keep"] == false || marked;
+    if let Some(core) = publish_to.filter(|_| publishable && simple(&id)) {
+        let _ = rpc(
+            core,
+            "terminal.label",
+            json!({"terminal":t["address"],"labels":{"reflex.session":id}}),
+        )
+        .await;
     }
 }
 
@@ -384,7 +485,7 @@ pub(crate) async fn session_snapshot(core: &str, host: &str) -> Result<(Vec<Valu
     }) {
         let mut a = agent(t);
         if host.is_empty() {
-            recover_local_session(t, &mut a, None).await;
+            recover_local_session(t, &mut a, None, false).await;
         }
         owners.push(a);
     }
@@ -404,10 +505,10 @@ pub async fn agents_with_children(core: &str) -> Result<(Vec<Value>, Vec<Value>)
                 }
                 for t in &mut raw {
                     apply_labels(t);
-                    mark_shell(core, t).await;
+                    let marked = mark_shell(core, t).await;
                     if text(t, "state") != "finished" && !shell(t) && !kind(t).is_empty() {
                         let mut a = agent(t);
-                        recover_local_session(t, &mut a, Some(core)).await;
+                        recover_local_session(t, &mut a, Some(core), marked).await;
                         out.push(a)
                     }
                 }

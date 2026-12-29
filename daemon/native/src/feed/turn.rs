@@ -287,7 +287,6 @@ impl State {
             || a["kind"] != kind
             || session.is_empty()
             || a["status"] == "blocked"
-            || (owner.is_empty() && !matches!(kind, "agy" | "opencode" | "codex"))
             || (!owner.is_empty() && !crate::identity::same(owner, session))
         {
             return None;
@@ -339,9 +338,11 @@ async fn exchange_hook_ack(stream: &mut UnixStream, reason: &str) -> Result<()> 
 impl Feed {
     pub(super) async fn mid_turn(&self, stream: &mut UnixStream, q: &Value) -> Result<()> {
         let mut st = self.state.lock().await;
-        let Some((pane, kind, _session)) = st.valid_hook_owner(q) else {
+        let Some((pane, kind, session)) = st.valid_hook_owner(q) else {
             return Ok(());
         };
+        let created_at_ms = number(st.agent(&pane), "createdAtMs");
+        crate::terminal::record_hook_session(&pane, &kind, created_at_ms, &session);
         if let Some(sub) = st.subscribers.get_mut(&pane) {
             sub.fg_idle.clear(TurnEvent::PreInvoke);
         }
@@ -391,6 +392,8 @@ impl Feed {
         let Some((pane, kind, session)) = st.valid_hook_owner(q) else {
             return Ok(());
         };
+        let created_at_ms = number(st.agent(&pane), "createdAtMs");
+        crate::terminal::record_hook_session(&pane, &kind, created_at_ms, &session);
         // These adapters turn any Stop payload into a veto. Return EOF and
         // leave posts and replies for normal, session-checked idle delivery.
         // Remember lazy subscriptions that became eligible at this boundary.

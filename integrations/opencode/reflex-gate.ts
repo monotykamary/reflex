@@ -3,6 +3,7 @@
 // overnight guardrails and Guided Defer apply inside Reflex terminals.
 // Strictly inert outside Reflex terminals (HC_TERMINAL_ID / HERDR_PANE_ID).
 // @ts-nocheck
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
@@ -162,7 +163,22 @@ export const ReflexGatePlugin = async ({ directory, client }) => {
   // A server can host multiple sessions. Only follow a foreground root
   // that received a prompt in this plugin, never a child or an error.
   let foreground = "";
+  let labeledSession = "";
+  const hcPane = process.env.HC_TERMINAL_ID || "";
   const pending = new Set();
+  const publishSession = async (sid) => {
+    if (!sid || sid === labeledSession || !/^[\w.:-]+$/.test(hcPane) || !/^[a-zA-Z0-9._-]+$/.test(sid)) return;
+    if (client?.session?.get) {
+      try {
+        const { data } = await client.session.get({ path: { id: sid }, query: { directory } });
+        if (data?.id !== sid || data.parentID) return;
+      } catch {
+        return;
+      }
+    }
+    labeledSession = sid;
+    execFile("hc", ["label", hcPane, "reflex.session=" + sid], { timeout: 2000 }, () => {});
+  };
   return {
     event: async ({ event }) => {
       const sid = event?.properties?.sessionID;
@@ -193,6 +209,7 @@ export const ReflexGatePlugin = async ({ directory, client }) => {
       const sid = typeof input?.sessionID === "string" ? input.sessionID : "";
       if (sid) {
         foreground = sid;
+        void publishSession(sid);
         if (lastUserBySession.size >= 32) {
           const oldest = lastUserBySession.keys().next().value;
           if (oldest !== undefined) lastUserBySession.delete(oldest);
