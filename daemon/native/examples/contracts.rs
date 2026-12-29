@@ -99,7 +99,15 @@ fn main() {
         "daemon/native/src/wire.rs",
         "helpers/src/cli/supervisor/wire.rs",
     );
-    writeln!(bridge, "\nenum MachineTiming {{\n    static let boatIdle = {}\n    static let instaboxIdle = {}\n    static let laneIdle = {}\n}}", timing::BOAT_IDLE,timing::INSTABOX_IDLE,timing::LANE_IDLE).unwrap();
+    writeln!(
+        bridge,
+        "\nenum MachineTiming {{\n    static let gcpIdle = {}\n    static let boatIdle = {}\n    static let instaboxIdle = {}\n    static let laneIdle = {}\n}}",
+        timing::GCP_IDLE,
+        timing::BOAT_IDLE,
+        timing::INSTABOX_IDLE,
+        timing::LANE_IDLE
+    )
+    .unwrap();
     writeln!(
         bridge,
         "\nenum MachineRoute {{\n    static let sshAlias = {:?}\n}}",

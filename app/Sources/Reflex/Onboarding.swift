@@ -49,16 +49,20 @@ final class Onboarding: ObservableObject {
     @Published var herdrServer: String? { didSet { recount() } }
     @Published var herdrLatest: String? { didSet { recount() } }
     private var herdrSeen = ""
-    /// instabox CLI (optional sandbox provider), when installed.
-    @Published var instaboxInstalled = false
-    @Published var instaboxVersion: String? { didSet { recount() } }
-    @Published var instaboxLatest: String? { didSet { recount() } }
-    private var instaboxSeen = ""
+    /// gcloud CLI (optional Google Cloud sandbox provider), when installed.
+    @Published var gcloudInstalled = false
+    @Published var gcloudVersion: String? { didSet { recount() } }
+    private var gcloudSeen = ""
     /// boat CLI (optional sandbox provider), when installed.
     @Published var boatInstalled = false
     @Published var boatVersion: String? { didSet { recount() } }
     @Published var boatLatest: String? { didSet { recount() } }
     private var boatSeen = ""
+    /// instabox CLI (optional sandbox provider), when installed.
+    @Published var instaboxInstalled = false
+    @Published var instaboxVersion: String? { didSet { recount() } }
+    @Published var instaboxLatest: String? { didSet { recount() } }
+    private var instaboxSeen = ""
     /// True while a release check is in flight.
     @Published private(set) var checkingUpdates = false
     /// voxl (optional remote desktop streaming sidecar, `tembo/voxl`).
@@ -79,7 +83,7 @@ final class Onboarding: ObservableObject {
     var micAllowed: Bool { micStatus == .authorized }
     var cameraAllowed: Bool { cameraStatus == .authorized }
     private var voxlSeen = ""
-    /// What's out for herdr, jev-fabric, instabox, and boat, for the reminders beside Reflex's own.
+    /// What's out for herdr, jev-fabric, boat, and instabox, for the reminders beside Reflex's own.
     @Published private(set) var updates: [ToolUpdate] = []
     @Published var ping: Ping = .idle
     @Published var installed: Set<String> = []
@@ -720,6 +724,29 @@ final class Onboarding: ObservableObject {
         return CLIUpdates.parseReleaseJSON(data)
     }
 
+    private func readGcloudVersion() {
+        guard let path = Onboarding.path(of: Tool.gcp.rawValue) else { gcloudSeen = ""; gcloudVersion = nil; return }
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        let attrs = try? FileManager.default.attributesOfItem(atPath: real)
+        let date = attrs?[.modificationDate] as? Date
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        let seen = "\(real) \(date?.timeIntervalSince1970 ?? 0) \(size)"
+        guard seen != gcloudSeen else { return }
+        gcloudSeen = seen
+        let childEnv = Daemon.shared.childEnvironment()
+        Task {
+            let v = await Blocking.run { Onboarding.version(of: real, ["--version"], env: childEnv) }
+            await MainActor.run { if self.gcloudSeen == seen { self.gcloudVersion = v } }
+        }
+    }
+
+    var gcloudDetail: String? {
+        if working == Tool.gcp.rawValue { return gcloudInstalled ? "Updating…" : "Installing…" }
+        if let why = failures[Tool.gcp.rawValue] { return gcloudInstalled ? "Didn't update: \(why)" : "Didn't install: \(why)" }
+        guard let v = gcloudVersion else { return gcloudInstalled ? "Installed." : nil }
+        return "Google Cloud SDK \(v)."
+    }
+
     private func readInstaboxVersion() {
         guard let path = Onboarding.path(of: Tool.instabox.rawValue) else { instaboxSeen = ""; instaboxVersion = nil; return }
         let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
@@ -977,8 +1004,8 @@ final class Onboarding: ObservableObject {
         if herdrBehind, let l = herdrLatest { next.append(ToolUpdate(tool: .herdr, version: l, restart: false)) }
         else if herdrRestartDue, let v = herdrVersion { next.append(ToolUpdate(tool: .herdr, version: v, restart: true)) }
         if jevBehind, let l = jevLatest { next.append(ToolUpdate(tool: .jev, version: l, restart: false)) }
-        if instaboxBehind, let l = instaboxLatest { next.append(ToolUpdate(tool: .instabox, version: l, restart: false)) }
         if boatBehind, let l = boatLatest { next.append(ToolUpdate(tool: .boat, version: l, restart: false)) }
+        if instaboxBehind, let l = instaboxLatest { next.append(ToolUpdate(tool: .instabox, version: l, restart: false)) }
         if voxlBehind, let l = voxlLatest { next.append(ToolUpdate(tool: .voxl, version: l, restart: false)) }
         if next != updates { updates = next }
     }
@@ -987,8 +1014,9 @@ final class Onboarding: ObservableObject {
         if u.restart { confirmHerdrRestart() }
         else if u.tool == .core { updateCore() }
         else if u.tool == .herdr { updateHerdr() }
-        else if u.tool == .instabox { updateInstabox() }
+        else if u.tool == .gcp { install(.gcp) }
         else if u.tool == .boat { updateBoat() }
+        else if u.tool == .instabox { updateInstabox() }
         else if u.tool == .voxl { updateVoxl() }
         else { install(.jev) }
     }
@@ -998,8 +1026,9 @@ final class Onboarding: ObservableObject {
         case .core: return coreDetail
         case .herdr: return herdrDetail
         case .jev: return jevDetail
-        case .instabox: return instaboxDetail
+        case .gcp: return gcloudDetail
         case .boat: return boatDetail
+        case .instabox: return instaboxDetail
         case .voxl: return voxlDetail
         }
     }
@@ -1080,8 +1109,9 @@ final class Onboarding: ObservableObject {
     func installLabel(_ tool: Tool) -> String {
         let update = (tool == .jev && jevVersion != nil)
             || (tool == .core && coreVersion != nil)
-            || (tool == .instabox && instaboxInstalled)
+            || (tool == .gcp && gcloudInstalled)
             || (tool == .boat && boatInstalled)
+            || (tool == .instabox && instaboxInstalled)
         if working == tool.rawValue { return update ? "Updating…" : "Installing…" }
         if failures[tool.rawValue] != nil { return "Try Again" }
         return update ? "Update" : "Install"
@@ -1095,8 +1125,9 @@ final class Onboarding: ObservableObject {
                 await MainActor.run { if self.coreRunning != up { self.coreRunning = up } } }
         } else if coreRunning { coreRunning = false }
         jevInstalled = Onboarding.which("jev-fabric")
-        instaboxInstalled = Onboarding.which("instabox")
+        gcloudInstalled = Onboarding.which("gcloud")
         boatInstalled = Onboarding.which("boat")
+        instaboxInstalled = Onboarding.which("instabox")
         voxlInstalled = Onboarding.voxlPath() != nil
         screenRecording = CGPreflightScreenCaptureAccess()
         loopbackDeviceName = Onboarding.detectLoopbackAudioDevice()
@@ -1107,8 +1138,9 @@ final class Onboarding: ObservableObject {
         readJevVersion()
         readHerdrVersion()
         readCoreVersion()
-        readInstaboxVersion()
+        readGcloudVersion()
         readBoatVersion()
+        readInstaboxVersion()
         readVoxlVersion()
         installed = Set(Onboarding.harnesses.filter { Onboarding.which($0) })
         let home = NSHomeDirectory()
@@ -1182,14 +1214,15 @@ final class Onboarding: ObservableObject {
     /// External CLIs Reflex works with and does not bundle. Each has its own
     /// installer (and self-updater where supported). Reflex runs that for you.
     enum Tool: String {
-        case core = "herdr-core", herdr, jev = "jev-fabric", instabox, boat, voxl
+        case core = "herdr-core", herdr, jev = "jev-fabric", gcp = "gcloud", boat, instabox, voxl
         var command: String {
             switch self {
             case .core: return "curl -fsSL https://releases.herdr.dev/core/install.sh | sh"
             case .herdr: return "curl -fsSL https://herdr.dev/install.sh | sh"
             case .jev: return "curl -fsSL https://raw.githubusercontent.com/fabric-runtime/jev-fabric/main/install.sh | sh"
-            case .instabox: return "curl -fsSL https://instabox.sh/install.sh | sh"
+            case .gcp: return "brew install --cask gcloud-cli"
             case .boat: return "curl -fsSL https://boat.dev/install | sh"
+            case .instabox: return "curl -fsSL https://instabox.sh/install.sh | sh"
             case .voxl: return "brew install x264 opus pkgconf esbuild && cargo install voxl-server"
             }
         }
@@ -1199,8 +1232,9 @@ final class Onboarding: ObservableObject {
             case .core: return "hc update"
             case .herdr: return "herdr update"
             case .jev: return command
-            case .instabox: return "instabox update"
+            case .gcp: return "gcloud components update --quiet"
             case .boat: return "boat self-update"
+            case .instabox: return "instabox update"
             case .voxl: return "cargo install voxl-server --locked"
             }
         }
@@ -1208,8 +1242,9 @@ final class Onboarding: ObservableObject {
         var source: String {
             switch self {
             case .jev: return "GitHub"
-            case .instabox: return "instabox.sh"
+            case .gcp: return "cloud.google.com/sdk"
             case .boat: return "boat.dev"
+            case .instabox: return "instabox.sh"
             case .voxl: return "Homebrew & crates.io"
             case .core, .herdr: return "herdr.dev"
             }
@@ -1226,7 +1261,7 @@ final class Onboarding: ObservableObject {
         let before = tool == .jev ? jevVersion : nil
         let timeout: TimeInterval = tool == .voxl ? 480 : 180
         run(tool.rawValue, "set -o pipefail; " + tool.command, timeout: timeout) { [weak self] in
-            if tool == .instabox || tool == .boat { Sandbox.resetCache() }
+            if tool == .gcp || tool == .boat || tool == .instabox { Sandbox.resetCache() }
             let resolved: String? = switch tool {
             case .core: HerdrCore.binary(Daemon.shared.childEnvironment())
             case .voxl: Onboarding.voxlPath()
@@ -1237,10 +1272,10 @@ final class Onboarding: ObservableObject {
                     ? "It ran, but voxl wasn't found in ~/.cargo/bin or PATH."
                     : "It ran, but \(tool.rawValue) wasn't found on PATH."
             }
+            if tool == .boat, self?.boatLatest == nil { self?.askLatest(force: true) }
             if tool == .instabox, self?.instaboxLatest == nil { self?.askLatest(force: true) }
             if tool == .voxl, self?.voxlLatest == nil { self?.askLatest(force: true) }
-            if tool == .boat, self?.boatLatest == nil { self?.askLatest(force: true) }
-            guard tool == .jev else { return nil }  // herdr, herdr-core, instabox, boat, voxl: picked up on demand.
+            guard tool == .jev else { return nil }  // herdr, herdr-core, gcloud, boat, instabox, voxl: picked up on demand.
             guard let before else { self?.test(); return nil }
             // Another copy earlier on the PATH would still be the one in use.
             if Onboarding.version(of: path) == before {
@@ -1261,11 +1296,14 @@ final class Onboarding: ObservableObject {
         if tool == .voxl {
             return "Optional Parsec replacement: runs voxl-server on demand behind Reflex's Tailscale HTTPS auth. Needs Homebrew and Rust (cargo)."
         }
-        if tool == .instabox {
-            return "Optional cloud sandbox CLI. Install runs its installer from instabox.sh, into ~/.local/bin."
+        if tool == .gcp {
+            return "Optional Google Cloud CLI (gcloud). Install via Homebrew or cloud.google.com/sdk, then run gcloud auth login."
         }
         if tool == .boat {
             return "Optional boat.dev sandbox CLI."
+        }
+        if tool == .instabox {
+            return "Optional cloud sandbox CLI. Install runs its installer from instabox.sh, into ~/.local/bin."
         }
         return "Install runs its installer from \(tool.source), into ~/.local/bin."
     }

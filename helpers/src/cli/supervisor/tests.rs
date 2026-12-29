@@ -168,6 +168,53 @@ fn unverified_inventory_stops_after_four_attempts() {
 }
 
 #[test]
+fn gcp_idle_lapse_stops_and_resume_replays() {
+    let mut s = Supervisor::default();
+    let gcp_info = MachineSample {
+        name: "gcp-demo".into(),
+        gcp: true,
+        instabox: false,
+        owner: true,
+        state: "connected".into(),
+        ..Default::default()
+    };
+    let first = s.step(0, Some(snapshot(&gcp_info)));
+    assert!(job(&first, "lapse").is_none() && job(&first, "extend").is_none());
+    let probe = job(&first, "busy").unwrap();
+    let actions = s.step(
+        1,
+        Some(MachineInput {
+            kind: "reply".into(),
+            name: Some("gcp-demo".into()),
+            token: Some(probe),
+            value: Some("none".into()),
+            ..Default::default()
+        }),
+    );
+    let prepare = actions.iter().find(|e| e.kind == "lapse").unwrap();
+    let ready = MachineInput {
+        kind: "ready".into(),
+        name: Some("gcp-demo".into()),
+        token: prepare.token,
+        ..Default::default()
+    };
+    let lapse_cmd = job(&s.step(2, Some(ready)), "lapse").unwrap();
+    let down = s.step(
+        3,
+        Some(MachineInput {
+            kind: "reply".into(),
+            name: Some("gcp-demo".into()),
+            token: Some(lapse_cmd),
+            value: Some("stopped".into()),
+            ..Default::default()
+        }),
+    );
+    assert!(down
+        .iter()
+        .any(|e| e.kind == "down" && e.value.as_deref() == Some("stopped")));
+}
+
+#[test]
 fn terminal_activity_cancels_prepared_idle_pause() {
     let mut s = Supervisor::default();
     let probe = job(&s.step(0, Some(snapshot(&sample()))), "busy").unwrap();

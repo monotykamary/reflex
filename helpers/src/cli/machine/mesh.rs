@@ -18,11 +18,17 @@ fn peers(mine: &[Value]) -> impl Iterator<Item = &Value> {
     mine.iter()
         .filter(|v| v["state"] == "connected" && v["temporary"] != true && valid(text(v, "name")))
 }
-fn peer_cli(peer: &str, ib: bool) -> Option<String> {
-    let command = if ib {
-        r#"b=$(PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH" command -v instabox) && INSTABOX_NO_UPDATE_CHECK=1 "$b" whoami >/dev/null 2>&1 && printf %s "$b""#
-    } else {
-        r#"b=$(PATH="$HOME/.ascii/bin:$HOME/.local/bin:/opt/homebrew/bin:$PATH" command -v boat) && PATH="$(dirname "$b"):$PATH" boat status --check --no-update >/dev/null 2>&1 && printf %s "$b""#
+fn peer_cli(peer: &str, p: Provider) -> Option<String> {
+    let command = match p {
+        Provider::Gcp => {
+            r#"b=$(PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" command -v gcloud) && "$b" auth list --filter=status:ACTIVE --format="value(account)" --quiet 2>/dev/null | grep -q . && printf %s "$b""#
+        }
+        Provider::Boat => {
+            r#"b=$(PATH="$HOME/.ascii/bin:$HOME/.local/bin:/opt/homebrew/bin:$PATH" command -v boat) && PATH="$(dirname "$b"):$PATH" boat status --check --no-update >/dev/null 2>&1 && printf %s "$b""#
+        }
+        Provider::Instabox => {
+            r#"b=$(PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH" command -v instabox) && INSTABOX_NO_UPDATE_CHECK=1 "$b" whoami >/dev/null 2>&1 && printf %s "$b""#
+        }
     };
     rsh(peer, command)
         .ok()
@@ -68,8 +74,10 @@ fn word(x: &str) -> String {
 }
 #[derive(Default)]
 struct Providers {
+    local_gcp: Option<String>,
     local_boat: Option<String>,
     local_ib: Option<String>,
+    gcp: Option<String>,
     boat: Option<String>,
     ib: Option<String>,
 }
@@ -87,12 +95,18 @@ fn plan(
     providers: &Providers,
 ) -> Option<Plan> {
     static DIRECT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:sh -c .* reflex-stream .*? )?\S*?(?:boat ssh (bx_[A-Za-z0-9_]+)|instabox ssh (m_[A-Za-z0-9_]+) --)$").unwrap()
+        Regex::new(r"^(?:sh -c .* reflex-stream .*? )?\S*?(?:gcloud (compute ssh [a-z][a-z0-9-]{0,62} --project=[A-Za-z0-9_.:-]+ --zone=[a-z0-9-]+(?: --tunnel-through-iap)? --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command)|boat ssh (bx_[A-Za-z0-9_]+)|instabox ssh (m_[A-Za-z0-9_]+) --)$").unwrap()
     });
     let target = text(m, "target");
     let captured = DIRECT.captures(target);
     let route = captured.as_ref().map(|c| {
-        if let Some(id) = c.get(1) {
+        if let Some(gcp_args) = c.get(1) {
+            (
+                &providers.gcp,
+                &providers.local_gcp,
+                gcp_args.as_str().to_owned(),
+            )
+        } else if let Some(id) = c.get(2) {
             (
                 &providers.boat,
                 &providers.local_boat,
@@ -102,7 +116,7 @@ fn plan(
             (
                 &providers.ib,
                 &providers.local_ib,
-                format!("ssh {} --", &c[2]),
+                format!("ssh {} --", &c[3]),
             )
         }
     });
@@ -170,6 +184,7 @@ pub(super) fn sync() -> Result<()> {
     let me = local_host()?;
     let mine = machines()?;
     let mut providers = Providers {
+        local_gcp: which("gcloud").map(|p| p.to_string_lossy().into_owned()),
         local_boat: which("boat").map(|p| p.to_string_lossy().into_owned()),
         local_ib: which("instabox").map(|p| p.to_string_lossy().into_owned()),
         ..Default::default()
@@ -201,14 +216,15 @@ pub(super) fn sync() -> Result<()> {
         )
         .unwrap_or_default();
         let from: BTreeSet<_> = from.lines().filter(|s| valid(s)).collect();
-        providers.boat = peer_cli(p, false);
-        providers.ib = peer_cli(p, true);
+        providers.gcp = peer_cli(p, Provider::Gcp);
+        providers.boat = peer_cli(p, Provider::Boat);
+        providers.ib = peer_cli(p, Provider::Instabox);
         if let Some(bin) = providers.local_boat.as_deref() {
             if providers.boat.is_none()
                 && quiet(Command::new(bin).args(["status", "--check", "--no-update"]))
                 && give_boat(p, Path::new(bin)).is_ok()
             {
-                providers.boat = peer_cli(p, false)
+                providers.boat = peer_cli(p, Provider::Boat)
             }
         }
         for m in &mine {
@@ -275,8 +291,20 @@ mod tests {
     use super::*;
     #[test]
     fn sharing() {
-        let m = json!({"target":"sh -c 'relay' reflex-stream '/bin/stream' instabox ssh m_23 --","temporary":true});
+        let gcp_m = json!({"target":"sh -c 'relay' reflex-stream '/bin/stream' gcloud compute ssh gcp-abc12345 --project=demo-proj --zone=us-central1-a --tunnel-through-iap --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command","temporary":true});
         let prior = json!({"target":"sh -c '...' relay","state":"connected"});
+        let gcp_tools = Providers {
+            gcp: Some("/opt/homebrew/bin/gcloud".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            plan(&gcp_m, Some(&prior), true, false, None, &gcp_tools),
+            Some(Plan::Add {
+                via: "/opt/homebrew/bin/gcloud compute ssh gcp-abc12345 --project=demo-proj --zone=us-central1-a --tunnel-through-iap --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command".into(),
+                direct: true
+            })
+        );
+        let m = json!({"target":"sh -c 'relay' reflex-stream '/bin/stream' instabox ssh m_23 --","temporary":true});
         let tools = Providers {
             ib: Some("/bin/instabox".into()),
             ..Default::default()

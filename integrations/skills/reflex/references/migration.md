@@ -18,12 +18,12 @@ Use `hc file write --on NAME PATH` when streaming stdin into a new file.
 
 ## Choose a destination
 
-Wherever you are (this Mac, another Mac, an instabox box), Reflex does the
+Wherever you are (this Mac, another Mac, a Google Cloud VM, a boat machine, or an instabox box), Reflex does the
 copying, through the Mac it runs on: you say where to and what the work
 needs. The machine is one Reflex named when it asked you to move, `here`
-(the Mac Reflex runs on), one from `reflex machine available`, or a new instabox
-box from the template (`reflex machine new --template`, on a Mac with
-Reflex, when you have no machine yet).
+(the Mac Reflex runs on), one from `reflex machine available`, or a new sandbox
+from your template (`reflex machine new --template`, on a Mac with
+Reflex, when you have no machine yet; provider priority is `gcp`, `boat`, `instabox`).
 
 ### Say everything the work needs
 
@@ -72,13 +72,13 @@ Follow the user's and project's instructions for builds, test suites and
 benchmarks. Limit concurrency or use a configured runner if the workload
 would make the box unresponsive.
 
-A box's lifetime is Reflex's to keep: it renews it while you work or type in a
-terminal, and pauses it after 15 idle minutes (10 minutes for lanes), even if
-you are waiting on a user answer or an idle window is open: its memory and
-programs are kept, waiting prompts stay in Reflex's inbox/rail, and answering a
-prompt or opening the terminal resumes the box automatically. Don't change its
-idle pause (`instabox auto-suspend`) or pause it yourself, and don't ask the
-user to.
+A sandbox's lifetime is Reflex's to keep: it renews it while you work or type in a
+terminal, and after 15 idle minutes (10 minutes for lanes) stops a Google Cloud VM
+(disk kept) or pauses an instabox box (memory kept), even if
+you are waiting on a user answer or an idle window is open. Waiting prompts stay
+in Reflex's inbox/rail, and answering a prompt or opening the terminal resumes
+the sandbox automatically. Don't change its idle pause or stop it yourself, and
+don't ask the user to.
 
 ### Something missing? Ask the Reflex that moved you
 

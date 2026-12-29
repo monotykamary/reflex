@@ -166,7 +166,7 @@ import json, os, subprocess, signal
 from pathlib import Path
 signal.alarm(20)
 m = "instabox-abcdefgh"
-info = dict(name=m, owner=True, ownerAround=False, instabox=True, state="connected",
+info = dict(name=m, gcp=False, owner=True, ownerAround=False, instabox=True, state="connected",
             panes=[], agents=[], resumeArgs=[])
 log = Path(os.environ["W"]) / "calls"
 with subprocess.Popen([os.environ["REFLEX_HELPER"], "supervise"],
@@ -259,9 +259,9 @@ gzip -c "$W/app/reflex-link" > "$W/app/reflex-link-linux-amd64.gz"
 cp "$W/app/reflex-link-linux-amd64.gz" "$W/app/reflex-link-linux-arm64.gz"
 HERE="$W/app"
 echo running > "$W/state"
-rx machine new --no-link >/dev/null
+rx machine new --provider instabox --no-link >/dev/null
 check "template does not enroll" no "$([ -e "$W/enrolled" ] && echo yes || echo no)"
-rx machine new >/dev/null
+rx machine new --provider instabox >/dev/null
 route=instabox-m_abcdefghijklmnop
 check "provision once" "$route" "$(cat "$W/enrolled")"
 check "private listener" 1 "$(grep -c 'serve 100.65.2.3:47825' "$W/box/.config/systemd/user/reflex-link.service")"

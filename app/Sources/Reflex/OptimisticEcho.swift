@@ -1,7 +1,7 @@
 import Foundation
 
 // Reflex Optimistic Typing — non-destructive cell-grid predictive echo for
-// high-latency terminals (remote Macs and Instabox/Boat cloud sandboxes).
+// high-latency terminals (remote Macs and Google Cloud/Boat/Instabox cloud sandboxes).
 //
 // Pure Foundation state machine with zero VT100 stream mutation: SwiftTerm's
 // buffer stays byte-for-byte faithful to the remote PTY while predicted

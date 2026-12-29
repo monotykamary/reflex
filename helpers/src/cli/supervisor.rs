@@ -138,8 +138,17 @@ fn due(now: u64, last: Option<u64>, interval: u64) -> bool {
     last.is_none_or(|t| now.saturating_sub(t) >= interval)
 }
 impl Machine {
+    fn local_expiry(&self) -> bool {
+        self.info.gcp || self.info.instabox
+    }
     fn ttl(&self) -> u64 {
-        if self.info.instabox {
+        if self.info.gcp {
+            if self.info.name.starts_with("lane-") {
+                LANE_IDLE
+            } else {
+                GCP_IDLE
+            }
+        } else if self.info.instabox {
             machine::ttl(&self.info.name)
         } else {
             BOAT_IDLE
@@ -298,13 +307,13 @@ impl Machine {
     fn tick(&mut self, b: &mut Bus) {
         let now = b.now;
         let up = self.info.state == "connected";
-        let box_vm = self.info.instabox;
+        let local_exp = self.local_expiry();
         if !up {
             self.grace = None
         }
         let active = self.info.agents.iter().any(|a| {
             Active::run(&ActiveInput {
-                instabox: box_vm,
+                local_expiry: local_exp,
                 working: matches!(a.status.as_str(), "working" | "busy"),
                 blocked: a.status == "blocked",
             })
@@ -317,7 +326,7 @@ impl Machine {
             return;
         }
         let hold = Hold::run(&HoldInput {
-            open: !box_vm && !self.info.panes.is_empty(),
+            open: !local_exp && !self.info.panes.is_empty(),
             down: self.down.is_some(),
             manual: self.manual,
             resuming: self.busy(),
@@ -354,17 +363,20 @@ impl Machine {
         if !self.info.agents.is_empty() {
             self.seen = self.info.agents.clone()
         }
+        let probe_interval = if self.info.gcp {
+            GCP_PROBE
+        } else if self.info.instabox {
+            INSTABOX_PROBE
+        } else {
+            BOAT_PROBE
+        };
         let plan = Tick::run(&TickInput {
-            instabox: box_vm,
+            local_expiry: local_exp,
             active,
             previous: self.active == Some(true),
             first: self.active.is_none(),
             due: self.renewing(now),
-            probeDue: due(
-                now,
-                self.probed,
-                if box_vm { INSTABOX_PROBE } else { BOAT_PROBE },
-            ),
+            probeDue: due(now, self.probed, probe_interval),
             lapseDue: due(now, self.lapsed, LAPSE_INTERVAL),
         });
         self.active = Some(active);
@@ -377,7 +389,7 @@ impl Machine {
         if plan.extend || hold.extend {
             self.extend(b)
         }
-        if !box_vm
+        if !local_exp
             && self.held.as_ref().is_none_or(|(at, panes)| {
                 panes != &self.info.panes
                     || (!panes.is_empty() && due(now, Some(*at), HOLD_REFRESH))
@@ -457,7 +469,9 @@ impl Machine {
             }
             "busy" if self.active == Some(false) && self.down.is_none() => {
                 let mut lines = value.lines();
-                let limit = if self.info.instabox {
+                let limit = if self.info.gcp {
+                    GCP_BACKGROUND
+                } else if self.info.instabox {
                     INSTABOX_BACKGROUND
                 } else {
                     BOAT_BACKGROUND
@@ -482,8 +496,17 @@ impl Machine {
                 self.lapse_after_probe = false;
             }
             "lapse" => {
-                if value == "paused" && error.is_none() {
-                    self.down(b, "suspended", false, true)
+                if error.is_none() && matches!(value, "paused" | "stopped") {
+                    self.down(
+                        b,
+                        if value == "paused" {
+                            "suspended"
+                        } else {
+                            "stopped"
+                        },
+                        false,
+                        true,
+                    )
                 } else {
                     self.event(b, "unpause", None)
                 }
@@ -587,7 +610,7 @@ impl Supervisor {
                 }
                 m.power(b, if kind == "pause" { "pause" } else { "off" })
             }
-            "activity" if m.info.instabox && m.down.is_none() && !m.busy() => {
+            "activity" if m.local_expiry() && m.down.is_none() && !m.busy() => {
                 m.quiet = Some(b.now);
                 m.lapse_after_probe = false;
                 if m.renewing(b.now) {

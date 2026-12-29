@@ -6,15 +6,19 @@
 reflex setup template        # exit 0 current, 1 stale (lists what changed here), 2 none
 ```
 
-Reflex makes machines on instabox, from the user's instabox template. (It
-can still make boat.dev sandboxes, each service with its own template, but
-only when Reflex names boat: then add `--provider boat` to `reflex setup template`
-and `reflex machine new` in every step below.)
+Reflex supports sandbox providers in canonical order: **Google Cloud (`gcp`)**,
+**boat.dev (`boat`)**, and **Instabox (`instabox`)**, each with its own
+template metadata (`template-gcp.json`, `template.json`, `template-instabox.json`).
+When `--provider` is omitted, Reflex auto-selects the first configured provider
+(`gcp` → `boat` → `instabox`). Pass `--provider gcp`, `--provider boat`, or
+`--provider instabox` to `reflex setup template` and `reflex machine new` to
+target a specific service.
 
-The template is a saved snapshot in the user's own account, private to
-them: this machine's tools and configuration, set up once, so later moves
-start from it in seconds. If current, use
-`reflex machine new --template`. If missing or stale, build a fresh template as described below.
+The template is a saved Compute Engine image (for `gcp`) or snapshot (for
+`boat` / `instabox`) in the user's own account, private to them: this machine's
+tools and configuration, set up once, so later moves start from it quickly. If
+current, use `reflex machine new --template`. If missing or stale, build a fresh
+template as described below.
 
 ## 2. Build the template
 
@@ -36,8 +40,8 @@ Mac and probes Link. Otherwise use provider access until the user authorizes
 sign-in. For an already enrolled sandbox, use `reflex machine link NAME`.
 Reuse the same machine and pins on resume or transfer. Do not enroll again.
 A successful hc command alone can mean provider fallback. Check the negotiated
-version with `reflex setup link probe instabox-ID` or `reflex setup link probe boat-ID`
-and report any fallback. Stop on a pin mismatch. Pair additional Macs only
+version with `reflex setup link probe gcp-ID`, `reflex setup link probe boat-ID`,
+or `reflex setup link probe instabox-ID` and report any fallback. Stop on a pin mismatch. Pair additional Macs only
 with authorization. A disk fork can copy the parent's identity before it boots,
 so use a clean machine and project sync for signed-in sources.
 

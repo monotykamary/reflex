@@ -122,7 +122,15 @@ final class Bus {
             }
         case "machines":
             let up = CoreMachines.known.filter { $0.state == "connected" }.map(\.name)
-            let list = (["here (\(Host.current().localizedName ?? "this Mac"), where Reflex runs)"] + up.map { $0 + (Boat.made($0) ? " (\(($0.hasPrefix("lane-") ? "instabox lane" : Sandbox.of($0)?.noun) ?? "sandbox"))" : "") })
+            let list = (["here (\(Host.current().localizedName ?? "this Mac"), where Reflex runs)"] + up.map { m in
+                let label: String
+                if m.hasPrefix("lane-") {
+                    label = Sandbox.of(m) == .gcp ? "Google Cloud lane" : "instabox lane"
+                } else {
+                    label = Sandbox.of(m)?.noun ?? "sandbox"
+                }
+                return m + (Boat.made(m) ? " (\(label))" : "")
+            })
             await Boat.reply(m, r.id, ok: true, message: "Machines Reflex reaches:", output: list.joined(separator: "\n"))
         case "cua":
             guard r.id.count == 32, r.id.allSatisfy({ $0.isHexDigit }) else { return }

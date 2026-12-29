@@ -63,7 +63,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .terminal: return "Font and colours for agent terminals."
         case .routing: return "A System 1 decision model routes your requests and can guard agent permissions. Pick a provider; it learns from your choices."
         case .projects: return "The folders Reflex can start new sessions in."
-        case .machines: return "Your Macs and your boat and instabox sandboxes, one mesh: their sessions show up here with this Mac's, and move between them."
+        case .machines: return "Your Macs and your Google Cloud, boat, and instabox sandboxes, one mesh: their sessions show up here with this Mac's, and move between them."
         case .profiles: return "Your harnesses' other accounts. Each keeps its own login and sessions, stays signed in on every machine, and a machine can start in one by default."
         case .phone: return "Control your agents and stream your Macs from your phone or browser."
         case .setup: return "Everything Reflex needs, checked live."
@@ -79,10 +79,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .terminal: return "font geist mono size theme colour color tokyo night ghostty optimistic typing local echo latency remote sandbox"
         case .routing: return "jev decision provider api key keychain credential typesafe gemini google openai luna openrouter vercel subq extended context 262k test dry run candidates memory forget permission guard auto approve overnight away hook shadow harmless intent"
         case .projects: return "folders roots repositories index herdr session new project keyword"
-        case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete boat instabox sandbox box template skill move sessions retire approve files commands run trust resume voxl stream desktop screen parsec"
+        case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete gcp google cloud gcloud compute boat instabox sandbox box template skill move sessions retire approve files commands run trust resume voxl stream desktop screen parsec"
         case .profiles: return "profile account login sign in work personal gig claude codex agy pi pi-fabric opencode amp default holder refresh keys token keychain"
         case .phone: return "browser window android mirror remote qr tailscale https serve network link token voxl desktop stream parsec screen quality bitrate crf preset fps encoder stats audio resize clipboard high profile superfast ultrafast paintover"
-        case .setup: return "onboarding install herdr integrations jev accessibility welcome tour guide voxl screen recording desktop stream instabox boat sandbox cli update"
+        case .setup: return "onboarding install herdr integrations jev accessibility welcome tour guide voxl screen recording desktop stream gcp gcloud google cloud boat instabox sandbox cli update"
         case .about: return "version"
         }
     }
@@ -902,9 +902,9 @@ private struct MachinesPane: View {
             MachineCardsSection()
             SessionsSection()
             TrustSection()
-            BoatSection(p: .instabox)
-            // (boat only while its CLI is installed: instabox is where Reflex makes machines)
+            BoatSection(p: .gcp)
             if onboarding.boatInstalled || Sandbox.boat.installed { BoatSection(p: .boat) }
+            BoatSection(p: .instabox)
             if !machines.rows.isEmpty {
                 Section {
                     DisclosureRow(isExpanded: $herdrOpen) {
@@ -948,8 +948,9 @@ final class MachineKinds: ObservableObject {
     }
 
     func symbol(_ machine: String, boat: Bool = false, sandbox: Sandbox? = nil) -> String {
-        if sandbox == .instabox { return "cube.fill" }
+        if sandbox == .gcp { return "cloud.fill" }
         if boat || sandbox == .boat { return "sailboat.fill" }
+        if sandbox == .instabox { return "cube.fill" }
         let m = models[machine] ?? ""
         if m.contains("MacBook") { return "laptopcomputer" }
         if m.contains("mini") { return "macmini.fill" }
@@ -960,8 +961,9 @@ final class MachineKinds: ObservableObject {
     }
 
     func tint(_ machine: String, boat: Bool = false, sandbox: Sandbox? = nil) -> Color {
-        if sandbox == .instabox { return Color(red: 0.55, green: 0.36, blue: 0.86) }
+        if sandbox == .gcp { return Color(red: 0.26, green: 0.52, blue: 0.96) }
         if boat || sandbox == .boat { return Color(red: 0.11, green: 0.62, blue: 0.86) }
+        if sandbox == .instabox { return Color(red: 0.55, green: 0.36, blue: 0.86) }
         return models[machine] == "Linux" ? Color(red: 0.93, green: 0.55, blue: 0.2) : Color(red: 0.42, green: 0.45, blue: 0.95)
     }
 }
@@ -1051,7 +1053,7 @@ private struct MachineCardsSection: View {
             }
             .padding(.vertical, 4)
             if loaded && rows.isEmpty {
-                Text("No other machine yet: add one below, or move a session to boat or instabox with the box button in its window.")
+                Text("No other machine yet: add one below, or move a session to Google Cloud, boat, or instabox with the box button in its window.")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
         } header: {
@@ -1061,7 +1063,7 @@ private struct MachineCardsSection: View {
                 if !lifetime.awake.isEmpty {
                     Button("Pause All") { lifetime.sleepAll() }
                         .controlSize(.small)
-                        .help("Every instabox box paused (programs kept, only disk costs) and every boat sandbox turned off (disk kept 14 days). Resume brings each back.")
+                        .help("Stops Google Cloud VMs and boat sandboxes (disks kept) and pauses instabox boxes (programs kept, only disk costs). Resume brings each back.")
                 }
             }
         } footer: {
@@ -1086,7 +1088,7 @@ private struct MachineCardsSection: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(removing.map { Boat.made($0.name) ? "Its \((Sandbox.of($0.name) ?? .boat) == .instabox ? "instabox box" : "boat sandbox") is deleted too, with its disk." : "herdr-core forgets the connection; sessions there keep running, and you can add it again." } ?? "")
+            Text(removing.map { Boat.made($0.name) ? "Its \((Sandbox.of($0.name) ?? .gcp).noun) is deleted too, with its disk." : "herdr-core forgets the connection; sessions there keep running, and you can add it again." } ?? "")
         }
         .alert("Couldn't remove it", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) { failure = nil }
@@ -1134,12 +1136,13 @@ private struct MachineCardsSection: View {
         if lifetime.sleeping.contains(m.name) { return (Tone.working, lifetime.turningOff.contains(m.name) ? "Turning off…" : "Pausing…") }
         if reconnecting.contains(m.name) { return (Tone.working, "Connecting…") }
         if lifetime.isDown(m.name) {
-            let svc = Sandbox.of(m.name) ?? .boat
+            let svc = Sandbox.of(m.name) ?? .gcp
             if lifetime.putDown[m.name] != nil {
                 return (Color.secondary, lifetime.downWhy[m.name] == "suspended" ? "Paused; its programs are kept, only its disk costs"
                                                                           : svc == .boat ? "Turned off; its disk is kept 14 days" : "Turned off; its disk is kept")
             }
-            if lifetime.downWhy[m.name] == "error" { return (Tone.blocked, "\(svc.rawValue) lost its machine; Resume brings it back") }
+            if lifetime.downWhy[m.name] == "error" { return (Tone.blocked, "\(svc.title) lost its machine; Resume brings it back") }
+            if svc == .gcp { return (Color.secondary, "Stopped after \(BoatLifetime.idleLabel(for: m.name)) idle; its disk is kept") }
             if svc == .instabox { return (Color.secondary, "Paused after \(BoatLifetime.idleLabel(for: m.name)) idle; its programs are kept") }
             return (Color.secondary, "Stopped after an hour idle; its disk is kept 14 days")
         }
@@ -1202,9 +1205,8 @@ private struct MachineCardsSection: View {
             }
             .disabled(m.state != "connected" || access.busy.contains(m.name))
         }
-        // A sandbox up: paused now (an instabox box keeps its programs and
-        // costs only its disk) or turned off (stopped; all boat can do).
-        if let svc = Sandbox.of(m.name), svc == .instabox || Boat.made(m.name) || CoreMachines.sharedByReflex(m.name) {
+        // A sandbox up: turned off (Google Cloud / boat) or paused (instabox).
+        if let svc = Sandbox.of(m.name), svc == .gcp || svc == .instabox || Boat.made(m.name) || CoreMachines.sharedByReflex(m.name) {
             let busy = lifetime.isDown(m.name) || lifetime.sleeping.contains(m.name) || lifetime.resuming.contains(m.name)
             Divider()
             if svc == .instabox {
@@ -1221,21 +1223,22 @@ private struct MachineCardsSection: View {
     private func subtitle(_ m: CoreMachines.Machine) -> String {
         if Boat.made(m.name), m.name.hasPrefix("lane-") {
             let from = CoreMachines.madeFrom(m.name)
-            return "instabox lane" + (from.hasPrefix("fork:") ? " · from \(String(from.dropFirst(5)) == Boat.here ? "this Mac" : String(from.dropFirst(5)))" : "")
+            let kind = Sandbox.of(m.name) == .gcp ? "Google Cloud lane" : "instabox lane"
+            return kind + (from.hasPrefix("fork:") ? " · from \(String(from.dropFirst(5)) == Boat.here ? "this Mac" : String(from.dropFirst(5)))" : "")
         }
-        if Boat.made(m.name) { return Sandbox.of(m.name) == .instabox ? "instabox box" : "boat sandbox" }
+        if Boat.made(m.name) { return (Sandbox.of(m.name) ?? .gcp).noun }
         if let from = CoreMachines.sharedFrom(m.name) {
-            let kind = m.target.contains("instabox ssh") ? "instabox box" : m.target.contains("boat ssh") ? "boat sandbox" : "ssh \(m.target)"
+            let kind = m.target.contains("gcloud compute ssh") ? "Google Cloud VM" : m.target.contains("boat ssh") ? "boat sandbox" : m.target.contains("instabox ssh") ? "instabox box" : "ssh \(m.target)"
             return kind + " · shared from \(from)"
         }
-        if Sandbox.of(m.name) == .instabox { return "instabox box" }
+        if let svc = Sandbox.of(m.name), svc == .gcp || svc == .instabox { return svc.noun }
         if let model = kinds.models[m.name] { return "\(model) · \(m.host.isEmpty ? m.target : m.host)" }
         return m.temporary ? "temporary · \(m.target)" : "ssh \(m.target)"
     }
 
     private func card(_ m: CoreMachines.Machine) -> some View {
         let detected = Sandbox.of(m.name)
-        let svc = (detected == .instabox || Boat.made(m.name) || CoreMachines.sharedByReflex(m.name)) ? detected : nil
+        let svc = (detected == .gcp || detected == .instabox || Boat.made(m.name) || CoreMachines.sharedByReflex(m.name)) ? detected : nil
         let agents = store.state.agents.filter { $0.machine == m.name }
         let movable = agents.filter { HerdrMove.crossMachineKinds.contains($0.kind) && !$0.session.isEmpty }
         let via = m.target.contains(" ssh ") && svc != nil ? m.target : "ssh \(m.target)"
@@ -1337,31 +1340,62 @@ private struct TrustSection: View {
         } header: {
             Text("What sessions elsewhere may do")
         } footer: {
-            Text(s.runApproval == "always" ? "Commands from boat and instabox sandboxes run here without asking." : "Commands from boat and instabox sandboxes ask, unless you choose Always allow.")
+            Text(s.runApproval == "always" ? "Commands from Google Cloud, boat, and instabox sandboxes run here without asking." : "Commands from Google Cloud, boat, and instabox sandboxes ask, unless you choose Always allow.")
                 .font(Type.meta).foregroundStyle(.secondary)
         }
     }
 }
 
-/// boat.dev or instabox: the template new machines there start from, their
-/// size, and (with boat's) the skill.
+/// Google Cloud, boat.dev, or instabox: the template new machines there start from, their
+/// size, and the skill.
 private struct BoatSection: View {
     var p: Sandbox
     @ObservedObject var s = Settings.shared
     @ObservedObject private var o = Onboarding.shared
+    @ObservedObject private var gcpTemplate = BoatTemplate.gcp
     @ObservedObject private var boatTemplate = BoatTemplate.shared
     @ObservedObject private var instaboxTemplate = BoatTemplate.instabox
     @State private var skill = Boat.skillInstalled
-    private var template: BoatTemplate { p == .boat ? boatTemplate : instaboxTemplate }
-    private var tool: Onboarding.Tool { p == .boat ? .boat : .instabox }
-    private var cliInstalled: Bool { p == .boat ? (o.boatInstalled || p.installed) : (o.instaboxInstalled || p.installed) }
-    private var cliBehind: Bool { p == .boat ? o.boatBehind : o.instaboxBehind }
-    private var cliDetail: String? { p == .boat ? o.boatDetail : o.instaboxDetail }
+    private var template: BoatTemplate {
+        switch p {
+        case .gcp: return gcpTemplate
+        case .boat: return boatTemplate
+        case .instabox: return instaboxTemplate
+        }
+    }
+    private var tool: Onboarding.Tool {
+        switch p {
+        case .gcp: return .gcp
+        case .boat: return .boat
+        case .instabox: return .instabox
+        }
+    }
+    private var cliInstalled: Bool {
+        switch p {
+        case .gcp: return o.gcloudInstalled || p.installed
+        case .boat: return o.boatInstalled || p.installed
+        case .instabox: return o.instaboxInstalled || p.installed
+        }
+    }
+    private var cliBehind: Bool {
+        switch p {
+        case .gcp: return false
+        case .boat: return o.boatBehind
+        case .instabox: return o.instaboxBehind
+        }
+    }
+    private var cliDetail: String? {
+        switch p {
+        case .gcp: return o.gcloudDetail
+        case .boat: return o.boatDetail
+        case .instabox: return o.instaboxDetail
+        }
+    }
 
     private var templateText: (title: String, tone: Color, detail: String) {
         switch template.state {
         case .unknown: return ("Checking…", .secondary, "")
-        case .none: return ("No template yet", Tone.working, "The first move to \(p.rawValue) asks the agent to build one with the reflex skill: this Mac's tools and settings, saved as a private snapshot in your \(p.rawValue) account. Your logins never go in it.")
+        case .none: return ("No template yet", Tone.working, "The first move to \(p.title) asks the agent to build one with the reflex skill: this Mac's tools and settings, saved as a private \(p == .gcp ? "Compute Engine image in your GCP project" : "snapshot in your \(p.rawValue) account"). Your logins never go in it.")
         case .current(let built): return ("Up to date", Tone.done, "Built \(Self.day(built)). New \(p.nouns) start from it in seconds.")
         case .stale(let built, let changed): return ("Changed here", Tone.blocked, "Built \(Self.day(built)); changed here since: \(changed.joined(separator: ", ")). Keep if it doesn't matter to your sandboxes; Rebuild… has an agent build it again.")
         }
@@ -1370,7 +1404,23 @@ private struct BoatSection: View {
     var body: some View {
         Section {
             if !cliInstalled {
-                if p == .boat {
+                if p == .gcp {
+                    LabeledContent {
+                        HStack(spacing: 6) {
+                            if o.failures[tool.rawValue] != nil {
+                                Button("Copy Command") { o.copy(tool.command) }.controlSize(.small)
+                            }
+                            Button(o.installLabel(.gcp)) { o.install(.gcp) }
+                                .controlSize(.small)
+                                .disabled(o.working != nil)
+                                .help(tool.command)
+                        }
+                    } label: {
+                        RowLabel("The gcloud CLI isn't installed",
+                                 o.failures[tool.rawValue].map { "Didn't install: \($0)" }
+                                    ?? "Install Google Cloud CLI (brew install --cask gcloud-cli) and run gcloud auth login: then the box button in a terminal window moves a session to a new Google Cloud VM.")
+                    }
+                } else if p == .boat {
                     RowLabel("The boat CLI isn't installed", "Install it from docs.boat.dev and run boat login: then the box button in a terminal window moves a session to a new boat machine.")
                 } else {
                     LabeledContent {
@@ -1404,14 +1454,14 @@ private struct BoatSection: View {
                         if failed {
                             Button("Copy Command") { o.copy(tool.updateCommand) }.controlSize(.small)
                         }
-                        if cliBehind || failed || updating {
+                        if p != .gcp && (cliBehind || failed || updating) {
                             Button(updating ? "Updating…" : (failed ? "Try Again" : "Update")) {
                                 if p == .boat { o.updateBoat() } else { o.updateInstabox() }
                             }
                             .controlSize(.small)
                             .disabled(o.working != nil)
                             .help(tool.updateCommand)
-                        } else {
+                        } else if p != .gcp {
                             Button(o.checkingUpdates ? "Checking…" : "Check") { o.checkTools() }
                                 .controlSize(.small)
                                 .disabled(o.checkingUpdates || o.working != nil)
@@ -1420,7 +1470,7 @@ private struct BoatSection: View {
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Label("\(p.rawValue) CLI", systemImage: "terminal")
+                        Label("\(p.cliBinary) CLI", systemImage: "terminal")
                         if let cliDetail {
                             Text(cliDetail)
                                 .font(.system(size: 11))
@@ -1460,7 +1510,47 @@ private struct BoatSection: View {
                 }
                 .help(templateText.detail)
             }
-            if p == .boat {
+            if p == .gcp {
+                LabeledContent {
+                    TextField("", text: $s.gcpProject, prompt: Text("Auto (env or gcloud config)"))
+                        .textFieldStyle(.roundedBorder)
+                        .labelsHidden()
+                        .frame(maxWidth: 260)
+                } label: {
+                    Label("Project ID", systemImage: "folder.badge.gearshape")
+                }
+                .help("Optional GCP project override. Leave blank to resolve from REFLEX_GCP_PROJECT / GCP_PROJECT / GOOGLE_CLOUD_PROJECT or gcloud config.")
+                LabeledContent {
+                    TextField("", text: $s.gcpZone, prompt: Text("Auto (us-central1-a)"))
+                        .textFieldStyle(.roundedBorder)
+                        .labelsHidden()
+                        .frame(maxWidth: 260)
+                } label: {
+                    Label("Zone", systemImage: "globe")
+                }
+                .help("Optional Compute Engine zone override. Leave blank to resolve from REFLEX_GCP_ZONE, gcloud config, or us-central1-a.")
+                Picker(selection: $s.gcpMachineType) {
+                    Text("Default · e2-standard-4 (4 vCPU, 16 GB)").tag("")
+                    Text("e2-standard-2 · 2 vCPU, 8 GB").tag("e2-standard-2")
+                    Text("e2-standard-8 · 8 vCPU, 32 GB").tag("e2-standard-8")
+                    Text("e2-standard-16 · 16 vCPU, 64 GB").tag("e2-standard-16")
+                    Text("n2-standard-4 · 4 vCPU, 16 GB").tag("n2-standard-4")
+                    Text("n2-standard-8 · 8 vCPU, 32 GB").tag("n2-standard-8")
+                } label: {
+                    Label("Machine type", systemImage: "cpu")
+                }
+                .help("Compute Engine machine type for Google Cloud VMs Reflex makes. Reflex stops idle VMs after 15 minutes (10 minutes for lanes) with their boot disks kept.")
+                LabeledContent {
+                    Button(skill ? "Reinstall" : "Install") {
+                        Boat.install()
+                        skill = Boat.skillInstalled
+                    }
+                    .controlSize(.small)
+                } label: {
+                    Label(skill ? "Reflex skill installed" : "Reflex skill", systemImage: "graduationcap")
+                }
+                .help("Teaches claude, pi and codex to move themselves, say what their work needs, ask home, and build your template. In ~/.claude, ~/.codex and ~/.pi, with reflex in ~/.local/bin.")
+            } else if p == .boat {
                 Picker(selection: $s.boatType) {
                     Text("Default · 4 CPUs, 8 GB").tag("")
                     Text("Large · 8 CPUs, 16 GB, 2× rate").tag("large")
@@ -1481,17 +1571,6 @@ private struct BoatSection: View {
                     Label("Box size", systemImage: "cpu")
                 }
                 .help("For instabox boxes Reflex makes (your plan has to offer the size). Reflex pauses an instabox box after 15 minutes idle (10 minutes for lanes), keeping its programs in memory; answering a prompt, opening a terminal, or clicking Resume carries on where it left off.")
-            }
-            if p == .boat { LabeledContent {
-                Button(skill ? "Reinstall" : "Install") {
-                    Boat.install()
-                    skill = Boat.skillInstalled
-                }
-                .controlSize(.small)
-            } label: {
-                Label(skill ? "Reflex skill installed" : "Reflex skill", systemImage: "graduationcap")
-            }
-            .help("Teaches claude, pi and codex to move themselves, say what their work needs, ask home, and build your template. In ~/.claude, ~/.codex and ~/.pi, with reflex in ~/.local/bin.")
             }
         } header: {
             Text(p.title)
@@ -2205,23 +2284,11 @@ private struct SetupPane: View {
                 }
             }
             Section("Sandboxes") {
-                CheckRow(ok: o.instaboxInstalled, title: "instabox installed",
-                         detail: o.instaboxInstalled ? o.instaboxDetail : o.installDetail(.instabox),
-                         showAccessory: o.instaboxBehind || o.working == "instabox" || o.failures["instabox"] != nil,
-                         updateAvailable: o.instaboxBehind) {
-                    if !o.instaboxInstalled {
-                        installButtons(.instabox)
-                    } else {
-                        HStack(spacing: 6) {
-                            if o.failures["instabox"] != nil {
-                                Button("Copy Command") { o.copy(Onboarding.Tool.instabox.updateCommand) }
-                            }
-                            Button(o.working == "instabox" ? "Updating…" : (o.failures["instabox"] != nil ? "Try Again" : "Update")) {
-                                o.updateInstabox()
-                            }
-                            .disabled(o.working != nil)
-                            .help(Onboarding.Tool.instabox.updateCommand)
-                        }
+                CheckRow(ok: o.gcloudInstalled, title: "Google Cloud (gcloud) installed",
+                         detail: o.gcloudInstalled ? o.gcloudDetail : o.installDetail(.gcp),
+                         showAccessory: !o.gcloudInstalled || o.working == "gcloud" || o.failures["gcloud"] != nil) {
+                    if !o.gcloudInstalled {
+                        installButtons(.gcp)
                     }
                 }
                 if o.boatInstalled || o.working == "boat" || o.failures["boat"] != nil {
@@ -2238,6 +2305,25 @@ private struct SetupPane: View {
                             }
                             .disabled(o.working != nil)
                             .help(Onboarding.Tool.boat.updateCommand)
+                        }
+                    }
+                }
+                CheckRow(ok: o.instaboxInstalled, title: "instabox installed",
+                         detail: o.instaboxInstalled ? o.instaboxDetail : o.installDetail(.instabox),
+                         showAccessory: o.instaboxBehind || o.working == "instabox" || o.failures["instabox"] != nil,
+                         updateAvailable: o.instaboxBehind) {
+                    if !o.instaboxInstalled {
+                        installButtons(.instabox)
+                    } else {
+                        HStack(spacing: 6) {
+                            if o.failures["instabox"] != nil {
+                                Button("Copy Command") { o.copy(Onboarding.Tool.instabox.updateCommand) }
+                            }
+                            Button(o.working == "instabox" ? "Updating…" : (o.failures["instabox"] != nil ? "Try Again" : "Update")) {
+                                o.updateInstabox()
+                            }
+                            .disabled(o.working != nil)
+                            .help(Onboarding.Tool.instabox.updateCommand)
                         }
                     }
                 }
@@ -2296,7 +2382,7 @@ private struct SetupPane: View {
                     Button(o.checkingUpdates ? "Checking…" : "Check Now") { o.checkTools() }
                         .disabled(o.checkingUpdates || o.working != nil)
                 } label: {
-                    RowLabel("CLI updates", "Checks herdr-core, herdr, jev-fabric, instabox, and boat for newer releases.")
+                    RowLabel("CLI updates", "Checks herdr-core, herdr, jev-fabric, boat, and instabox for newer releases.")
                 }
                 LabeledContent {
                     Button("Show Welcome…", action: openTour)

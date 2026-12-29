@@ -110,7 +110,7 @@ final class CommandModel: ObservableObject {
     @Published var resumeOnly = false
     @Published var newForced = false
     /// "@work": the request, the search and new sessions stay on that Mac.
-    /// "@boat", "@instabox": new sessions start on a new machine there; the rest is this Mac's.
+    /// "@gcp", "@boat", "@instabox": new sessions start on a new machine there; the rest is this Mac's.
     @Published var machine: String? {
         didSet { loadMachineProfiles() }
     }
@@ -339,7 +339,7 @@ final class CommandModel: ObservableObject {
         let core = CoreMachines.known.map { (key: $0.name, label: $0.name) }
         let herdr = MachinesModel.shared.rows.filter { r in r.link != .off && !core.contains { $0.key == r.key } }
             .map { (key: $0.key, label: $0.label) }
-        // "@boat", "@instabox": a new machine there each time via the Rust CLI.
+        // "@gcp", "@boat", "@instabox": a new machine there each time via the Rust CLI.
         let sandboxes = Sandbox.available.map { (key: $0.key, label: $0.key) }
         return sandboxes + core + herdr
     }
@@ -751,7 +751,7 @@ final class CommandModel: ObservableObject {
     private var rowsCache: (key: Int, rows: [Candidate])?
 
     /// Effective harness spec for spawning in `path`. On a remote machine
-    /// (`@desk-1`, `desk-1:/...`, `@boat`, `@instabox`), omit this Mac's default
+    /// (`@desk-1`, `desk-1:/...`, `@gcp`, `@boat`, `@instabox`), omit this Mac's default
     /// profile when no explicit `/harness[profile]` was chosen so the remote
     /// machine resolves its own `~/.reflex/profiles/defaults`.
     func effectiveHarness(for path: String? = nil) -> String {
@@ -1142,7 +1142,7 @@ final class CommandModel: ObservableObject {
         }
     }
 
-    /// "@boat", "@instabox": a new machine from your template there, this
+    /// "@gcp", "@boat", "@instabox": a new machine from your template there, this
     /// project and your logins copied there, then the agent. Half a minute or
     /// so; the bar says how far it got, and can be closed meanwhile.
     private func spawnOnBoat(in path: String, kind: String, text: String, open: Bool, on p: Sandbox) {

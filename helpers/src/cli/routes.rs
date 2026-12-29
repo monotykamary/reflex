@@ -48,7 +48,7 @@ fn route(machine: &Value, helper: &Path) -> Result<String> {
     static ALIAS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(super::supervisor::SSH_ALIAS).unwrap());
     static BOX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:/[\w./-]+/)?(?:instabox ssh m_\w+ --|boat ssh bx_\w+)$").unwrap()
+        Regex::new(r"^(?:/[\w./-]+/)?(?:gcloud compute ssh [a-z][a-z0-9-]{0,62} --project=[A-Za-z0-9_.:-]+ --zone=[a-z0-9-]+(?: --tunnel-through-iap)? --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command|boat ssh bx_\w+|instabox ssh m_\w+ --)$").unwrap()
     });
     let target = machine["target"].as_str().context("missing target")?;
     if !machine["via"].as_bool().context("missing via flag")? {
@@ -340,6 +340,8 @@ mod tests {
                 let prefix = format!("sh -c {} reflex-stream {path} ", q(shell));
                 assert_eq!(from(true, &format!("{prefix}{ssh}"))?, expected);
                 for via in [
+                    "gcloud compute ssh gcp-demo --project=my-proj --zone=us-central1-a --tunnel-through-iap --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command",
+                    "/opt/homebrew/bin/gcloud compute ssh gcp-demo --project=my-proj --zone=us-central1-a --quiet --ssh-flag=-T --ssh-flag=-oBatchMode=yes --command",
                     "boat ssh bx_demo",
                     "instabox ssh m_abc --",
                     "/usr/bin/boat ssh bx_demo",

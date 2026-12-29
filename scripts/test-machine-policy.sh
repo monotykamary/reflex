@@ -26,7 +26,7 @@ func expect(_ kind: String) throws -> MachineEffect {
     return e
 }
 let m = "lane-test"
-let sample = MachineSample(name: m, instabox: true, owner: true, ownerAround: false,
+let sample = MachineSample(name: m, gcp: false, instabox: true, owner: true, ownerAround: false,
                            state: "connected", panes: [], agents: [], resumeArgs: [])
 _ = try expect("sample")
 try send(MachineInput(kind: "pause", name: m, samples: [sample]))

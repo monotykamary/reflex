@@ -17,6 +17,9 @@ fn direct(transport: &[String], command: &str) -> Result<Option<i32>> {
         .unwrap_or_default();
     let target = match name {
         "ssh" => transport.last().unwrap().clone(),
+        "gcloud" if transport.len() >= 4 && transport[1] == "compute" && transport[2] == "ssh" => {
+            format!("gcp-gcp_{}", transport[3])
+        }
         "boat" | "instabox" if transport.len() >= 3 && transport[1] == "ssh" => {
             format!("{name}-{}", transport[2])
         }

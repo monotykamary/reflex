@@ -71,7 +71,7 @@ Double-tap **`⌥` (Option)** anywhere and start typing:
 | `⏎` / `⌘⏎` | Send in the background / send and open the terminal window |
 | `⇧⏎` or `⌥⏎` | Insert a newline in multi-line requests (`Tab` / `⌃N` / `⌃P` pick rows) |
 | `/claude`, `/codex`, `/pi`, `/pi-fabric`, `/agy`… | Pick the harness for a new session (`/new` creates a folder, `/folder` picks any folder, `/resume` searches past sessions) |
-| `@work`, `@mini`, `@instabox` | Scope search, routing, and new sessions to another Mac or a fresh cloud sandbox |
+| `@work`, `@mini`, `@gcp`, `@boat`, `@instabox` | Scope search, routing, and new sessions to another Mac or a fresh cloud sandbox |
 | Paste or drop images | Supported decision models receive previews while you type. The selected agent receives the original attachments. Disable previews in Settings → Routing → Use images for routing. |
 
 ---
@@ -116,8 +116,8 @@ The audit log records the separate scores in basis points.
 
 ### Other Macs, Cloud Sandboxes & Parallel Lanes
 - **Other Macs**: add any Mac over SSH in *Settings → Machines* (`hc machine add`). Remote agents, folders, and past sessions merge into your rail, Ask bar, and `/resume`, tagged with the machine name (`@mini`, `@studio`).
-- **Move live sessions anywhere**: click the move button in any terminal header to move a live Claude, pi, pi-fabric, or Codex session between Macs or to an [Instabox](https://instabox.sh) / Boat cloud sandbox — conversation, repos, worktrees, and referenced files synced to identical `~` paths.
-- **Smart auto-pause**: sandboxes build from your private template snapshot (no secrets inside) and auto-pause after 15 idle minutes (10 minutes for lanes). Waiting questions stay in your rail — answering one wakes the box right where it left off.
+- **Move live sessions anywhere**: click the move button in any terminal header to move a live Claude, pi, pi-fabric, or Codex session between Macs or to a **Google Cloud (`gcp`)**, **Boat**, or **Instabox** cloud sandbox — conversation, repos, worktrees, and referenced files synced to identical `~` paths.
+- **Smart idle lifecycle**: sandboxes start from your private template image/snapshot (no secrets inside) and auto-stop (Google Cloud) or auto-pause (Instabox) after 15 idle minutes (10 minutes for lanes). Waiting questions stay in your rail — answering one wakes the sandbox right where it left off.
 - **[Supervised computer use](docs/computer-use.md)** lets agents use `reflex cua` on a Mac, workbench or a fresh `reflex lane new NAME --desktop`. Local and linked Mac sessions start automatically. Watch from your phone and take over in Desktops. Run TypeScript workflows with [verified gdp-wired decisions](docs/computer-use.md#typescript-workflows).
 - **Parallel lanes & `reflex files`**: agents can fork an isolated box in seconds (`reflex lane new`), bring branches back (`reflex lane fetch`), and pull missing files from your Mac over `reflex files fetch home`.
 
@@ -132,7 +132,7 @@ The audit log records the separate scores in basis points.
 Scan a one-time 10-minute QR code (*⋯ → Take Reflex with You*) over private **Tailscale Serve HTTPS** — no App Store install, no third-party relay:
 
 - **Mobile agent control**: answer questions with large tap buttons, manage sessions (including two-step **Close session** from both the Agents list and session menu), and type into an **xterm.js 6.0 WebGL** terminal with **Code Keys** (5-row programmer keyboard) and **Optimistic Echo** for snappy typing over high-latency links.
-- **Direct-tab 60 fps desktops (`voxl`)**: stream any of your Macs or Instabox Linux desktops straight from each Mac's own Tailscale HTTPS origin using single-use 60-second bootstrap grants (zero hub hairpinning, survives the hub Mac sleeping). Tuned out of the box to x264 High Profile (`CRF 18`, still paint-over `CRF 12`).
+- **Direct-tab 60 fps desktops (`voxl`)**: stream any of your Macs or Linux sandboxes (Google Cloud, Instabox) straight from each Mac's own Tailscale HTTPS origin using single-use 60-second bootstrap grants (zero hub hairpinning, survives the hub Mac sleeping). Tuned out of the box to x264 High Profile (`CRF 18`, still paint-over `CRF 12`).
 - **Two-way mic & camera passthrough**: **Reflex Camera** ships as a native macOS `CMIOExtension` (`NV12 720p30`) and **Reflex Microphone** provides 48 kHz mono audio through a bundled Core Audio driver — letting you pass your phone's mic and camera straight into macOS Google Meet, Zoom, or FaceTime.
 - **Linux desktop inputs** — [Set up camera and microphone passthrough](docs/desktop-media.md) with PipeWire or v4l2loopback for video and PulseAudio for voice. The live stats overlay shows microphone jitter, stalls and dropped frames.
 - **Built for mobile & Android Desktop Mode**: compact portrait bottom dock, built-in touchpad mode with automatic text-field virtual keyboard, non-overflowing Mac `⌘`/`⌃` keyboard toggle, and Hold Keys bar (Homerow, modifiers, arrows).
@@ -205,7 +205,7 @@ Additional targeted harnesses in `scripts/`:
 - `python3 scripts/test-agent-status.py` — `herdr` status adapter against a disposable socket.
 - `python3 scripts/test-core.py` & `python3 scripts/test-core-daemon.py` — `herdr-core` adapter & live `reflexd` end-to-end tests against a disposable core.
 - `scripts/test-corelink.sh`, `scripts/test-resize.sh`, `scripts/test-phone-open.sh`, `scripts/test-size-ownership.sh`, `scripts/test-machine-removal.sh` — streaming, resize, concurrent phone viewer, and machine lifecycle regressions.
-- `scripts/test-gate-hooks.sh`, `scripts/test-instabox.sh`, `scripts/test-optimistic-echo.sh`, `scripts/test-profiles-choices.sh` — Permission Guard hooks, Instabox sandboxes, optimistic typing, and harness profiles.
+- `scripts/test-gate-hooks.sh`, `scripts/test-gcp.sh`, `scripts/test-instabox.sh`, `scripts/test-optimistic-echo.sh`, `scripts/test-profiles-choices.sh` — Permission Guard hooks, Google Cloud & Instabox sandboxes, optimistic typing, and harness profiles.
 - `REFLEX_PROFILE=<dir> build/Reflex.app/Contents/MacOS/Reflex` — launch an isolated clean-slate profile (`REFLEX_PATH=/usr/bin:/bin` simulates a fresh machine).
 
 </details>

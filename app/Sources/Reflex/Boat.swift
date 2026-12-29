@@ -2,22 +2,59 @@ import AppKit
 import Combine
 import Foundation
 
-/// A service Reflex makes machines on: instabox's boxes (the default: a box
-/// Reflex pauses when it's done keeps its programs, and comes back as it
-/// was), or boat.dev's sandboxes, offered only while the boat CLI is installed.
-/// the Rust CLI tells a machine's by its id.
+/// A service Reflex makes machines on, in canonical priority order:
+/// 1) Google Cloud (`gcp`), 2) boat.dev (`boat`), 3) instabox (`instabox`).
+/// The Rust CLI tells a machine's provider by its id (`gcp_...`, `bx_...`, `m_...`).
 enum Sandbox: String, CaseIterable, Identifiable {
-    case instabox, boat
+    case gcp, boat, instabox
     var id: String { rawValue }
-    /// "@boat", "@instabox", and the move menu's section.
+    /// "@gcp", "@boat", "@instabox", and the move menu's section.
     var key: String { rawValue }
-    var title: String { self == .boat ? "boat.dev" : "instabox" }
-    /// What one machine of it is called: "a new boat machine".
-    var noun: String { self == .boat ? "boat machine" : "instabox box" }
-    var nouns: String { self == .boat ? "boat machines" : "instabox boxes" }
-    var symbol: String { self == .boat ? "sailboat" : "cube" }
+    var title: String {
+        switch self {
+        case .gcp: return "Google Cloud"
+        case .boat: return "boat.dev"
+        case .instabox: return "instabox"
+        }
+    }
+    /// What one machine of it is called: "a new Google Cloud VM".
+    var noun: String {
+        switch self {
+        case .gcp: return "Google Cloud VM"
+        case .boat: return "boat machine"
+        case .instabox: return "instabox box"
+        }
+    }
+    var nouns: String {
+        switch self {
+        case .gcp: return "Google Cloud VMs"
+        case .boat: return "boat machines"
+        case .instabox: return "instabox boxes"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .gcp: return "cloud"
+        case .boat: return "sailboat"
+        case .instabox: return "cube"
+        }
+    }
+    /// The CLI binary on PATH that backs this provider.
+    var cliBinary: String {
+        switch self {
+        case .gcp: return "gcloud"
+        case .boat: return "boat"
+        case .instabox: return "instabox"
+        }
+    }
 
-    @MainActor var size: String { self == .boat ? Settings.shared.boatType : Settings.shared.instaboxSize }
+    @MainActor var size: String {
+        switch self {
+        case .gcp: return Settings.shared.gcpMachineType
+        case .boat: return Settings.shared.boatType
+        case .instabox: return Settings.shared.instaboxSize
+        }
+    }
     /// The size Settings asks for ([] for the service's default).
     @MainActor var sizeArgs: [String] { size.isEmpty ? [] : ["--type", size] }
 
@@ -26,7 +63,7 @@ enum Sandbox: String, CaseIterable, Identifiable {
     @MainActor var installed: Bool {
         if let f = Self.found[self], Date().timeIntervalSince(f.at) < 30 { return f.yes }
         let path = Daemon.shared.childEnvironment()["PATH"] ?? ""
-        let yes = path.split(separator: ":").contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(rawValue)") }
+        let yes = path.split(separator: ":").contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(cliBinary)") }
         Self.found[self] = (Date(), yes)
         return yes
     }
@@ -34,20 +71,29 @@ enum Sandbox: String, CaseIterable, Identifiable {
     @MainActor static func resetCache() { Self.found.removeAll() }
 
     /// The service a machine Reflex made, one shared with this Mac, or any
-    /// instabox box added to herdr-core is on: its record's id (bx_..., m_...),
+    /// managed sandbox added to herdr-core is on: its record's id (`gcp_...`, `bx_...`, `m_...`),
     /// else how herdr-core reaches it.
     @MainActor static func of(_ machine: String) -> Sandbox? {
         let record = Settings.supportDir.appendingPathComponent("boat/machines/\(machine)")
         if let id = (try? String(contentsOf: record, encoding: .utf8))?.split(separator: "\n").first {
-            return id.hasPrefix("m_") ? .instabox : .boat
+            if id.hasPrefix("gcp_") { return .gcp }
+            if id.hasPrefix("m_") { return .instabox }
+            return .boat
         }
         let target = CoreMachines.known.first { $0.name == machine }?.target ?? ""
-        if target.range(of: #"(?:^|\s)\S*instabox\s+ssh\s+[A-Za-z0-9._-]+"#, options: .regularExpression) != nil { return .instabox }
+        if target.range(of: #"(?:^|\s)\S*gcloud\s+compute\s+ssh\s+[a-z][a-z0-9-]+"#, options: .regularExpression) != nil { return .gcp }
         if target.contains("boat ssh bx_") { return .boat }
+        if target.range(of: #"(?:^|\s)\S*instabox\s+ssh\s+[A-Za-z0-9._-]+"#, options: .regularExpression) != nil { return .instabox }
         return nil
     }
 
-    @MainActor var template: BoatTemplate { self == .boat ? .shared : .instabox }
+    @MainActor var template: BoatTemplate {
+        switch self {
+        case .gcp: return .gcp
+        case .boat: return .shared
+        case .instabox: return .instabox
+        }
+    }
 }
 
 /// Other machines for a session: boat.dev sandboxes Reflex makes, or any
@@ -75,13 +121,13 @@ enum Boat {
     static func rebuildPrompt(_ p: Sandbox, _ changed: [String]) -> String {
         "Use the reflex skill to rebuild my \(p.rawValue) template\(flag(p)) (changed here: \(changed.joined(separator: ", "))), then move this session to \(p.rawValue), with everything this work needs."
     }
-    /// (instabox is the skill's default; boat is named.)
-    private static func flag(_ p: Sandbox) -> String { p == .instabox ? "" : " (--provider \(p.rawValue) on reflex setup template and reflex machine new)" }
+    /// (gcp is the skill's default; boat and instabox are named.)
+    private static func flag(_ p: Sandbox) -> String { p == .gcp ? "" : " (--provider \(p.rawValue) on reflex setup template and reflex machine new)" }
     /// The window's button: only the agent knows what its work needs (other
     /// repositories, worktrees, files from Downloads), so it says, and Reflex
     /// copies them from wherever the agent is. The button was the OK.
     static func movePrompt(_ machine: String, made: Bool) -> String {
-        let what = machine == here ? "this Mac, where Reflex runs" : made ? "a new \((Sandbox.of(machine) ?? .boat).noun) made from my template" : "my machine \(machine)"
+        let what = machine == here ? "this Mac, where Reflex runs" : made ? "a new \((Sandbox.of(machine) ?? .gcp).noun) made from my template" : "my machine \(machine)"
         return "Move this session to \(machine == here ? "here" : machine) (\(what)) with the reflex skill: work out everything this work needs besides this project, then reflex move --to \(machine == here ? "here" : machine) PATH..."
     }
 
@@ -101,6 +147,16 @@ enum Boat {
         var env = HerdrCore.environment()
         env["REFLEX_DATA"] = Settings.supportDir.path
         if let path = Daemon.shared.childEnvironment()["PATH"] { env["PATH"] = path }
+        let s = Settings.shared
+        if !s.gcpProject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            env["REFLEX_GCP_PROJECT"] = s.gcpProject.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !s.gcpZone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            env["REFLEX_GCP_ZONE"] = s.gcpZone.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !s.gcpMachineType.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            env["REFLEX_GCP_MACHINE_TYPE"] = s.gcpMachineType.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         return env
     }
 
@@ -122,7 +178,7 @@ enum Boat {
     /// instabox box keeps its own size).
     static func resumeArgs(_ machine: String) -> [String] { Sandbox.of(machine) == .boat ? Sandbox.boat.sizeArgs : [] }
 
-    static func newMachine(template: Bool, on p: Sandbox = .instabox) async throws -> String {
+    static func newMachine(template: Bool, on p: Sandbox = .gcp) async throws -> String {
         try await reflex(["machine", "new", "--provider", p.rawValue] + (template ? ["--template"] : []) + p.sizeArgs, timeout: 300)
     }
 
@@ -286,6 +342,7 @@ enum Boat {
 /// (stale once one of them changes).
 @MainActor
 final class BoatTemplate: ObservableObject {
+    static let gcp = BoatTemplate(.gcp)
     static let shared = BoatTemplate(.boat)
     static let instabox = BoatTemplate(.instabox)
     /// The service its snapshot is in (each has its own template).
@@ -354,7 +411,7 @@ final class BoatTemplate: ObservableObject {
         let changed: [String]
         if case .stale(_, let c) = state { changed = c } else { changed = [] }
         let home = NSHomeDirectory()
-        let named = provider == .instabox ? "" : " (--provider \(provider.rawValue) on reflex setup template and reflex machine new)"
+        let named = provider == .gcp ? "" : " (--provider \(provider.rawValue) on reflex setup template and reflex machine new)"
         let prompt = "Use the reflex skill to rebuild my \(provider.rawValue) template\(named)" + (changed.isEmpty ? "" : " (changed here since it was built: \(changed.joined(separator: ", ")))")
             + ". Don't move this session afterwards; tell me when the new template is saved."
         Boat.install()
@@ -461,8 +518,11 @@ final class BoatLifetime: ObservableObject {
     @Published private(set) var putDown: [String: Date] = [:]
     @Published private(set) var turningOff: Set<String> = []
     static func idleSeconds(for m: String) -> Int {
-        guard Sandbox.of(m) == .instabox else { return MachineTiming.boatIdle }
-        return m.hasPrefix("lane-") ? MachineTiming.laneIdle : MachineTiming.instaboxIdle
+        switch Sandbox.of(m) {
+        case .gcp: return m.hasPrefix("lane-") ? MachineTiming.laneIdle : MachineTiming.gcpIdle
+        case .instabox: return m.hasPrefix("lane-") ? MachineTiming.laneIdle : MachineTiming.instaboxIdle
+        case .boat, .none: return MachineTiming.boatIdle
+        }
     }
 
     static func idleLabel(for m: String) -> String {
@@ -485,7 +545,8 @@ final class BoatLifetime: ObservableObject {
         let dir = Settings.supportDir.appendingPathComponent("boat/shared")
         let shared = Set((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
         return Set(made + CoreMachines.known.filter {
-            Sandbox.of($0.name) == .instabox || (shared.contains($0.name) && Sandbox.of($0.name) != nil)
+            let svc = Sandbox.of($0.name)
+            return svc == .gcp || svc == .instabox || (shared.contains($0.name) && svc != nil)
         }.map(\.name)).sorted()
     }
 
@@ -501,7 +562,8 @@ final class BoatLifetime: ObservableObject {
                          run: MachineSession(kind: $0.kind, cwd: $0.cwd, session: $0.session, profile: $0.profile))
         }
         let panes = (AppDelegate.current?.openPanes ?? []).filter { Machines.machine(of: $0) == m }.sorted()
-        return MachineSample(name: m, instabox: Sandbox.of(m) == .instabox, owner: made.contains(m),
+        let svc = Sandbox.of(m)
+        return MachineSample(name: m, gcp: svc == .gcp, instabox: svc == .instabox, owner: made.contains(m),
                              ownerAround: ownerAround(m), state: CoreMachines.known.first { $0.name == m }?.state ?? "",
                              panes: panes, agents: agents, resumeArgs: Boat.resumeArgs(m))
     }
@@ -664,7 +726,8 @@ final class BoatLifetime: ObservableObject {
     }
 
     func noteActivity(on m: String) {
-        guard !m.isEmpty, Sandbox.of(m) == .instabox,
+        let svc = Sandbox.of(m)
+        guard !m.isEmpty, svc == .gcp || svc == .instabox,
               Date().timeIntervalSince(lastInput[m] ?? .distantPast) >= 1 else { return }
         lastInput[m] = Date()
         send(MachineInput(kind: "activity", name: m, samples: [sample(m)]))
@@ -680,7 +743,7 @@ final class BoatLifetime: ObservableObject {
     }
 
     func sleepAll() {
-        for m in awake { sleep(m, off: Sandbox.of(m) == .boat) }
+        for m in awake { sleep(m, off: Sandbox.of(m) != .instabox) }
     }
 
     var awake: [String] {

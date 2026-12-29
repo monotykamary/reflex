@@ -156,7 +156,7 @@ struct MenuBarPanel: View {
     }
 
     /// A version Sparkle found while Reflex was in the background, or a
-    /// newer herdr-core, herdr, jev-fabric, instabox or boat.
+    /// newer herdr-core, herdr, jev-fabric, boat or instabox.
     @ViewBuilder
     private func update(_ title: String, _ verb: String, detail: String? = nil, disabled: Bool = false, _ run: @escaping () -> Void) -> some View {
         let button = Button(action: run) {

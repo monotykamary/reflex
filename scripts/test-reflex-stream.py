@@ -28,8 +28,9 @@ class Relay(unittest.TestCase):
             routes = Path(d)/'routes'
             routes.mkdir()
             for args, target in [(['/usr/bin/ssh','-T','mini'],'mini'),
-                                 (['instabox','ssh','m_1','--'],'instabox-m_1'),
-                                 (['boat','ssh','bx_2'],'boat-bx_2')]:
+                                 (['gcloud','compute','ssh','gcp-demo','--project=p','--zone=us-central1-a','--quiet','--command'],'gcp-gcp_gcp-demo'),
+                                 (['boat','ssh','bx_2'],'boat-bx_2'),
+                                 (['instabox','ssh','m_1','--'],'instabox-m_1')]:
                 (routes/(target+'.json')).touch()
                 stub = Path(d) / Path(args[0]).name
                 stub.write_text('#!/bin/sh\nprintf RS2Rfallback\n')

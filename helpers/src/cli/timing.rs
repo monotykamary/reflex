@@ -1,9 +1,12 @@
+pub const GCP_IDLE: u64 = 900;
 pub const BOAT_IDLE: u64 = 3600;
 pub const INSTABOX_IDLE: u64 = 900;
 pub const LANE_IDLE: u64 = 600;
+pub const GCP_BACKGROUND: u64 = 2 * 3600;
 pub const BOAT_BACKGROUND: u64 = 12 * 3600;
 pub const INSTABOX_BACKGROUND: u64 = 2 * 3600;
 pub const ERROR_GRACE: u64 = 600;
+pub const GCP_PROBE: u64 = 180;
 pub const BOAT_PROBE: u64 = 300;
 pub const INSTABOX_PROBE: u64 = 180;
 pub const HOLD_REFRESH: u64 = 600;

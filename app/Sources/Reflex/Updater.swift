@@ -37,7 +37,7 @@ final class Updater: NSObject, ObservableObject, SPUStandardUserDriverDelegate {
     static var available: Bool { shared.controller != nil }
 
     /// Ask now; with an update already waiting, bring its window forward.
-    /// herdr-core, herdr, jev-fabric, instabox and boat are asked about too (their reminders sit beside this one).
+    /// herdr-core, herdr, jev-fabric, boat and instabox are asked about too (their reminders sit beside this one).
     static func check() {
         Onboarding.shared.checkTools()
         NSApp.activate()

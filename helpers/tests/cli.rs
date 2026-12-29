@@ -36,7 +36,7 @@ fn installed_command_and_template_baseline() {
     let config = h.join("a file.json");
     fs::write(&config, r#"{"token":"one","root":1}"#).unwrap();
     fs::write(
-        data.join("template-instabox.json"),
+        data.join("template-gcp.json"),
         json!({"hashes":{"~/a file.json":""},"snapshot":"s"}).to_string(),
     )
     .unwrap();
@@ -56,6 +56,37 @@ fn installed_command_and_template_baseline() {
         .unwrap()
         .success());
     assert!(check().status.success());
+    // Provider order is strictly gcp, boat, instabox.
+    let prov = cli(h)
+        .args(["machine", "available", "--providers", "--json"])
+        .output()
+        .unwrap();
+    assert!(prov.status.success());
+    let providers: Vec<Value> = serde_json::from_slice(&prov.stdout).unwrap();
+    let names: Vec<&str> = providers
+        .iter()
+        .map(|p| p["provider"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["gcp", "boat", "instabox"]);
+    // Explicit --provider selects its own template file.
+    for (p, file) in [
+        ("gcp", "template-gcp.json"),
+        ("boat", "template.json"),
+        ("instabox", "template-instabox.json"),
+    ] {
+        fs::write(
+            data.join(file),
+            json!({"hashes":{},"snapshot":format!("snap-{p}")}).to_string(),
+        )
+        .unwrap();
+        let out = cli(h)
+            .args(["template", "--provider", p, "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{p} template check failed");
+        let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(parsed["snapshot"], format!("snap-{p}"));
+    }
 }
 #[test]
 fn moved_session_respects_denial_and_exit_code() {
