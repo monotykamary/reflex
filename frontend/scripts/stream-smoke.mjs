@@ -27,7 +27,7 @@ try {
     window.addEventListener('blur', () => window.blurs++)
   })
   await mac.addScriptTag({path: new URL('../../web/voxl-overlay.js', import.meta.url).pathname})
-  assert.ok(await mac.locator('#rx-hotbar').isVisible(), 'wide Mac starts with the bottom toolbar')
+  assert.ok(await mac.locator('#rx-toolbar').isVisible(), 'wide Mac starts with the unified slim toolbar')
   assert.equal(await mac.locator('#tools').isVisible(), false)
   await mac.waitForFunction(() => document.activeElement === document.querySelector('#kbd'))
   await mac.evaluate(() => {
@@ -154,7 +154,7 @@ try {
       })
     })
     await page.goto('https://reflex.test/desktop/mini/')
-    const bar = page.locator('#rx-hotbar')
+    const bar = page.locator('#rx-toolbar')
     const touchCursor = page.locator('#pointer')
     await bar.waitFor()
     if (tablet) {
@@ -212,13 +212,19 @@ try {
         received.length = 0
       })
     }
-    await page.locator('[data-hb=mic]').tap()
-    await page.locator('[data-hb=mic][aria-pressed=true]').waitFor()
+    const micBtn = page.locator('#rx-toolbar [data-hb=mic]')
+    if (await micBtn.isVisible()) {
+      await micBtn.tap()
+    } else {
+      await page.locator('#rx-toolbar [data-tb=overflow]').tap()
+      await page.locator('#rx-popover').getByText('Reflex Microphone', {exact: true}).tap()
+    }
+    await page.locator('#rx-toolbar [data-hb=mic][aria-pressed=true]').waitFor({state: 'attached'})
     await page.locator('[data-hb=layout]').tap()
     const trackpadHint = page.getByText('Tap to click · hold to drag', {exact: true})
     assert.equal(await trackpadHint.evaluate(el => getComputedStyle(el).textAlign), 'right')
     await page.getByText('Dedicated Trackpad deck', {exact: true}).tap()
-    await bar.waitFor({state: 'hidden'})
+    assert.equal(await bar.isVisible(), true, 'Slim toolbar persists when Trackpad deck opens')
     async function checkFit(selector) {
       await page.locator(selector).waitFor()
       const screen = await page.locator('#surface').boundingBox()
@@ -243,12 +249,19 @@ try {
     await page.mouse.up()
     assert.equal(await page.evaluate(() => received.at(-1)), 'pointermove')
     await page.locator('[data-tp-action=kbd]').tap()
-    await page.locator('.rkbd-acc-btn.mic').waitFor()
+    await page.locator('#rx-keydeck-host .rkbd').waitFor()
+    assert.equal(await bar.isVisible(), true, 'Slim toolbar persists when KeyDeck opens')
     await checkFit('#rx-keydeck-host')
-    await page.locator('.rkbd-acc-btn.mic').tap()
-    await page.locator('.rkbd-commit-btn.ok').tap()
+    const dictateBtn = page.locator('#rx-toolbar [data-tb=dictate]')
+    if (await dictateBtn.isVisible()) {
+      await dictateBtn.tap()
+    } else {
+      await page.locator('#rx-toolbar [data-tb=overflow]').tap()
+      await page.locator('#rx-popover').getByText('Voice Typing', {exact: true}).tap()
+    }
+    await page.locator('#rx-toolbar [data-tb=dict-ok]').tap()
     assert.equal(await page.evaluate(() => received.at(-1)), 'Café 你好')
-    assert.equal(await page.locator('[data-hb=mic]').getAttribute('aria-pressed'), 'false')
+    assert.equal(await page.locator('#rx-toolbar [data-hb=mic]').getAttribute('aria-pressed'), 'false')
     await page.evaluate(() => window.__reflexOverlayApi.closeKeyDeck())
     await bar.waitFor()
     await page.evaluate(() => window.__reflexOverlayApi.setHotbarCollapsed(true))
@@ -340,6 +353,178 @@ try {
     }
     assert.deepEqual(errors, [])
     console.log('Stream controls passed', width, height)
+    await page.close()
+  }
+
+  // Meniscus × Nimvo 1.14 Unified Slim Toolbar, Independent Input Modes & Live Context Tests
+  {
+    const page = await browser.newPage({viewport: {width: 960, height: 760}, isMobile: true, hasTouch: true})
+    page.setDefaultTimeout(4500)
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
+
+    let hostCtx = {ok: true, bundleId: 'com.apple.Safari', appName: 'Safari', locked: false, focusGen: 1, supported: true}
+    const actionsSent = []
+
+    await page.route('https://reflex.test/**', async (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (['/voxl-overlay.js', '/keyboard.js'].includes(path)) {
+        return route.fulfill({
+          body: await readFile(new URL('../../web' + path, import.meta.url)),
+          contentType: 'text/javascript',
+        })
+      }
+      if (path === '/desktop/mini/reflex-desktop-context') {
+        return route.fulfill({json: hostCtx})
+      }
+      if (path === '/desktop/mini/reflex-desktop-action') {
+        const body = JSON.parse(route.request().postData() || '{}')
+        actionsSent.push(body)
+        if (body.action === 'lock') {
+          hostCtx = {...hostCtx, locked: true, focusGen: hostCtx.focusGen + 1}
+        }
+        return route.fulfill({json: {ok: true, action: body.action}})
+      }
+      if (path === '/api/desktops/apps') {
+        return route.fulfill({
+          json: {
+            ok: true,
+            apps: [{id: 'com.apple.Safari', name: 'Safari', running: true}],
+          },
+        })
+      }
+      if (path !== '/desktop/mini/') return route.fulfill({json: {ok: true}})
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `
+          <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+          <style>html,body{overflow:hidden;height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;background:#090b10}
+          #surface{position:relative;width:min(100vw,160vh);aspect-ratio:1.6;background:#38435b}
+          #pad{position:fixed;inset:0}#tools,#kbd{position:fixed}#kbd{opacity:0;pointer-events:none}</style>
+          <div id="pad" hidden></div>
+          <div id="surface" tabindex="0"><canvas id="screen" style="width:100%;height:100%;position:absolute"></canvas><div id="pointer"></div></div>
+          <textarea id="kbd"></textarea>
+          <div id="tools" class="mic"><button id="kb-btn"></button><button id="mic-btn"></button><button id="tp-btn"></button></div>
+          <script>
+            window.surfacePointerLeaks = []
+            window.surfaceKeys = []
+            for (const t of ['pointerdown', 'pointermove', 'pointerup']) {
+              surface.addEventListener(t, e => {
+                if (e.pointerId !== -2) window.surfacePointerLeaks.push(t)
+              })
+            }
+            surface.addEventListener('keydown', e => {
+              window.surfaceKeys.push({key: e.key, code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey})
+            })
+          </script>
+          <script defer src="/voxl-overlay.js" data-reflex-desktop-controls></script>`,
+      })
+    })
+
+    await page.goto('https://reflex.test/desktop/mini/')
+    const toolbar = page.locator('#rx-toolbar')
+    await toolbar.waitFor()
+
+    // 1. Live Focus Context: Safari frontmost app icon appears when unlocked & supported
+    await page.locator('#rx-toolbar [data-tb=front-app]').waitFor()
+    assert.equal(await page.locator('#rx-unlock-pill.show').count(), 0)
+
+    // 2. Toolbar persists when KeyDeck opens & Mac vs Mac+Mini-Pad keeps #surface height invariant!
+    await page.locator('#rx-toolbar [data-tb=mac]').tap()
+    await page.locator('#rx-keydeck-host .rkbd').waitFor()
+    assert.equal(await toolbar.isVisible(), true, 'Slim toolbar persists when KeyDeck opens')
+    const macSurfaceBox = await page.locator('#surface').boundingBox()
+    await page.locator('#rx-toolbar [data-tb=mac-pad]').tap()
+    await page.locator('#rx-mini-pad, .rkbd-mini-pad').first().waitFor()
+    const macPadSurfaceBox = await page.locator('#surface').boundingBox()
+    assert.ok(
+      Math.abs(macSurfaceBox.height - macPadSurfaceBox.height) <= 1,
+      `Mac vs Mac+Mini-Pad must keep #surface height invariant: ${macSurfaceBox.height} vs ${macPadSurfaceBox.height}`,
+    )
+
+    // 3. Abc mode injects latchable ⌘ ⌃ ⌥ modifiers into Zone 2 and fires real Mac chords!
+    await page.locator('#rx-toolbar [data-tb=abc]').tap()
+    await page.locator('#rx-toolbar [data-tb=abc-mod-meta]').waitFor()
+    await page.locator('#rx-toolbar [data-tb=abc-mod-ctrl]').waitFor()
+    await page.locator('#rx-toolbar [data-tb=abc-mod-alt]').waitFor()
+    await page.locator('#rx-toolbar [data-tb=abc-mod-meta]').tap()
+    assert.equal(await page.locator('#rx-toolbar [data-tb=abc-mod-meta]').getAttribute('data-mod-state'), 'one-shot')
+    await page.evaluate(() => { window.surfaceKeys.length = 0 })
+    await page.keyboard.press('c')
+    const sentKeys = await page.evaluate(() => window.surfaceKeys)
+    assert.ok(sentKeys.some((k) => k.code === 'KeyC' && k.meta === true), `Expected Cmd+C chord, got ${JSON.stringify(sentKeys)}`)
+    assert.equal(await page.locator('#rx-toolbar [data-tb=abc-mod-meta]').getAttribute('data-mod-state'), 'off')
+    await page.locator('#rx-toolbar [data-tb=abc]').tap()
+
+    // 4. Grip drag docks to right edge with dotted preview and ZERO pointer leakage to #surface!
+    await page.evaluate(() => { window.surfacePointerLeaks.length = 0 })
+    const gripBox = await page.locator('#rx-toolbar .rx-tb-grip').boundingBox()
+    await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(945, 320, {steps: 6})
+    assert.equal(await page.locator('#rx-dock-preview.show').isVisible(), true, 'Dotted dock preview appears during grip drag')
+    await page.mouse.up()
+    assert.equal(await toolbar.getAttribute('data-edge'), 'right')
+    assert.deepEqual(await page.evaluate(() => window.surfacePointerLeaks), [], 'Grip drag must leak ZERO pointer events to #surface')
+    await page.waitForFunction(() => !document.getElementById('rx-toolbar').classList.contains('snapping'))
+
+    // 4b. End-drag resize on vertical rail adjusts maxSlots & sheds excess Zone 2 items behind overflow
+    const resizeBox = await page.locator('#rx-toolbar .rx-tb-resize-handle').boundingBox()
+    await page.mouse.move(resizeBox.x + resizeBox.width / 2, resizeBox.y + resizeBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(resizeBox.x + resizeBox.width / 2, resizeBox.y + resizeBox.height / 2 - 220, {steps: 5})
+    await page.mouse.up()
+    assert.ok(await page.evaluate(() => window.__reflexOverlayApi.getState().toolbarMaxSlots) < 10)
+    assert.equal(await page.locator('#rx-toolbar [data-tb=overflow]').isVisible(), true)
+
+    // 5. Outward edge tuck (>24px right) + amber dot + 2-stage glass-first unfurl!
+    await page.evaluate(() => window.__reflexOverlayApi.setAgentState({status: 'blocked', blockedCount: 2}))
+    const tbBox = await toolbar.boundingBox()
+    await page.mouse.move(tbBox.x + 8, tbBox.y + tbBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(tbBox.x + 48, tbBox.y + tbBox.height / 2, {steps: 4})
+    await page.mouse.up()
+    await page.locator('#rx-tuck-tab').waitFor()
+    assert.equal(await page.locator('#rx-tuck-tab .rx-tuck-amber-dot').isVisible(), true, 'Blocked count renders amber dot above tuck tab')
+    await page.locator('#rx-tuck-tab').tap()
+    await toolbar.waitFor()
+    assert.equal(await toolbar.isVisible(), true, 'Tapping tuck tab unfurls slim toolbar')
+
+    // 6. Real Lock action + Host locked: true shows #rx-unlock-pill and hides frontmost app icon!
+    const lockBtn = page.locator('#rx-toolbar [data-tb=lock]')
+    if (await lockBtn.isVisible()) {
+      await lockBtn.tap()
+    } else {
+      await page.locator('#rx-toolbar [data-tb=overflow]').tap()
+      await page.locator('#rx-popover').getByText('Lock Mac', {exact: true}).tap()
+    }
+    await page.locator('#rx-unlock-pill.show').waitFor()
+    assert.equal(actionsSent.some((a) => a.action === 'lock'), true, 'Lock button calls real reflex-desktop-action')
+    assert.equal(await page.locator('#rx-toolbar [data-tb=front-app]').count(), 0, 'Frontmost app icon hides when host is locked')
+    // Clicking Unlock raises KeyDeck but NEVER optimistically hides #rx-unlock-pill while host stays locked!
+    await page.locator('#rx-unlock-pill').tap()
+    await page.locator('#rx-keydeck-host .rkbd').waitFor()
+    assert.equal(await page.locator('#rx-unlock-pill.show').isVisible(), true)
+
+    // 7. Linux graceful degradation (supported: false) hides Lock & Frontmost App icon
+    hostCtx = {ok: true, bundleId: null, appName: null, locked: false, focusGen: 3, supported: false}
+    await page.evaluate(() => window.__reflexOverlayApi.pollDesktopContext(true))
+    assert.equal(await page.locator('#rx-unlock-pill.show').count(), 0)
+    assert.equal(await page.locator('#rx-toolbar [data-tb=front-app]').count(), 0)
+    assert.equal(await page.locator('#rx-toolbar [data-tb=lock]').count(), 0)
+
+    // 8. 250ms Dark Slate Hinge-Fold Veil on reflex:native-posture folding transition
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('reflex:native-posture', {
+        detail: {posture: 'clamshell', aspect: 1.33, hingeAngle: 110, transition: 'folding'},
+      }))
+    })
+    assert.equal(await page.locator('#rx-fold-veil.show').isVisible(), true)
+    await page.waitForFunction(() => !document.getElementById('rx-fold-veil').classList.contains('show'))
+    assert.equal(await page.evaluate(() => window.__reflexOverlayApi.getState().posture), 'clamshell')
+
+    assert.deepEqual(errors, [])
+    console.log('Meniscus x Nimvo 1.14 overlay tests passed')
     await page.close()
   }
 } finally {

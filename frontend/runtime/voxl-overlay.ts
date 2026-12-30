@@ -404,11 +404,509 @@
       overflow: auto;
     }
     body:has(#tools.read-only) #rx-hotbar :is(#rx-cap-2, #rx-cap-3, [data-hb=layout]) { display: none; }
-    body.reflex-trackpad-deck-open :is(#rx-hotbar, #rx-hotbar-pill),
-    body.reflex-keydeck-open #rx-hotbar { display: none !important; }
+    body.reflex-toolbar-slim #rx-hotbar { display: none !important; }
+    body.reflex-toolbar-classic :is(#rx-toolbar, #rx-tuck-tab, #rx-dock-preview) { display: none !important; }
+    body.reflex-native-host :is(#rx-toolbar, #rx-tuck-tab, #rx-dock-preview, #rx-unlock-pill) { display: none !important; }
+    body.reflex-toolbar-classic.reflex-trackpad-deck-open :is(#rx-hotbar, #rx-hotbar-pill),
+    body.reflex-toolbar-classic.reflex-keydeck-open #rx-hotbar { display: none !important; }
     #rx-hotbar-pill { transition: opacity 220ms ease; }
     #rx-hotbar-pill.busy:not(:active):not(:focus-visible) { opacity: .18; }
     @media (prefers-reduced-motion: reduce) { #rx-hotbar-pill { transition: none; } }
+
+    /* =====================================================================
+       Meniscus × Nimvo 1.14 Unified Persistent Slim Toolbar (#rx-toolbar),
+       Dock Landing Preview, Edge Tuck Tab, Unlock Pill & Hinge-Fold Veil
+       ===================================================================== */
+    #rx-toolbar {
+      position: fixed;
+      z-index: 28;
+      display: none;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 6px;
+      border-radius: 9999px;
+      color-scheme: light dark;
+      --tb-glass: rgba(24, 27, 36, 0.72);
+      --tb-solid: #1d2029;
+      --tb-rim: rgba(255, 255, 255, 0.18);
+      --tb-rim-top: rgba(255, 255, 255, 0.28);
+      --tb-ink: rgba(246, 247, 251, 0.94);
+      --tb-muted: rgba(246, 247, 251, 0.62);
+      --tb-hover: rgba(255, 255, 255, 0.12);
+      color: var(--tb-ink);
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.11), transparent 40%, rgba(255, 255, 255, 0.03)), var(--tb-glass);
+      border: 1px solid var(--tb-rim);
+      box-shadow: inset 0 1px 0 var(--tb-rim-top), 0 10px 30px rgba(0, 0, 0, 0.42);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+      max-width: calc(100vw - 12px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+      transition: opacity 180ms var(--rx-out);
+    }
+    #rx-toolbar.snapping {
+      transition: opacity 180ms var(--rx-out), transform 220ms cubic-bezier(0.22, 1.12, 0.36, 1), left 220ms cubic-bezier(0.22, 1.12, 0.36, 1), right 220ms cubic-bezier(0.22, 1.12, 0.36, 1), top 220ms cubic-bezier(0.22, 1.12, 0.36, 1), bottom 220ms cubic-bezier(0.22, 1.12, 0.36, 1);
+    }
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      #rx-toolbar { background: var(--tb-solid); }
+    }
+    body.reflex-nimvo-active.reflex-toolbar-slim:not(.reflex-hotbar-collapsed):not(.reflex-toolbar-tucked) #rx-toolbar {
+      display: flex;
+    }
+    #rx-toolbar[data-orientation="horizontal"] {
+      flex-direction: row;
+      height: 46px;
+    }
+    #rx-toolbar[data-orientation="vertical"] {
+      flex-direction: column;
+      width: 48px;
+      padding: 6px 4px;
+      border-radius: 26px;
+    }
+    #rx-toolbar.dragging {
+      transition: none !important;
+      opacity: 0.72;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 16px 42px rgba(0, 0, 0, 0.56);
+      z-index: 32;
+    }
+    #rx-toolbar.tucking[data-edge="right"] {
+      transition: transform 180ms var(--rx-out), opacity 180ms var(--rx-out);
+      transform: translateX(calc(100% + 18px));
+      opacity: 0.15;
+    }
+    #rx-toolbar.tucking[data-edge="left"] {
+      transition: transform 180ms var(--rx-out), opacity 180ms var(--rx-out);
+      transform: translateX(calc(-100% - 18px));
+      opacity: 0.15;
+    }
+    #rx-toolbar.tucking[data-edge="seam"] {
+      transition: transform 180ms var(--rx-out), opacity 180ms var(--rx-out);
+      transform: translateX(-50%) translateY(calc(100% + 18px));
+      opacity: 0.15;
+    }
+    #rx-toolbar.unfurling-shell {
+      transition: transform 125ms var(--rx-out), opacity 125ms var(--rx-out);
+    }
+    #rx-toolbar.unfurling-shell .rx-tb-zone,
+    #rx-toolbar.unfurling-shell .rx-tb-sep {
+      opacity: 0;
+      transition: none;
+    }
+    #rx-toolbar.unfurling-icons .rx-tb-zone,
+    #rx-toolbar.unfurling-icons .rx-tb-sep {
+      opacity: 1;
+      transition: opacity 135ms ease-out;
+    }
+    #rx-toolbar.rx-idle:not(.dragging):not(:active):not(:has(:focus-visible)) {
+      opacity: 0.88;
+    }
+    .rx-tb-grip {
+      flex: none;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+      touch-action: none;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+    .rx-tb-grip:active { cursor: grabbing; }
+    #rx-toolbar[data-orientation="horizontal"] .rx-tb-grip {
+      width: 14px;
+      height: 36px;
+    }
+    #rx-toolbar[data-orientation="horizontal"] .rx-tb-grip::after {
+      content: "";
+      width: 3.5px;
+      height: 20px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.44);
+    }
+    #rx-toolbar[data-orientation="vertical"] .rx-tb-grip {
+      width: 38px;
+      height: 14px;
+    }
+    #rx-toolbar[data-orientation="vertical"] .rx-tb-grip::after {
+      content: "";
+      width: 22px;
+      height: 3.5px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.44);
+    }
+    .rx-tb-zone {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      min-width: 0;
+      min-height: 0;
+    }
+    #rx-toolbar[data-orientation="vertical"] .rx-tb-zone {
+      flex-direction: column;
+    }
+    .rx-tb-z2 {
+      flex: 0 1 auto;
+    }
+    .rx-tb-sep {
+      flex: none;
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 99px;
+    }
+    #rx-toolbar[data-orientation="horizontal"] .rx-tb-sep {
+      width: 1px;
+      height: 22px;
+      margin: 0 2px;
+    }
+    #rx-toolbar[data-orientation="vertical"] .rx-tb-sep {
+      width: 22px;
+      height: 1px;
+      margin: 2px 0;
+    }
+    .rx-tb-btn {
+      position: relative;
+      flex: none;
+      min-width: 36px;
+      height: 38px;
+      padding: 0 6px;
+      margin: 0;
+      border: 0;
+      border-radius: 9999px;
+      box-sizing: border-box;
+      appearance: none;
+      -webkit-appearance: none;
+      background: transparent;
+      color: var(--tb-ink);
+      font: 600 12px/1 var(--rx-rounded);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: background-color 140ms var(--rx-out), color 140ms var(--rx-out), transform 110ms var(--rx-out);
+    }
+    #rx-toolbar[data-orientation="vertical"] .rx-tb-btn {
+      width: 38px;
+      height: 38px;
+      padding: 0;
+    }
+    .rx-tb-btn[hidden] { display: none !important; }
+    .rx-tb-btn:hover { background: var(--tb-hover); color: #fff; }
+    .rx-tb-btn:active { transform: scale(0.94); }
+    .rx-tb-btn svg { width: 17px; height: 17px; display: block; flex: none; }
+    .rx-tb-btn.on {
+      background: rgba(59, 130, 246, 0.88);
+      color: #fff;
+      box-shadow: 0 0 12px rgba(59, 130, 246, 0.45);
+    }
+    .rx-tb-btn.cam-on {
+      background: rgba(64, 209, 135, 0.24);
+      color: var(--rx-tone-done);
+    }
+    .rx-tb-btn.mic-live {
+      background: var(--rx-tone-mic);
+      color: #fff;
+      box-shadow: 0 0 12px rgba(255, 138, 43, 0.55);
+    }
+    .rx-tb-btn.rx-tb-app-btn {
+      padding: 0;
+      width: 38px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .rx-tb-btn.rx-tb-app-btn img {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      object-fit: cover;
+      display: block;
+    }
+    .rx-tb-btn.rx-tb-abc-mod {
+      min-width: 38px;
+      font: 650 14.5px/1 var(--rx-rounded);
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .rx-tb-btn.rx-tb-abc-mod[data-mod-state="one-shot"] {
+      background: rgba(92, 140, 255, 0.88);
+      color: #fff;
+    }
+    .rx-tb-btn.rx-tb-abc-mod[data-mod-state="locked"] {
+      background: var(--rx-key-glow);
+      color: #fff;
+      box-shadow: inset 0 -2.5px 0 #fff, 0 0 12px var(--rx-key-bloom);
+    }
+    .rx-tb-btn.rx-tb-dict-ok {
+      width: 40px;
+      height: 40px;
+      background: #fff;
+      color: #101218;
+      box-shadow: 0 4px 16px rgba(255, 255, 255, 0.25);
+    }
+    .rx-tb-btn.rx-tb-dict-ok:hover { background: #f2f4f8; color: #101218; }
+    .rx-tb-btn.rx-tb-text-chip {
+      font: 700 11.5px/1 var(--rx-rounded);
+      letter-spacing: 0.01em;
+      padding: 0 8px;
+    }
+    #rx-toolbar[data-orientation="vertical"] .rx-tb-btn.rx-tb-text-chip {
+      padding: 0;
+      font-size: 11px;
+    }
+    .rx-tb-resize-handle {
+      display: none;
+      flex: none;
+      width: 38px;
+      height: 14px;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      background: transparent;
+      align-items: center;
+      justify-content: center;
+      cursor: ns-resize;
+      touch-action: none;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+    .rx-tb-resize-handle::after {
+      content: "";
+      width: 18px;
+      height: 3px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.32);
+    }
+    #rx-toolbar[data-orientation="vertical"] .rx-tb-resize-handle {
+      display: inline-flex;
+    }
+    body.reflex-posture-clamshell #rx-toolbar[data-orientation="vertical"] .rx-tb-btn {
+      width: 34px;
+      height: 32px;
+    }
+    body.reflex-posture-clamshell #rx-toolbar[data-orientation="vertical"] .rx-tb-btn svg {
+      width: 15px;
+      height: 15px;
+    }
+    body:has(#tools.read-only) #rx-toolbar :is(.rx-tb-z2, .rx-tb-z3, [data-tb="controls"], .rx-tb-sep) {
+      display: none !important;
+    }
+    @media (max-height: 500px) and (orientation: landscape) {
+      #rx-toolbar[data-orientation="horizontal"] { height: 40px; padding: 3px 5px; }
+      #rx-toolbar[data-orientation="horizontal"] .rx-tb-btn { height: 34px; min-width: 32px; }
+    }
+    @media (max-width: 440px) {
+      #rx-toolbar[data-orientation="horizontal"] { gap: 2px; padding: 3px 5px; height: 42px; }
+      #rx-toolbar[data-orientation="horizontal"] .rx-tb-grip { width: 10px; }
+      #rx-toolbar[data-orientation="horizontal"] .rx-tb-btn { min-width: 30px; height: 34px; padding: 0 4px; }
+      #rx-toolbar[data-orientation="horizontal"] .rx-tb-btn svg { width: 15px; height: 15px; }
+      #rx-toolbar[data-orientation="horizontal"] .rx-tb-sep { margin: 0 1px; }
+    }
+
+    #rx-dock-preview {
+      position: fixed;
+      z-index: 31;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      border-radius: 9999px;
+      border: 2px dashed rgba(255, 255, 255, 0.88);
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 0 24px rgba(255, 255, 255, 0.16);
+      pointer-events: none;
+      transition: left 140ms var(--rx-out), top 140ms var(--rx-out), width 140ms var(--rx-out), height 140ms var(--rx-out);
+    }
+    #rx-dock-preview.show { display: flex; }
+    #rx-dock-preview .rx-dock-preview-grip {
+      width: 24px;
+      height: 4px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.92);
+    }
+    #rx-dock-preview[data-orientation="horizontal"] .rx-dock-preview-grip {
+      width: 4px;
+      height: 20px;
+    }
+
+    #rx-tuck-tab {
+      position: fixed;
+      z-index: 28;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 12px;
+      height: 40px;
+      padding: 0;
+      margin: 0;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: rgba(28, 32, 42, 0.68);
+      backdrop-filter: blur(22px) saturate(160%);
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.44);
+      cursor: pointer;
+      touch-action: none;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+    body.reflex-nimvo-active.reflex-toolbar-slim.reflex-toolbar-tucked:not(.reflex-hotbar-collapsed) #rx-tuck-tab {
+      display: inline-flex;
+    }
+    #rx-tuck-tab[data-edge="right"] {
+      right: 0;
+      border-right: 0;
+      border-radius: 10px 0 0 10px;
+    }
+    #rx-tuck-tab[data-edge="left"] {
+      left: 0;
+      border-left: 0;
+      border-radius: 0 10px 10px 0;
+    }
+    #rx-tuck-tab[data-edge="seam"] {
+      width: 40px;
+      height: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: max(4px, env(safe-area-inset-bottom, 0px));
+      border-radius: 9999px;
+    }
+    #rx-tuck-tab .rx-tuck-bar {
+      width: 3px;
+      height: 22px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.92);
+    }
+    #rx-tuck-tab[data-edge="seam"] .rx-tuck-bar {
+      width: 22px;
+      height: 3px;
+    }
+    #rx-tuck-tab .rx-tuck-amber-dot {
+      position: absolute;
+      top: -11px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 7px;
+      height: 7px;
+      border-radius: 9999px;
+      background: var(--rx-tone-blocked);
+      box-shadow: 0 0 10px var(--rx-tone-blocked), 0 0 4px #fff6;
+    }
+
+    #rx-unlock-pill {
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top, 0px));
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px) scale(0.96);
+      z-index: 29;
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(16, 18, 24, 0.84);
+      backdrop-filter: blur(26px) saturate(180%);
+      -webkit-backdrop-filter: blur(26px) saturate(180%);
+      box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22), 0 10px 28px rgba(0, 0, 0, 0.48);
+      color: #f6f7fb;
+      font: 600 12.5px/1 var(--rx-rounded);
+      display: none;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms var(--rx-out), transform 200ms var(--rx-out);
+      white-space: nowrap;
+    }
+    #rx-unlock-pill.show {
+      display: inline-flex;
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+
+    #rx-fold-veil {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 50vh;
+      z-index: 29;
+      background: rgba(12, 15, 22, 0.94);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 120ms ease;
+    }
+    #rx-fold-veil.show { opacity: 1; }
+
+    .rx-mini-pad {
+      position: absolute;
+      left: 50%;
+      top: 4px;
+      bottom: 4px;
+      transform: translateX(-50%);
+      width: min(230px, 34%);
+      min-width: 120px;
+      z-index: 8;
+      border-radius: 12px;
+      background: rgba(30, 34, 44, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: inset 0 1px 8px rgba(0, 0, 0, 0.36), 0 4px 16px rgba(0, 0, 0, 0.3);
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      touch-action: none;
+    }
+    .rx-mini-pad.drag-locked {
+      border-color: rgba(92, 160, 255, 0.88);
+      box-shadow: inset 0 0 20px rgba(59, 130, 246, 0.28), 0 0 12px rgba(59, 130, 246, 0.45);
+    }
+    .rx-mini-pad-hint {
+      font: 600 10.5px/1.2 var(--rx-rounded);
+      color: rgba(244, 245, 248, 0.42);
+      pointer-events: none;
+      letter-spacing: 0.02em;
+    }
+    .rx-pop-cust-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 8px;
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.04);
+      font: 500 12.5px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    }
+    .rx-pop-cust-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .rx-pop-mini-btn {
+      min-width: 26px;
+      height: 26px;
+      padding: 0 7px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #f4f5f8;
+      font: 600 11.5px/1 var(--rx-rounded);
+      cursor: pointer;
+    }
+    .rx-pop-mini-btn:hover { background: rgba(255, 255, 255, 0.16); }
+    .rx-pop-mini-btn.active { background: rgba(92, 140, 255, 0.35); border-color: rgba(92, 140, 255, 0.65); }
+    @media (prefers-reduced-motion: reduce) {
+      #rx-toolbar, #rx-toolbar.tucking, #rx-toolbar.unfurling-shell, #rx-toolbar.unfurling-icons .rx-tb-zone,
+      #rx-dock-preview, #rx-unlock-pill, #rx-fold-veil, .rx-tb-btn {
+        transition: none !important;
+        animation: none !important;
+      }
+      .rx-tb-btn:active { transform: none !important; }
+    }
     #rx-hinge-gutter {
       position: fixed;
       left: 0;
@@ -1325,6 +1823,14 @@
     }
     const kbBtn = document.getElementById('kb-btn')
     if (kbBtn) kbBtn.classList.toggle('on', softKbdWanted)
+    if (softKbdWanted && inputMode !== 'abc') {
+      inputMode = 'abc'
+      if (typeof renderSlimToolbar === 'function') renderSlimToolbar()
+    } else if (!softKbdWanted && inputMode === 'abc') {
+      inputMode = 'none'
+      releaseAbcMods()
+      if (typeof renderSlimToolbar === 'function') renderSlimToolbar()
+    }
   }
 
   // Guard voxl's automatic kbd.focus() on mobile OSes — INCLUDING Android Desktop Mode
@@ -1362,6 +1868,11 @@
         delete kbd.dataset.soft
         lockMobileKbd(kbd)
         document.getElementById('kb-btn')?.classList.remove('on')
+        if (inputMode === 'abc') {
+          inputMode = 'none'
+          releaseAbcMods()
+          syncHotbarVisuals()
+        }
       }
     })
     // Detect Android Back / system hide dismissing the soft keyboard while #kbd stays activeElement.
@@ -1529,6 +2040,26 @@
       // Only synthesize missing key values from e.code when #kbd isn't actively receiving
       // IME/soft-keyboard input events, so mobile virtual keyboards never double-type.
       const resolvedKey = target === kbd ? e.key : resolveFallbackKey(e.code, e.key, e.shiftKey)
+
+      // When native OS keyboard (Abc) is active and latchable Mac modifiers (⌘/⌃/⌥) are armed,
+      // inject real metaKey/ctrlKey/altKey flags onto the next keydown/keyup from #kbd!
+      const abcHasMod = inputMode === 'abc' && hasActiveAbcMod()
+      if (abcHasMod && target === kbd && !MOD_CODES.has(e.code) && resolvedKey && resolvedKey !== 'Unidentified' && resolvedKey !== 'Process') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        if (e.type === 'keydown') {
+          const code = e.code || charToCode(resolvedKey)
+          sendKeyTap(resolvedKey, code, {
+            meta: Boolean(e.metaKey || abcMods.meta !== 'off'),
+            ctrl: Boolean(e.ctrlKey || abcMods.ctrl !== 'off'),
+            alt: Boolean(e.altKey || abcMods.alt !== 'off'),
+            shift: Boolean(e.shiftKey),
+          })
+          consumeOneShotAbcMods()
+        }
+        return
+      }
+
       const mapped = maybeSwapCodeAndKey(e.code, resolvedKey)
       const needsModFlagSwap = swapCmdCtrl && Boolean(e.metaKey) !== Boolean(e.ctrlKey)
       const needsRewrite = mapped.code !== e.code || mapped.key !== e.key || needsModFlagSwap
@@ -1556,6 +2087,27 @@
 
     window.addEventListener('keydown', onPhysicalKey, true)
     window.addEventListener('keyup', onPhysicalKey, true)
+
+    // Catch mobile IME/virtual keyboard character insertions on #kbd when Abc Mac modifiers are latched.
+    const kbdEl = document.getElementById('kbd')
+    if (kbdEl) {
+      kbdEl.addEventListener('beforeinput', (e: Event) => {
+        const ie = e as InputEvent
+        if (inputMode !== 'abc' || !hasActiveAbcMod()) return
+        const data = ie.data
+        if (!data) return
+        e.preventDefault()
+        for (const ch of data) {
+          sendKeyTap(ch, charToCode(ch), {
+            meta: abcMods.meta !== 'off',
+            ctrl: abcMods.ctrl !== 'off',
+            alt: abcMods.alt !== 'off',
+            shift: ch !== ch.toLowerCase() && ch === ch.toUpperCase(),
+          })
+        }
+        consumeOneShotAbcMods()
+      })
+    }
   }
 
   function toggleSwapCmdCtrl() {
@@ -1697,20 +2249,153 @@
   }
 
   // =========================================================================
-  // Meniscus × Nimvo Remote Desktop Chrome (3-Capsule Hotbar,
-  // Trackpad / Screen-as-Trackpad / Direct Touch +
-  // 350ms Long-Press Drag-Lock, Meniscus Agent Bead + Peek/Ask, Unified KeyDeck)
+  // Meniscus × Nimvo 1.14 Remote Desktop Chrome
+  // (Unified Persistent Slim Toolbar, Independent Input Modes, Mini-Pad,
+  // Live Focus Context Polling, Real Host Media/Lock Actions, Hinge-Fold Veil,
+  // Optional Classic 3-Capsule Fallback)
   // =========================================================================
   type PointerMode = 'screen-trackpad' | 'trackpad' | 'direct-touch'
-  type PostureMode = 'auto' | 'portrait' | 'clamshell' | 'landscape' | 'cover'
+  type InputMode = 'none' | 'abc' | 'mac' | 'mac-pad' | 'trackpad'
+  type PostureName = 'portrait' | 'clamshell' | 'landscape' | 'cover'
+  type PostureMode = 'auto' | PostureName
+  type DockEdge = 'seam' | 'left' | 'right'
+  type ToolbarStyle = 'slim' | 'classic'
+  type ModLatch = 'off' | 'one-shot' | 'locked'
+
+  type ToolbarPrefs = {
+    edge: DockEdge
+    offsetRatio: number
+    maxSlots: number
+    tucked: boolean
+    order: string[]
+    pinnedBundles: string[]
+    style: ToolbarStyle
+  }
+
+  const DEFAULT_TOOLBAR_ORDER = [
+    'dictate',
+    'lang',
+    'host-audio',
+    'send',
+    'zoom',
+    'camera',
+    'mic',
+    'mission-control',
+    'lock',
+  ]
+  const TOOLBAR_PREFS_PREFIX = 'reflex.nimvo.toolbar.v2.'
+  const DICTATION_LANGS = ['US', 'UK', 'ES', 'FR', 'DE', 'JA', 'ZH']
+
+  const DESKTOP_ACTION_MAP: Record<string, string> = {
+    'brightness-down': 'brightness-down',
+    'media-bright-down': 'brightness-down',
+    'brightness-up': 'brightness-up',
+    'media-bright-up': 'brightness-up',
+    'mission-control': 'mission-control',
+    'media-mission-control': 'mission-control',
+    spotlight: 'spotlight',
+    'media-spotlight': 'spotlight',
+    dnd: 'dnd',
+    'media-dnd': 'dnd',
+    'media-prev': 'media-prev',
+    'media-play': 'media-play',
+    'media-next': 'media-next',
+    'volume-mute': 'volume-mute',
+    'media-mute': 'volume-mute',
+    'volume-down': 'volume-down',
+    'media-vol-down': 'volume-down',
+    'volume-up': 'volume-up',
+    'media-vol-up': 'volume-up',
+    lock: 'lock',
+    'media-lock': 'lock',
+    sleep: 'sleep',
+    'media-sleep': 'sleep',
+  }
 
   let pointerMode: PointerMode = 'screen-trackpad'
+  let inputMode: InputMode = 'none'
   let posturePref: PostureMode = 'auto'
-  let resolvedPosture: 'portrait' | 'clamshell' | 'landscape' | 'cover' = 'landscape'
+  let resolvedPosture: PostureName = 'landscape'
   let hotbarCollapsed = false
   let trackpadDeckOpen = false
   let macMicLive = false
   let zoomScale = 1.0
+  let dictatingActive = false
+  let dictationLangIdx = 0
+  let commandGridOpen = false
+  let liveMirror = false
+
+  // Latchable Mac modifiers for Abc (native OS keyboard) mode
+  const abcMods: Record<'meta' | 'ctrl' | 'alt', ModLatch> = {meta: 'off', ctrl: 'off', alt: 'off'}
+  const abcModLastTap: Record<'meta' | 'ctrl' | 'alt', number> = {meta: 0, ctrl: 0, alt: 0}
+
+  function hasActiveAbcMod() {
+    return abcMods.meta !== 'off' || abcMods.ctrl !== 'off' || abcMods.alt !== 'off'
+  }
+  function releaseAbcMods() {
+    abcMods.meta = 'off'
+    abcMods.ctrl = 'off'
+    abcMods.alt = 'off'
+  }
+  function consumeOneShotAbcMods() {
+    let changed = false
+    for (const k of ['meta', 'ctrl', 'alt'] as const) {
+      if (abcMods[k] === 'one-shot') {
+        abcMods[k] = 'off'
+        changed = true
+      }
+    }
+    if (changed) renderSlimToolbar()
+  }
+  function tapAbcMod(mod: 'meta' | 'ctrl' | 'alt') {
+    const now = performance.now()
+    const cur = abcMods[mod]
+    if (cur === 'off') {
+      abcMods[mod] = 'one-shot'
+      abcModLastTap[mod] = now
+    } else if (cur === 'one-shot') {
+      if (now - abcModLastTap[mod] <= 380) {
+        abcMods[mod] = 'locked'
+      } else {
+        abcMods[mod] = 'off'
+      }
+      abcModLastTap[mod] = now
+    } else {
+      abcMods[mod] = 'off'
+      abcModLastTap[mod] = 0
+    }
+    renderSlimToolbar()
+  }
+  function charToCode(ch: string): string {
+    if (!ch) return ''
+    if (ch === ' ') return 'Space'
+    if (ch === 'Enter' || ch === '\n') return 'Enter'
+    if (ch === 'Backspace') return 'Backspace'
+    if (ch === 'Tab' || ch === '\t') return 'Tab'
+    if (ch === 'Escape') return 'Escape'
+    if (/^[a-zA-Z]$/.test(ch)) return 'Key' + ch.toUpperCase()
+    if (/^[0-9]$/.test(ch)) return 'Digit' + ch
+    const map: Record<string, string> = {
+      '-': 'Minus', _: 'Minus', '=': 'Equal', '+': 'Equal',
+      '[': 'BracketLeft', '{': 'BracketLeft', ']': 'BracketRight', '}': 'BracketRight',
+      '\\': 'Backslash', '|': 'Backslash', ';': 'Semicolon', ':': 'Semicolon',
+      "'": 'Quote', '"': 'Quote', '`': 'Backquote', '~': 'Backquote',
+      ',': 'Comma', '<': 'Comma', '.': 'Period', '>': 'Period', '/': 'Slash', '?': 'Slash',
+    }
+    return map[ch] || ch
+  }
+
+  // Host desktop focus & lock state (polled from daemon)
+  const hasDirectDesktopControls = !!document.querySelector('script[data-reflex-desktop-controls]')
+  let hostContextKnown = false
+  let hostContextSupported = true
+  let hostFrontBundleId: string | null = null
+  let hostFrontAppName: string | null = null
+  let hostLocked = false
+  let hostFocusGen = 0
+  let contextPollingBusy = false
+  let lastContextAppFetchAt = 0
+
   let agentState = {
     status: 'idle' as 'working' | 'blocked' | 'done' | 'idle',
     blockedCount: 0,
@@ -1726,8 +2411,67 @@
   let keyDeckCtrl: ReturnType<NonNullable<Window['ReflexKeyboard']>['create']> | null = null
   let keyDeckLoading = false
   let postureResizeDebounce = 0
+  let lastSegmentCount = Array.isArray(window.viewport?.segments) ? window.viewport.segments.length : 1
 
-  function detectPosture(): 'portrait' | 'clamshell' | 'landscape' | 'cover' {
+  function defaultToolbarPrefs(): ToolbarPrefs {
+    return {
+      edge: 'seam',
+      offsetRatio: 0.5,
+      maxSlots: 10,
+      tucked: false,
+      order: [...DEFAULT_TOOLBAR_ORDER],
+      pinnedBundles: [],
+      style: 'slim',
+    }
+  }
+
+  let toolbarPrefs: ToolbarPrefs = defaultToolbarPrefs()
+  let toolbarStyle: ToolbarStyle = 'slim'
+  let toolbarTucked = false
+  let toolbarTuckTimer = 0
+  let toolbarUnfurlStage1 = 0
+  let toolbarUnfurlStage2 = 0
+  let currentShedItems: string[] = []
+
+  function loadToolbarPrefsForPosture(posture: PostureName) {
+    const base = defaultToolbarPrefs()
+    try {
+      const raw = localStorage.getItem(TOOLBAR_PREFS_PREFIX + posture)
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ToolbarPrefs>
+        if (parsed.edge === 'seam' || parsed.edge === 'left' || parsed.edge === 'right') base.edge = parsed.edge
+        if (typeof parsed.offsetRatio === 'number' && Number.isFinite(parsed.offsetRatio)) {
+          base.offsetRatio = Math.max(0, Math.min(1, parsed.offsetRatio))
+        }
+        if (typeof parsed.maxSlots === 'number' && Number.isFinite(parsed.maxSlots)) {
+          base.maxSlots = Math.max(3, Math.min(16, Math.round(parsed.maxSlots)))
+        }
+        if (typeof parsed.tucked === 'boolean') base.tucked = parsed.tucked
+        if (Array.isArray(parsed.order) && parsed.order.length) {
+          const valid = parsed.order.filter((id) => typeof id === 'string' && DEFAULT_TOOLBAR_ORDER.includes(id))
+          const missing = DEFAULT_TOOLBAR_ORDER.filter((id) => !valid.includes(id))
+          base.order = [...valid, ...missing]
+        }
+        if (Array.isArray(parsed.pinnedBundles)) {
+          base.pinnedBundles = parsed.pinnedBundles.filter((b): b is string => typeof b === 'string' && b.length > 0)
+        }
+        if (parsed.style === 'slim' || parsed.style === 'classic') base.style = parsed.style
+      }
+    } catch {}
+    toolbarPrefs = base
+    toolbarStyle = base.style
+    toolbarTucked = base.tucked
+  }
+
+  function saveToolbarPrefsForPosture(posture: PostureName = resolvedPosture) {
+    toolbarPrefs.style = toolbarStyle
+    toolbarPrefs.tucked = toolbarTucked
+    try {
+      localStorage.setItem(TOOLBAR_PREFS_PREFIX + posture, JSON.stringify(toolbarPrefs))
+    } catch {}
+  }
+
+  function detectPosture(): PostureName {
     if (posturePref !== 'auto') return posturePref
     const w = window.innerWidth || 1024
     const h = window.innerHeight || 768
@@ -1743,16 +2487,27 @@
     return 'landscape'
   }
 
+  resolvedPosture = detectPosture()
+  loadToolbarPrefsForPosture(resolvedPosture)
+
   function shouldShowNimvoChrome() {
     // Keep the same toolbar when a Mac window grows or an iPad switches to a mouse.
     return !inIframe && new URLSearchParams(location.search).get('nimvo') !== '0'
   }
+
+  if (nativeInput) document.body.classList.add('reflex-native-host')
 
   const hingeGutter = document.createElement('div')
   hingeGutter.id = 'rx-hinge-gutter'
   hingeGutter.className = 'rx-ov'
   hingeGutter.setAttribute('aria-hidden', 'true')
   document.body.appendChild(hingeGutter)
+
+  const foldVeil = document.createElement('div')
+  foldVeil.id = 'rx-fold-veil'
+  foldVeil.className = 'rx-ov'
+  foldVeil.setAttribute('aria-hidden', 'true')
+  document.body.appendChild(foldVeil)
 
   const dragFrame = document.createElement('div')
   dragFrame.id = 'rx-drag-frame'
@@ -1780,11 +2535,35 @@
   })
   document.body.appendChild(micBanner)
 
+  const unlockPill = document.createElement('button')
+  unlockPill.id = 'rx-unlock-pill'
+  unlockPill.type = 'button'
+  unlockPill.className = 'rx-ov'
+  unlockPill.setAttribute('aria-label', 'Unlock Mac')
+  unlockPill.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span>Unlock</span>`
+  unlockPill.addEventListener('click', (e) => {
+    e.stopPropagation()
+    // Focus remote login password field and raise KeyDeck; never clear locked state optimistically.
+    dispatchRemotePointer('pointerdown')
+    dispatchRemotePointer('pointerup')
+    setInputMode('mac')
+    void pollDesktopContext()
+  })
+  document.body.appendChild(unlockPill)
+
+  const dockPreview = document.createElement('div')
+  dockPreview.id = 'rx-dock-preview'
+  dockPreview.className = 'rx-ov'
+  dockPreview.setAttribute('aria-hidden', 'true')
+  dockPreview.innerHTML = `<span class="rx-dock-preview-grip"></span>`
+  document.body.appendChild(dockPreview)
+
   function setZoom(next: number) {
     const clamped = Math.max(1.0, Math.min(4.0, next))
     zoomScale = Number(clamped.toFixed(2))
     if (zoomScale <= 1.02) zoomScale = 1
     fitDeck()
+    renderSlimToolbar()
   }
 
   const popoverEl = document.createElement('div')
@@ -1797,7 +2576,20 @@
   peekSheet.className = 'rx-ov'
   document.body.appendChild(peekSheet)
 
-  let activePopover: '' | 'settings' | 'displays' | 'layout' | 'mic' | 'stats' | 'arrange' = ''
+  type PopoverKind =
+    | ''
+    | 'settings'
+    | 'displays'
+    | 'layout'
+    | 'mic'
+    | 'camera'
+    | 'audio'
+    | 'lock'
+    | 'overflow'
+    | 'customize'
+    | 'stats'
+    | 'arrange'
+  let activePopover: PopoverKind = ''
   let peekOpen = false
 
   // Scope the switch to the current desktop. The target Mac owns the tap,
@@ -1823,6 +2615,7 @@
       hostAudio = status
       const button = popoverEl.querySelector<HTMLButtonElement>('[data-host-audio]')
       if (button) renderHostAudio(button)
+      renderSlimToolbar()
     } catch {
       if (request !== audioRequest) return
       if (play !== undefined) showCamToast('Could not change host audio')
@@ -1840,6 +2633,124 @@
       playOnHost ? 'On' : state === 'unavailable' ? 'Unavailable' : state === 'starting' ? 'Starting…' : 'Off'
   }
 
+  // Real daemon desktop context polling & allowlisted host actions (Worker 1 contract)
+  let activeContextPoll: Promise<unknown> | null = null
+  async function pollDesktopContext(force = false): Promise<unknown> {
+    if (document.hidden || typeof fetch !== 'function' || !/^https?:$/.test(location.protocol || '')) {
+      return null
+    }
+    if (!hasDirectDesktopControls && !machine) return null
+    if (contextPollingBusy) {
+      if (!force) return activeContextPoll
+      try {
+        await activeContextPoll
+      } catch {}
+    }
+    contextPollingBusy = true
+    const run = (async () => {
+      try {
+        const res = hasDirectDesktopControls
+          ? await fetch('reflex-desktop-context', {method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(3500)})
+          : await fetch('/api/desktops/context', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({machine}),
+              cache: 'no-store',
+              signal: AbortSignal.timeout(3500),
+            })
+        if (!res.ok) return null
+        const data = await res.json()
+        if (!data || data.ok !== true) return null
+        const prevSupported = hostContextSupported
+        const prevKnown = hostContextKnown
+        hostContextKnown = true
+        hostContextSupported = Boolean(data.supported)
+        const nextLocked = Boolean(hostContextSupported && data.locked)
+        const nextBundle = hostContextSupported && !nextLocked && typeof data.bundleId === 'string' && data.bundleId ? data.bundleId : null
+        const nextAppName = hostContextSupported && !nextLocked && typeof data.appName === 'string' && data.appName ? data.appName : null
+        const nextGen = typeof data.focusGen === 'number' ? data.focusGen : hostFocusGen
+        const changed =
+          !prevKnown ||
+          prevSupported !== hostContextSupported ||
+          nextLocked !== hostLocked ||
+          nextBundle !== hostFrontBundleId ||
+          nextAppName !== hostFrontAppName ||
+          nextGen !== hostFocusGen
+        hostLocked = nextLocked
+        hostFrontBundleId = nextBundle
+        hostFrontAppName = nextAppName
+        hostFocusGen = nextGen
+
+        const ctrlAny = keyDeckCtrl as any
+        ctrlAny?.setFrontmostApp?.(hostFrontBundleId || '', hostFocusGen)
+        ctrlAny?.setLocked?.(hostLocked)
+        ctrlAny?.setTargetLabel?.(hostFrontAppName || hostFrontBundleId || '')
+
+        if (hostFrontBundleId && machine && !findCachedApp(hostFrontBundleId) && Date.now() - lastContextAppFetchAt > 15000) {
+          lastContextAppFetchAt = Date.now()
+          void refreshApps().then(() => renderSlimToolbar())
+        }
+        unlockPill.classList.toggle('show', hostLocked)
+        if (changed) renderSlimToolbar()
+        return data
+      } catch {
+        return null
+      } finally {
+        contextPollingBusy = false
+        activeContextPoll = null
+      }
+    })()
+    activeContextPoll = run
+    return run
+  }
+
+  async function sendDesktopAction(rawAction: string, expectedFocusGen?: number): Promise<boolean> {
+    const action = DESKTOP_ACTION_MAP[rawAction]
+    if (!action || typeof fetch !== 'function' || !/^https?:$/.test(location.protocol || '')) return false
+    if (!hasDirectDesktopControls && !machine) return false
+    try {
+      const payload: Record<string, unknown> = {action}
+      if (typeof expectedFocusGen === 'number' && expectedFocusGen > 0) payload.expectedFocusGen = expectedFocusGen
+      if (!hasDirectDesktopControls) payload.machine = machine
+      const res = hasDirectDesktopControls
+        ? await fetch('reflex-desktop-action', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(5000),
+          })
+        : await fetch('/api/desktops/action', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(5000),
+          })
+      if (!res.ok) {
+        showCamToast('Host action unavailable', 2000)
+        return false
+      }
+      const data = await res.json().catch(() => ({ok: res.ok}))
+      if (data && data.ok === false) {
+        showCamToast(data.error || 'Host action unavailable', 2200)
+        return false
+      }
+      if (action === 'lock') {
+        setTimeout(() => void pollDesktopContext(), 350)
+      }
+      return true
+    } catch {
+      showCamToast('Could not reach host controls', 2000)
+      return false
+    }
+  }
+
+  setInterval(() => {
+    if (!document.hidden) void pollDesktopContext()
+  }, 1500)
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void pollDesktopContext()
+  })
+
   function closeRemotePopovers() {
     activePopover = ''
     popoverEl.classList.remove('open')
@@ -1847,7 +2758,26 @@
     peekSheet.classList.remove('open')
   }
 
-  function openPopover(kind: typeof activePopover) {
+  function itemLabel(id: string): string {
+    if (id.startsWith('app:')) {
+      const bundle = id.slice(4)
+      return findCachedApp(bundle)?.name || bundle.split('.').pop() || bundle
+    }
+    const labels: Record<string, string> = {
+      dictate: 'Voice Typing',
+      lang: `Language (${DICTATION_LANGS[dictationLangIdx]})`,
+      'host-audio': 'Host Audio',
+      send: 'Send File',
+      zoom: `Zoom (${zoomScale <= 1.02 ? '1' : zoomScale.toFixed(1)}×)`,
+      camera: 'Reflex Camera',
+      mic: 'Reflex Microphone',
+      'mission-control': 'Mission Control',
+      lock: 'Lock Mac',
+    }
+    return labels[id] || id
+  }
+
+  function openPopover(kind: PopoverKind) {
     if (activePopover === kind) {
       closeRemotePopovers()
       return
@@ -1872,10 +2802,35 @@
         onClick()
       })
       popoverEl.appendChild(btn)
+      return btn
     }
 
     if (kind === 'settings') {
       addTitle('Reflex Remote Settings')
+      addRow(
+        'Toolbar Style',
+        toolbarStyle === 'slim' ? 'Slim Rail (1.14)' : 'Classic 3-Capsule',
+        toolbarStyle === 'slim',
+        () => {
+          setToolbarStyle(toolbarStyle === 'slim' ? 'classic' : 'slim')
+          openPopover('settings')
+        },
+      )
+      if (toolbarStyle === 'slim') {
+        const edgeName = toolbarPrefs.edge === 'seam' ? 'Bottom Seam' : toolbarPrefs.edge === 'left' ? 'Left Edge' : 'Right Edge'
+        addRow('Dock Position', edgeName, false, () => {
+          const nextEdge: DockEdge = toolbarPrefs.edge === 'seam' ? 'right' : toolbarPrefs.edge === 'right' ? 'left' : 'seam'
+          setToolbarDock(nextEdge, toolbarPrefs.offsetRatio)
+          openPopover('settings')
+        })
+        addRow('Customize Toolbar…', `${toolbarPrefs.maxSlots} slots`, false, () => {
+          openPopover('customize')
+        })
+        addRow(toolbarTucked ? 'Unfurl Toolbar' : 'Tuck Toolbar to Edge', toolbarPrefs.edge, toolbarTucked, () => {
+          closeRemotePopovers()
+          setToolbarTucked(!toolbarTucked)
+        })
+      }
       addRow('Live Stats HUD', showStatsHud ? 'On' : 'Off', showStatsHud, () => {
         toggleStatsHud()
         openPopover('settings')
@@ -1885,10 +2840,9 @@
         openPopover('settings')
       })
       if (canControlHostAudio) {
-        addRow('Play audio on host', 'Checking…', !!hostAudio?.playOnHost, () => {
+        const button = addRow('Play audio on host', 'Checking…', !!hostAudio?.playOnHost, () => {
           if (hostAudio) void syncHostAudio(!hostAudio.playOnHost)
         })
-        const button = popoverEl.lastElementChild as HTMLButtonElement
         button.dataset.hostAudio = ''
         renderHostAudio(button)
       }
@@ -1906,10 +2860,75 @@
           })
         }
       }
-      addRow('Collapse Hotbar', 'Slim pill', false, () => {
-        closeRemotePopovers()
-        setHotbarCollapsed(true)
+      if (toolbarStyle === 'classic') {
+        addRow('Collapse Hotbar', 'Slim pill', false, () => {
+          closeRemotePopovers()
+          setHotbarCollapsed(true)
+        })
+      }
+    } else if (kind === 'customize') {
+      addTitle('Customize Toolbar')
+      const slotRow = document.createElement('div')
+      slotRow.className = 'rx-pop-cust-row'
+      slotRow.innerHTML = `<span>Visible Zone 2 slots</span><span class="rx-pop-cust-actions"><button type="button" class="rx-pop-mini-btn" data-slot-delta="-1" aria-label="Fewer slots">−</button><span style="min-width:22px;text-align:center">${toolbarPrefs.maxSlots}</span><button type="button" class="rx-pop-mini-btn" data-slot-delta="1" aria-label="More slots">+</button></span>`
+      slotRow.addEventListener('click', (e) => {
+        const b = (e.target as HTMLElement).closest<HTMLElement>('[data-slot-delta]')
+        if (!b) return
+        e.stopPropagation()
+        setToolbarMaxSlots(toolbarPrefs.maxSlots + Number(b.dataset.slotDelta || 0))
+        openPopover('customize')
       })
+      popoverEl.appendChild(slotRow)
+      for (let i = 0; i < toolbarPrefs.order.length; i++) {
+        const id = toolbarPrefs.order[i]
+        const row = document.createElement('div')
+        row.className = 'rx-pop-cust-row'
+        row.innerHTML = `<span>${itemLabel(id)}</span><span class="rx-pop-cust-actions"><button type="button" class="rx-pop-mini-btn" data-move="up" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button type="button" class="rx-pop-mini-btn" data-move="down" ${i === toolbarPrefs.order.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button></span>`
+        row.addEventListener('click', (e) => {
+          const b = (e.target as HTMLElement).closest<HTMLElement>('[data-move]')
+          if (!b) return
+          e.stopPropagation()
+          const dir = b.dataset.move === 'up' ? -1 : 1
+          const next = [...toolbarPrefs.order]
+          const swapIdx = i + dir
+          if (swapIdx >= 0 && swapIdx < next.length) {
+            ;[next[i], next[swapIdx]] = [next[swapIdx], next[i]]
+            setToolbarOrder(next)
+            openPopover('customize')
+          }
+        })
+        popoverEl.appendChild(row)
+      }
+      if (machine) {
+        addTitle('Pin Mac Apps')
+        if (!apps.length) void refreshApps().then(() => { if (activePopover === 'customize') openPopover('customize') })
+        for (const app of apps.slice(0, 6)) {
+          const pinned = toolbarPrefs.pinnedBundles.includes(app.id)
+          addRow(app.name, pinned ? 'Pinned' : 'Pin', pinned, () => {
+            togglePinnedBundle(app.id)
+            openPopover('customize')
+          })
+        }
+      }
+      addRow('← Back to Settings', '', false, () => openPopover('settings'))
+    } else if (kind === 'overflow') {
+      addTitle('More Controls')
+      for (const id of currentShedItems) {
+        const meta =
+          id === 'mic'
+            ? macMicLive ? 'Live' : 'Off'
+            : id === 'camera'
+              ? camState.active ? 'Live' : 'Off'
+              : id === 'zoom'
+                ? `${zoomScale <= 1.02 ? '1' : zoomScale.toFixed(1)}×`
+                : ''
+        const active = (id === 'mic' && macMicLive) || (id === 'camera' && camState.active)
+        addRow(itemLabel(id), meta, active, () => {
+          closeRemotePopovers()
+          handleToolbarAction(id)
+        })
+      }
+      addRow('Customize Toolbar…', '', false, () => openPopover('customize'))
     } else if (kind === 'displays') {
       addTitle('Display & Viewport')
       const displayBtn = document.getElementById('display-btn')
@@ -1937,7 +2956,7 @@
       })
     } else if (kind === 'layout') {
       addTitle('Pointer & Posture Controls')
-      addRow('Screen as trackpad', 'Default fullscreen', pointerMode === 'screen-trackpad', () => {
+      addRow('Screen as trackpad', 'Default fullscreen', pointerMode === 'screen-trackpad' && !trackpadDeckOpen, () => {
         setPointerMode('screen-trackpad')
         closeRemotePopovers()
       })
@@ -1945,7 +2964,7 @@
         setPointerMode('direct-touch')
         closeRemotePopovers()
       })
-      addRow('Dedicated Trackpad deck', 'Tap to click · hold to drag', pointerMode === 'trackpad', () => {
+      addRow('Dedicated Trackpad deck', 'Tap to click · hold to drag', pointerMode === 'trackpad' || trackpadDeckOpen, () => {
         setPointerMode('trackpad')
         closeRemotePopovers()
       })
@@ -1953,15 +2972,15 @@
         setPosture('clamshell')
         closeRemotePopovers()
       })
-      addRow('Posture: Unfolded Flat', '3-Capsule Hotbar', resolvedPosture === 'landscape', () => {
+      addRow('Posture: Unfolded Flat', 'Full viewport', resolvedPosture === 'landscape', () => {
         setPosture('landscape')
         closeRemotePopovers()
       })
     } else if (kind === 'mic') {
       addTitle('Microphone & Dictation')
-      addRow('Start on-device dictation', 'Live glass transcript', false, () => {
+      addRow('Start voice typing', 'Dictate into Mac', dictatingActive, () => {
         closeRemotePopovers()
-        openKeyDeck(true)
+        setInputMode('mac', {startDictation: true})
       })
       addRow(
         macMicLive ? 'Turn off Reflex Microphone' : 'Use as Mac mic',
@@ -1972,6 +2991,47 @@
           setMacMicLive(!macMicLive)
         },
       )
+    } else if (kind === 'camera') {
+      addTitle('Reflex Camera')
+      addRow(camState.active ? 'Stop Camera' : 'Start Camera', camState.label || 'Video', camState.active, () => {
+        closeRemotePopovers()
+        toggleCamera()
+      })
+      if (camState.active && (camState.canFlip || camState.devices.length > 1)) {
+        addRow('Flip / Switch Camera', 'Next input', false, () => {
+          closeRemotePopovers()
+          flipCamera()
+        })
+      }
+    } else if (kind === 'audio') {
+      addTitle('Host Audio & Volume')
+      if (canControlHostAudio) {
+        const button = addRow('Play audio on host', 'Checking…', !!hostAudio?.playOnHost, () => {
+          if (hostAudio) void syncHostAudio(!hostAudio.playOnHost)
+        })
+        button.dataset.hostAudio = ''
+        renderHostAudio(button)
+      }
+      addRow('Mute / Unmute Mac', 'Host volume', false, () => {
+        closeRemotePopovers()
+        void sendDesktopAction('volume-mute', hostFocusGen)
+      })
+      addRow('Volume Down', 'Host', false, () => {
+        void sendDesktopAction('volume-down', hostFocusGen)
+      })
+      addRow('Volume Up', 'Host', false, () => {
+        void sendDesktopAction('volume-up', hostFocusGen)
+      })
+    } else if (kind === 'lock') {
+      addTitle('Mac Security & Power')
+      addRow('Lock Mac Screen', '⌃⌘Q', false, () => {
+        closeRemotePopovers()
+        void sendDesktopAction('lock', hostFocusGen)
+      })
+      addRow('Sleep Mac', 'Display sleep', false, () => {
+        closeRemotePopovers()
+        void sendDesktopAction('sleep', hostFocusGen)
+      })
     } else if (kind === 'stats') {
       addTitle('Live Stream & Route')
       const m = window.voxlStats
@@ -2090,50 +3150,86 @@
     }
   }
 
+  // ---------- Unified Persistent Slim Toolbar (#rx-toolbar) ----------
+  const toolbarEl = document.createElement('div')
+  toolbarEl.id = 'rx-toolbar'
+  toolbarEl.className = 'rx-ov'
+  toolbarEl.setAttribute('role', 'toolbar')
+  toolbarEl.setAttribute('aria-label', 'Remote desktop controls')
+  toolbarEl.dataset.edge = toolbarPrefs.edge
+  toolbarEl.dataset.orientation = toolbarPrefs.edge === 'seam' ? 'horizontal' : 'vertical'
+  toolbarEl.dataset.mode = 'normal'
+  toolbarEl.innerHTML = `
+    <button type="button" class="rx-tb-grip" aria-label="Drag toolbar to dock" title="Drag to dock left, right, or seam"></button>
+    <div class="rx-tb-zone rx-tb-z1" id="rx-tb-zone-1"></div>
+    <span class="rx-tb-sep" aria-hidden="true"></span>
+    <div class="rx-tb-zone rx-tb-z2" id="rx-tb-zone-2"></div>
+    <span class="rx-tb-sep" aria-hidden="true"></span>
+    <div class="rx-tb-zone rx-tb-z3" id="rx-tb-zone-3"></div>
+    <button type="button" class="rx-tb-resize-handle" aria-label="Resize toolbar slots" title="Drag to resize toolbar"></button>
+  `
+  document.body.appendChild(toolbarEl)
+
+  const tbZone1 = toolbarEl.querySelector('#rx-tb-zone-1') as HTMLElement
+  const tbZone2 = toolbarEl.querySelector('#rx-tb-zone-2') as HTMLElement
+  const tbZone3 = toolbarEl.querySelector('#rx-tb-zone-3') as HTMLElement
+  const tbGrip = toolbarEl.querySelector('.rx-tb-grip') as HTMLButtonElement
+  const tbResize = toolbarEl.querySelector('.rx-tb-resize-handle') as HTMLButtonElement
+
+  const tuckTab = document.createElement('button')
+  tuckTab.id = 'rx-tuck-tab'
+  tuckTab.type = 'button'
+  tuckTab.className = 'rx-ov'
+  tuckTab.setAttribute('aria-label', 'Unfurl remote controls toolbar')
+  tuckTab.dataset.edge = toolbarPrefs.edge
+  tuckTab.innerHTML = `<span class="rx-tuck-amber-dot" hidden></span><span class="rx-tuck-bar"></span>`
+  document.body.appendChild(tuckTab)
+
+  // Classic 3-Capsule Hotbar (opt-in via Settings -> Toolbar Style: Classic 3-Capsule)
   const hotbarEl = document.createElement('div')
   hotbarEl.id = 'rx-hotbar'
   hotbarEl.className = 'rx-ov'
   hotbarEl.setAttribute('role', 'toolbar')
-  hotbarEl.setAttribute('aria-label', 'Remote desktop controls')
+  hotbarEl.setAttribute('aria-label', 'Classic remote desktop controls')
   hotbarEl.innerHTML = `
     <div class="rx-capsule" id="rx-cap-1">
-      ${embeddedStream ? '<button type="button" class="rx-hb-btn" data-hb="back" aria-label="Close stream">‹</button>' : ''}
-      <button type="button" class="rx-hb-btn" data-hb="settings" title="Settings" aria-label="Settings">
+      ${embeddedStream ? '<button type="button" class="rx-hb-btn" data-classic-hb="back" aria-label="Close stream">‹</button>' : ''}
+      <button type="button" class="rx-hb-btn" data-classic-hb="settings" title="Settings" aria-label="Settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
       </button>
-      <button type="button" class="rx-hb-btn" data-hb="displays" title="Display & Fullscreen" aria-label="Displays">
+      <button type="button" class="rx-hb-btn" data-classic-hb="displays" title="Display & Fullscreen" aria-label="Displays">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
       </button>
-      <button type="button" class="rx-hb-btn" data-hb="layout" title="Controls layout & pointer mode" aria-label="Controls layout">
+      <button type="button" class="rx-hb-btn" data-classic-hb="layout" title="Controls layout & pointer mode" aria-label="Controls layout">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
       </button>
-      <button type="button" class="rx-hb-btn rx-agent-bead-btn" data-hb="agent-bead" title="Reflex Agents Peek" aria-label="Reflex Agents">
-        <span class="rx-bead working" id="rx-hotbar-bead"></span>
-        <span class="rx-bead-count" id="rx-hotbar-bead-count" hidden></span>
+      <button type="button" class="rx-hb-btn rx-agent-bead-btn" data-classic-hb="agent-bead" title="Reflex Agents Peek" aria-label="Reflex Agents">
+        <span class="rx-bead working" data-classic-bead></span>
+        <span class="rx-bead-count" data-classic-bead-count hidden></span>
       </button>
     </div>
     <div class="rx-capsule scroll-cap" id="rx-cap-2">
-      <button type="button" class="rx-hb-btn" data-hb="send" title="Send photo or file to Mac" aria-label="Send to Mac">
+      <button type="button" class="rx-hb-btn" data-classic-hb="send" title="Send photo or file to Mac" aria-label="Send to Mac">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
       </button>
-      <button type="button" class="rx-hb-btn" data-hb="touch" title="Direct Touch mode" aria-label="Direct Touch mode">
+      <button type="button" class="rx-hb-btn" data-classic-hb="touch" title="Direct Touch mode" aria-label="Direct Touch mode">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 11V5a1.5 1.5 0 0 1 3 0v6m0-2a1.5 1.5 0 0 1 3 0v3m0-1a1.5 1.5 0 0 1 3 0v4a7 7 0 0 1-7 7h-2a7 7 0 0 1-6.2-3.8L5.3 13a1.5 1.5 0 0 1 2.4-1.7L12 15"/></svg>
       </button>
-      <button type="button" class="rx-hb-btn" data-hb="quick" title="Quick Open" aria-label="Quick Open">
+      <button type="button" class="rx-hb-btn" data-classic-hb="quick" title="Quick Open" aria-label="Quick Open">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m20 20-4.5-4.5"/></svg>
       </button>
-      <button type="button" class="rx-hb-btn" data-hb="camera" title="Reflex Camera" aria-label="Reflex Camera">
+      <button type="button" class="rx-hb-btn" data-classic-hb="camera" title="Reflex Camera" aria-label="Reflex Camera">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 8.5V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-1.5l6 3V5.5l-6 3Z"/></svg>
       </button>
-      <button type="button" class="rx-hb-btn" data-hb="mic" title="Microphone passthrough" aria-label="Microphone passthrough" aria-pressed="false">
+      <button type="button" class="rx-hb-btn" data-classic-hb="mic" title="Microphone passthrough" aria-label="Microphone passthrough" aria-pressed="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>
       </button>
     </div>
     <div class="rx-capsule" id="rx-cap-3">
-      <button type="button" class="rx-hb-btn" data-hb="dictate" title="Voice typing" aria-label="Voice typing">
+      <button type="button" class="rx-hb-btn" data-classic-hb="dictate" title="Voice typing" aria-label="Voice typing">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
       </button>
-      <button type="button" class="rx-hb-btn" data-hb="keydeck" title="Toggle Reflex KeyDeck" aria-label="Toggle KeyDeck">
+      <button type="button" class="rx-hb-btn" data-classic-hb="keydeck" title="Toggle Reflex KeyDeck" aria-label="Toggle KeyDeck">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>
       </button>
     </div>
@@ -2184,15 +3280,15 @@
 
   trackpadDeck.querySelector('[data-tp-action="kbd"]')?.addEventListener('click', (e) => {
     e.stopPropagation()
-    openKeyDeck(false)
+    setInputMode('mac')
   })
   trackpadDeck.querySelector('[data-tp-action="mic"]')?.addEventListener('click', (e) => {
     e.stopPropagation()
-    openKeyDeck(true)
+    setInputMode('mac', {startDictation: true})
   })
   trackpadDeck.querySelector('[data-tp-action="close"]')?.addEventListener('click', (e) => {
     e.stopPropagation()
-    setPointerMode('screen-trackpad')
+    setInputMode('none')
   })
 
   const keydeckHost = document.createElement('div')
@@ -2203,12 +3299,926 @@
   keydeckHost.appendChild(keydeckInner)
   document.body.appendChild(keydeckHost)
 
-  // Keep Voxl's zoom transform intact. Fit its entire surface above the measured deck.
+  // Observe baseline KeyDeck dictation pill so Zone 2 dictation state stays in sync pre-merge too.
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(() => {
+      const hasVisiblePill = Boolean(keydeckHost.querySelector('.rkbd-dictation-pill:not([hidden])'))
+      const st = keyDeckCtrl?.getState?.() as {dictating?: boolean} | undefined
+      const nextDictating = typeof st?.dictating === 'boolean' ? st.dictating : hasVisiblePill
+      if (nextDictating !== dictatingActive) {
+        dictatingActive = nextDictating
+        renderSlimToolbar()
+      }
+    }).observe(keydeckHost, {childList: true, subtree: true, attributes: true, attributeFilter: ['hidden']})
+  }
+
+  // ---------- Slim Toolbar SVG Icons & Rendering ----------
+  const TB_SVG = {
+    settings: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>`,
+    displays: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>`,
+    controls: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>`,
+    dictate: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>`,
+    audio: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
+    send: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`,
+    camera: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 8.5V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-1.5l6 3V5.5l-6 3Z"/></svg>`,
+    mic: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>`,
+    mission: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>`,
+    lock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
+    overflow: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+    quick: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m20 20-4.5-4.5"/></svg>`,
+    mac: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>`,
+    macPad: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="2" y="4" width="20" height="16" rx="2.5"/><rect x="8.5" y="8" width="7" height="8" rx="1.2"/><path d="M5 9h.01M5 13h.01M19 9h.01M19 13h.01"/></svg>`,
+    trackpad: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 15h18M12 15v5"/></svg>`,
+    appFallback: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="4.5"/><path d="M8 12h8M12 8v8"/></svg>`,
+    cancel: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>`,
+    ret: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 10l-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>`,
+    check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
+  }
+
+  function findCachedApp(bundleId: string | null): MacApp | undefined {
+    if (!bundleId) return undefined
+    const needle = bundleId.toLowerCase()
+    return apps.find((a) => a.id.toLowerCase() === needle)
+  }
+
+  function syncClassicHookOwnership() {
+    const slim = toolbarStyle === 'slim'
+    // Keep #rx-hotbar-bead, #rx-hotbar-bead-count, and [data-hb=...] uniquely on the active bar!
+    const classicBtns = hotbarEl.querySelectorAll<HTMLElement>('[data-classic-hb]')
+    for (const el of classicBtns) {
+      if (slim) el.removeAttribute('data-hb')
+      else el.setAttribute('data-hb', el.dataset.classicHb || '')
+    }
+    const classicBead = hotbarEl.querySelector<HTMLElement>('[data-classic-bead]')
+    const classicCount = hotbarEl.querySelector<HTMLElement>('[data-classic-bead-count]')
+    if (classicBead) {
+      if (slim) classicBead.removeAttribute('id')
+      else classicBead.id = 'rx-hotbar-bead'
+    }
+    if (classicCount) {
+      if (slim) classicCount.removeAttribute('id')
+      else classicCount.id = 'rx-hotbar-bead-count'
+    }
+  }
+
+  function getActiveDeckEl(): HTMLElement | null {
+    return holdBarOpen ? keydeckHost : trackpadDeckOpen ? trackpadDeck : null
+  }
+
+  function computeVerticalBounds() {
+    const vh = window.innerHeight || 768
+    const deck = getActiveDeckEl()
+    const deckH = deck ? deck.offsetHeight : 0
+    const safeTop = 10
+    const safeBottom = 10
+    let bottomMax = vh - deckH - safeBottom
+    if (resolvedPosture === 'clamshell') {
+      // Strictly stay above the 14px hinge crease (50vh - 7px .. 50vh + 7px)
+      bottomMax = Math.min(bottomMax, Math.floor(vh / 2) - 11)
+    }
+    return {topMin: safeTop, bottomMax: Math.max(safeTop + 120, bottomMax), deckH}
+  }
+
+  function computeEffectiveZone2Slots(): number {
+    const isVert = toolbarPrefs.edge === 'left' || toolbarPrefs.edge === 'right'
+    const showMacPad = window.innerWidth >= 520 || resolvedPosture === 'clamshell'
+    const z1Count = 4 + (embeddedStream ? 1 : 0)
+    const z3Count = showMacPad ? 5 : 4
+    const fixedPx = (z1Count + z3Count) * 38 + 44
+    if (isVert) {
+      const {topMin, bottomMax} = computeVerticalBounds()
+      const avail = Math.max(0, bottomMax - topMin - fixedPx)
+      const fit = Math.max(0, Math.floor(avail / 40))
+      return Math.max(0, Math.min(toolbarPrefs.maxSlots, fit))
+    }
+    const vw = window.innerWidth || 1024
+    const availW = Math.max(0, vw - 20 - fixedPx)
+    const fitW = Math.max(0, Math.floor(availW / 38))
+    return Math.max(0, Math.min(toolbarPrefs.maxSlots, fitW))
+  }
+
+  const tbButtonPool = new Map<string, HTMLButtonElement>()
+  function syncZoneChildren(zone: HTMLElement, desired: HTMLElement[]) {
+    for (let i = 0; i < desired.length; i++) {
+      const node = desired[i]
+      if (zone.children[i] !== node) {
+        zone.insertBefore(node, zone.children[i] || null)
+      }
+    }
+    while (zone.children.length > desired.length) {
+      zone.lastElementChild?.remove()
+    }
+  }
+
+  function makeTbBtn(
+    tbId: string,
+    opts: {
+      poolKey?: string
+      hb?: string
+      title: string
+      ariaLabel: string
+      html: string
+      cls?: string
+      on?: boolean
+      extraAttrs?: Record<string, string>
+    },
+  ): HTMLButtonElement {
+    const key = opts.poolKey || tbId
+    let b = tbButtonPool.get(key)
+    if (!b) {
+      b = document.createElement('button')
+      b.type = 'button'
+      tbButtonPool.set(key, b)
+    }
+    b.className = 'rx-tb-btn' + (opts.cls ? ' ' + opts.cls : '') + (opts.on ? ' on' : '')
+    b.dataset.tb = tbId
+    b.hidden = false
+    delete b.dataset.shed
+    if (opts.hb && toolbarStyle === 'slim') b.setAttribute('data-hb', opts.hb)
+    else b.removeAttribute('data-hb')
+    b.title = opts.title
+    b.setAttribute('aria-label', opts.ariaLabel)
+    if (opts.extraAttrs) {
+      for (const [k, v] of Object.entries(opts.extraAttrs)) b.setAttribute(k, v)
+    }
+    if (b.dataset.htmlKey !== opts.html) {
+      b.innerHTML = opts.html
+      b.dataset.htmlKey = opts.html
+    }
+    return b
+  }
+
+  function renderSlimToolbar() {
+    syncClassicHookOwnership()
+    const isVert = toolbarPrefs.edge === 'left' || toolbarPrefs.edge === 'right'
+    toolbarEl.dataset.edge = toolbarPrefs.edge
+    toolbarEl.dataset.orientation = isVert ? 'vertical' : 'horizontal'
+    toolbarEl.dataset.mode = dictatingActive ? 'dictation' : inputMode === 'abc' ? 'abc' : 'normal'
+
+    // Zone 1: System Anchors (NEVER shed)
+    const z1Nodes: HTMLElement[] = []
+    if (embeddedStream) {
+      z1Nodes.push(makeTbBtn('back', {hb: 'back', title: 'Close stream', ariaLabel: 'Close stream', html: '‹'}))
+    }
+    z1Nodes.push(
+      makeTbBtn('settings', {
+        hb: 'settings',
+        title: 'Settings',
+        ariaLabel: 'Settings',
+        html: TB_SVG.settings,
+        on: activePopover === 'settings' || activePopover === 'customize',
+      }),
+    )
+    z1Nodes.push(
+      makeTbBtn('displays', {
+        hb: 'displays',
+        title: 'Display & Fullscreen (hold for more)',
+        ariaLabel: 'Displays',
+        html: TB_SVG.displays,
+        on: isFullscreen || activePopover === 'displays',
+      }),
+    )
+    z1Nodes.push(
+      makeTbBtn('controls', {
+        hb: 'layout',
+        title: 'Controls & pointer mode',
+        ariaLabel: 'Controls layout',
+        html: TB_SVG.controls,
+        on: activePopover === 'layout',
+      }),
+    )
+    const beadBtn = makeTbBtn('agent-bead', {
+      hb: 'agent-bead',
+      title: 'Reflex Agents Peek',
+      ariaLabel: 'Reflex Agents',
+      cls: 'rx-agent-bead-btn',
+      html: `<span class="rx-bead working" data-tb-bead></span><span class="rx-bead-count" data-tb-bead-count hidden></span>`,
+    })
+    const tbBead = beadBtn.querySelector<HTMLElement>('[data-tb-bead]')
+    const tbCount = beadBtn.querySelector<HTMLElement>('[data-tb-bead-count]')
+    if (tbBead) {
+      if (toolbarStyle === 'slim') tbBead.id = 'rx-hotbar-bead'
+      else tbBead.removeAttribute('id')
+      tbBead.className = 'rx-bead ' + (agentState.blockedCount > 0 ? 'blocked' : agentState.status)
+    }
+    if (tbCount) {
+      if (toolbarStyle === 'slim') tbCount.id = 'rx-hotbar-bead-count'
+      else tbCount.removeAttribute('id')
+      tbCount.hidden = agentState.blockedCount <= 0
+      tbCount.textContent = agentState.blockedCount > 0 ? String(agentState.blockedCount) : ''
+    }
+    z1Nodes.push(beadBtn)
+    syncZoneChildren(tbZone1, z1Nodes)
+
+    // Zone 2: Context & Customizable Middle (swaps in-place for Dictation or Abc modifiers!)
+    const z2Nodes: HTMLElement[] = []
+    currentShedItems = []
+    const ro = isReadOnlyDesk()
+
+    if (dictatingActive) {
+      z2Nodes.push(
+        makeTbBtn('dict-cancel', {title: 'Cancel dictation', ariaLabel: 'Cancel dictation', html: TB_SVG.cancel}),
+      )
+      z2Nodes.push(
+        makeTbBtn('dict-return', {title: 'Commit dictation and press Return', ariaLabel: 'Commit and Return', html: TB_SVG.ret}),
+      )
+      z2Nodes.push(
+        makeTbBtn('dict-ok', {
+          title: 'Commit dictation',
+          ariaLabel: 'Commit dictation',
+          cls: 'rx-tb-dict-ok',
+          html: TB_SVG.check,
+        }),
+      )
+    } else if (inputMode === 'abc') {
+      const modDefs: Array<{key: 'meta' | 'ctrl' | 'alt'; sym: string; label: string}> = [
+        {key: 'meta', sym: '⌘', label: 'Command modifier (tap one-shot, double-tap lock)'},
+        {key: 'ctrl', sym: '⌃', label: 'Control modifier (tap one-shot, double-tap lock)'},
+        {key: 'alt', sym: '⌥', label: 'Option modifier (tap one-shot, double-tap lock)'},
+      ]
+      for (const m of modDefs) {
+        const st = abcMods[m.key]
+        z2Nodes.push(
+          makeTbBtn(`abc-mod-${m.key}`, {
+            title: m.label,
+            ariaLabel: m.label,
+            cls: 'rx-tb-abc-mod',
+            html: m.sym,
+            extraAttrs: {'data-mod-state': st, 'aria-pressed': String(st !== 'off')},
+          }),
+        )
+      }
+    } else {
+      // Slot 0: Live Frontmost Mac App Icon (hidden when hostLocked, !supported, read-only, or unknown)
+      const showFrontApp = Boolean(hostFrontBundleId && hostContextSupported && !hostLocked && !ro)
+      if (showFrontApp && hostFrontBundleId) {
+        const cached = findCachedApp(hostFrontBundleId)
+        const appHtml = cached?.png
+          ? `<img src="data:image/png;base64,${cached.png}" alt="" />`
+          : TB_SVG.appFallback
+        z2Nodes.push(
+          makeTbBtn('front-app', {
+            title: `${hostFrontAppName || hostFrontBundleId} — Tap for commands, hold for Quick Open`,
+            ariaLabel: `Frontmost app ${hostFrontAppName || hostFrontBundleId}`,
+            cls: 'rx-tb-app-btn',
+            on: commandGridOpen,
+            html: appHtml,
+            extraAttrs: {'data-bundle-id': hostFrontBundleId},
+          }),
+        )
+      }
+
+      // Build ordered customizable items (+ pinned Mac apps)
+      const macOnlyHidden = hostContextKnown && !hostContextSupported
+      const items: string[] = []
+      for (const id of toolbarPrefs.order) {
+        if (macOnlyHidden && (id === 'lock' || id === 'mission-control')) continue
+        items.push(id)
+        if (id === 'zoom') {
+          for (const bundle of toolbarPrefs.pinnedBundles) items.push('app:' + bundle)
+        }
+      }
+
+      const maxSlots = computeEffectiveZone2Slots()
+      const slotBudget = Math.max(0, maxSlots - (showFrontApp ? 1 : 0))
+      const needsOverflow = items.length > slotBudget
+      const visibleLimit = needsOverflow ? Math.max(0, slotBudget - 1) : items.length
+
+      for (let i = 0; i < items.length; i++) {
+        const id = items[i]
+        const isShed = i >= visibleLimit
+        if (isShed) currentShedItems.push(id)
+        let btn: HTMLButtonElement
+        if (id === 'dictate') {
+          btn = makeTbBtn('dictate', {
+            hb: 'dictate',
+            title: 'Voice typing (hold for mic options)',
+            ariaLabel: 'Voice typing',
+            html: TB_SVG.dictate,
+          })
+        } else if (id === 'lang') {
+          const code = DICTATION_LANGS[dictationLangIdx] || 'US'
+          btn = makeTbBtn('lang', {
+            title: 'Cycle dictation language',
+            ariaLabel: `Dictation language ${code}`,
+            cls: 'rx-tb-text-chip',
+            html: code,
+          })
+        } else if (id === 'host-audio') {
+          btn = makeTbBtn('host-audio', {
+            title: 'Host audio (hold for volume)',
+            ariaLabel: 'Host audio',
+            html: TB_SVG.audio,
+            on: Boolean(hostAudio?.playOnHost),
+          })
+        } else if (id === 'send') {
+          btn = makeTbBtn('send', {
+            hb: 'send',
+            title: 'Send photo or file to Mac',
+            ariaLabel: 'Send to Mac',
+            html: TB_SVG.send,
+          })
+        } else if (id === 'zoom') {
+          const label = `${zoomScale <= 1.02 ? '1' : zoomScale.toFixed(1)}×`
+          btn = makeTbBtn('zoom', {
+            title: 'Toggle zoom (hold for display options)',
+            ariaLabel: `Zoom ${label}`,
+            cls: 'rx-tb-text-chip',
+            html: label,
+            on: zoomScale > 1.05,
+          })
+        } else if (id === 'camera') {
+          btn = makeTbBtn('camera', {
+            hb: 'camera',
+            title: 'Reflex Camera (hold for switch)',
+            ariaLabel: 'Reflex Camera',
+            cls: camState.active ? 'cam-on' : '',
+            html: TB_SVG.camera,
+            extraAttrs: {'aria-pressed': String(camState.active)},
+          })
+        } else if (id === 'mic') {
+          btn = makeTbBtn('mic', {
+            hb: 'mic',
+            title: 'Microphone passthrough (hold for more)',
+            ariaLabel: 'Microphone passthrough',
+            cls: macMicLive ? 'mic-live' : '',
+            html: TB_SVG.mic,
+            extraAttrs: {'aria-pressed': String(macMicLive)},
+          })
+        } else if (id === 'mission-control') {
+          btn = makeTbBtn('mission-control', {
+            title: 'Mission Control',
+            ariaLabel: 'Mission Control',
+            html: TB_SVG.mission,
+          })
+        } else if (id === 'lock') {
+          btn = makeTbBtn('lock', {
+            title: 'Lock Mac (hold for Sleep)',
+            ariaLabel: 'Lock Mac',
+            html: TB_SVG.lock,
+          })
+        } else if (id.startsWith('app:')) {
+          const bundle = id.slice(4)
+          const app = findCachedApp(bundle)
+          const html = app?.png ? `<img src="data:image/png;base64,${app.png}" alt="" />` : TB_SVG.appFallback
+          btn = makeTbBtn('pinned-app', {
+            poolKey: id,
+            title: `Open ${app?.name || bundle}`,
+            ariaLabel: `Open ${app?.name || bundle}`,
+            cls: 'rx-tb-app-btn',
+            html,
+            extraAttrs: {'data-bundle': bundle},
+          })
+        } else {
+          continue
+        }
+        if (isShed) {
+          btn.hidden = true
+          btn.dataset.shed = '1'
+        }
+        z2Nodes.push(btn)
+      }
+
+      if (currentShedItems.length > 0) {
+        z2Nodes.push(
+          makeTbBtn('overflow', {
+            title: 'More toolbar controls',
+            ariaLabel: 'More controls',
+            cls: 'rx-tb-overflow',
+            on: activePopover === 'overflow',
+            html: TB_SVG.overflow,
+          }),
+        )
+      }
+    }
+    syncZoneChildren(tbZone2, z2Nodes)
+
+    // Zone 3: Fixed Input Cluster (NEVER shed)
+    const z3Nodes: HTMLElement[] = [
+      makeTbBtn('quick', {
+        hb: 'quick',
+        title: 'Quick Open / Spotlight',
+        ariaLabel: 'Quick Open',
+        html: TB_SVG.quick,
+      }),
+      makeTbBtn('abc', {
+        title: 'Native OS keyboard (Abc)',
+        ariaLabel: 'Native keyboard',
+        cls: 'rx-tb-text-chip',
+        on: inputMode === 'abc',
+        html: 'Abc',
+      }),
+      makeTbBtn('mac', {
+        hb: 'keydeck',
+        title: 'Mac KeyDeck',
+        ariaLabel: 'Toggle KeyDeck',
+        on: inputMode === 'mac',
+        html: TB_SVG.mac,
+      }),
+    ]
+    const showMacPad = (window.innerWidth || 1024) >= 520 || resolvedPosture === 'clamshell'
+    const macPadBtn = makeTbBtn('mac-pad', {
+      title: 'Mac KeyDeck + Mini-Trackpad',
+      ariaLabel: 'Mac KeyDeck with Mini-Trackpad',
+      on: inputMode === 'mac-pad',
+      html: TB_SVG.macPad,
+    })
+    macPadBtn.hidden = !showMacPad
+    z3Nodes.push(macPadBtn)
+    z3Nodes.push(
+      makeTbBtn('trackpad', {
+        hb: 'touch',
+        title: 'Trackpad / Direct Touch (hold for pointer modes)',
+        ariaLabel: 'Trackpad or Direct Touch',
+        on: inputMode === 'trackpad' || pointerMode === 'direct-touch',
+        html: TB_SVG.trackpad,
+      }),
+    )
+    syncZoneChildren(tbZone3, z3Nodes)
+
+    // Update tuck tab amber dot & edge
+    tuckTab.dataset.edge = toolbarPrefs.edge
+    const amberDot = tuckTab.querySelector<HTMLElement>('.rx-tuck-amber-dot')
+    if (amberDot) amberDot.hidden = agentState.blockedCount <= 0
+
+    positionSlimToolbar()
+  }
+
+  function positionSlimToolbar() {
+    if (toolbarEl.classList.contains('dragging')) return
+    const edge = toolbarPrefs.edge
+    const deck = getActiveDeckEl()
+    const deckH = deck ? deck.offsetHeight : 0
+    const {topMin, bottomMax} = computeVerticalBounds()
+
+    if (edge === 'seam') {
+      toolbarEl.style.left = '50%'
+      toolbarEl.style.right = ''
+      toolbarEl.style.top = ''
+      toolbarEl.style.maxHeight = ''
+      toolbarEl.style.transform = 'translateX(-50%)'
+      const bottomPx = deckH > 0 ? deckH + 6 : 8
+      toolbarEl.style.bottom = `max(${bottomPx}px, env(safe-area-inset-bottom, 0px))`
+      tuckTab.style.top = ''
+      tuckTab.style.bottom = deckH > 0 ? `${deckH + 6}px` : ''
+    } else {
+      toolbarEl.style.bottom = ''
+      toolbarEl.style.transform = ''
+      toolbarEl.style.maxHeight = `${Math.max(120, bottomMax - topMin)}px`
+      const railH = toolbarEl.offsetHeight || 280
+      const span = Math.max(0, bottomMax - topMin - railH)
+      const clampedTop = Math.round(topMin + span * toolbarPrefs.offsetRatio)
+      toolbarEl.style.top = `${clampedTop}px`
+      if (edge === 'left') {
+        toolbarEl.style.left = 'max(8px, env(safe-area-inset-left, 0px))'
+        toolbarEl.style.right = ''
+      } else {
+        toolbarEl.style.right = 'max(8px, env(safe-area-inset-right, 0px))'
+        toolbarEl.style.left = ''
+      }
+      const tabTop = Math.max(topMin + 12, Math.min(bottomMax - 52, Math.round(clampedTop + railH / 2 - 20)))
+      tuckTab.style.top = `${tabTop}px`
+      tuckTab.style.bottom = ''
+    }
+  }
+
+  function setToolbarStyle(next: ToolbarStyle) {
+    toolbarStyle = next
+    saveToolbarPrefsForPosture()
+    syncHotbarVisuals()
+    if (keyDeckCtrl) {
+      ;(keyDeckCtrl as any)?.setExternalToolbar?.(toolbarStyle === 'slim')
+    }
+  }
+
+  function setToolbarDock(edge: DockEdge, offsetRatio = toolbarPrefs.offsetRatio) {
+    toolbarPrefs.edge = edge
+    toolbarPrefs.offsetRatio = Math.max(0, Math.min(1, offsetRatio))
+    saveToolbarPrefsForPosture()
+    renderSlimToolbar()
+    fitDeck()
+  }
+
+  function setToolbarMaxSlots(slots: number) {
+    toolbarPrefs.maxSlots = Math.max(3, Math.min(16, Math.round(slots)))
+    saveToolbarPrefsForPosture()
+    renderSlimToolbar()
+  }
+
+  function setToolbarOrder(order: string[]) {
+    const valid = order.filter((id) => DEFAULT_TOOLBAR_ORDER.includes(id))
+    const missing = DEFAULT_TOOLBAR_ORDER.filter((id) => !valid.includes(id))
+    toolbarPrefs.order = [...valid, ...missing]
+    saveToolbarPrefsForPosture()
+    renderSlimToolbar()
+  }
+
+  function togglePinnedBundle(bundleId: string) {
+    if (!bundleId) return
+    const idx = toolbarPrefs.pinnedBundles.indexOf(bundleId)
+    if (idx >= 0) toolbarPrefs.pinnedBundles.splice(idx, 1)
+    else toolbarPrefs.pinnedBundles.push(bundleId)
+    saveToolbarPrefsForPosture()
+    renderSlimToolbar()
+  }
+
+  function setToolbarTucked(tucked: boolean) {
+    clearTimeout(toolbarTuckTimer)
+    clearTimeout(toolbarUnfurlStage1)
+    clearTimeout(toolbarUnfurlStage2)
+    toolbarEl.classList.remove('tucking', 'unfurling-shell', 'unfurling-icons')
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+    if (tucked) {
+      if (toolbarTucked) return
+      closeRemotePopovers()
+      if (reducedMotion) {
+        toolbarTucked = true
+        saveToolbarPrefsForPosture()
+        syncHotbarVisuals()
+        return
+      }
+      toolbarEl.classList.add('tucking')
+      toolbarTuckTimer = window.setTimeout(() => {
+        toolbarEl.classList.remove('tucking')
+        toolbarTucked = true
+        saveToolbarPrefsForPosture()
+        syncHotbarVisuals()
+      }, 180)
+    } else {
+      toolbarTucked = false
+      saveToolbarPrefsForPosture()
+      syncHotbarVisuals()
+      if (reducedMotion) return
+      // 2-stage glass-first unfurl (260ms total): Stage 1 (0-125ms) glass capsule, Stage 2 (125-260ms) icons fade in
+      toolbarEl.classList.add('unfurling-shell')
+      toolbarUnfurlStage1 = window.setTimeout(() => {
+        toolbarEl.classList.remove('unfurling-shell')
+        toolbarEl.classList.add('unfurling-icons')
+        toolbarUnfurlStage2 = window.setTimeout(() => {
+          toolbarEl.classList.remove('unfurling-icons')
+        }, 135)
+      }, 125)
+    }
+  }
+
+  // ---------- Grip Drag + Dotted Landing Previews (ZERO leakage to #surface) ----------
+  let gripDragState: {
+    pointerId: number
+    startX: number
+    startY: number
+    offsetX: number
+    offsetY: number
+    snapEdge: DockEdge
+    snapRatio: number
+  } | null = null
+
+  function computeSnapLanding(clientX: number, clientY: number) {
+    const vw = window.innerWidth || 1024
+    const vh = window.innerHeight || 768
+    const edgeThreshold = Math.min(110, vw * 0.24)
+    const edge: DockEdge = clientX < edgeThreshold ? 'left' : clientX > vw - edgeThreshold ? 'right' : 'seam'
+    const {topMin, bottomMax, deckH} = computeVerticalBounds()
+    const span = Math.max(1, bottomMax - topMin)
+    const ratio = Math.max(0, Math.min(1, (clientY - topMin) / span))
+    if (edge === 'seam') {
+      const w = Math.min(vw - 24, 480)
+      const h = 46
+      const left = Math.round((vw - w) / 2)
+      let top = vh - (deckH > 0 ? deckH + 6 : 8) - h
+      if (resolvedPosture === 'clamshell' && deckH === 0) {
+        top = Math.min(top, Math.floor(vh / 2) - 11 - h)
+      }
+      return {edge, ratio, rect: {left, top: Math.max(topMin, top), width: w, height: h}}
+    }
+    const w = 48
+    const h = Math.min(Math.max(140, toolbarEl.offsetHeight || 260), Math.max(140, bottomMax - topMin))
+    const left = edge === 'left' ? 8 : vw - w - 8
+    const top = Math.round(topMin + Math.max(0, bottomMax - topMin - h) * ratio)
+    return {edge, ratio, rect: {left, top, width: w, height: h}}
+  }
+
+  function showDockPreview(snap: ReturnType<typeof computeSnapLanding>) {
+    dockPreview.dataset.orientation = snap.edge === 'seam' ? 'horizontal' : 'vertical'
+    dockPreview.style.left = `${snap.rect.left}px`
+    dockPreview.style.top = `${snap.rect.top}px`
+    dockPreview.style.width = `${snap.rect.width}px`
+    dockPreview.style.height = `${snap.rect.height}px`
+    dockPreview.classList.add('show')
+  }
+
+  tbGrip.addEventListener('pointerdown', (e) => {
+    e.stopPropagation()
+    e.preventDefault()
+    if (!e.isPrimary) return
+    closeRemotePopovers()
+    tbGrip.setPointerCapture?.(e.pointerId)
+    const r = toolbarEl.getBoundingClientRect()
+    const snap = computeSnapLanding(e.clientX, e.clientY)
+    gripDragState = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      offsetX: e.clientX - r.left,
+      offsetY: e.clientY - r.top,
+      snapEdge: snap.edge,
+      snapRatio: snap.ratio,
+    }
+    toolbarEl.classList.add('dragging')
+    toolbarEl.style.left = `${r.left}px`
+    toolbarEl.style.top = `${r.top}px`
+    toolbarEl.style.right = ''
+    toolbarEl.style.bottom = ''
+    toolbarEl.style.transform = ''
+    showDockPreview(snap)
+  })
+  tbGrip.addEventListener('pointermove', (e) => {
+    e.stopPropagation()
+    e.preventDefault()
+    if (!gripDragState || e.pointerId !== gripDragState.pointerId) return
+    toolbarEl.style.left = `${Math.round(e.clientX - gripDragState.offsetX)}px`
+    toolbarEl.style.top = `${Math.round(e.clientY - gripDragState.offsetY)}px`
+    const snap = computeSnapLanding(e.clientX, e.clientY)
+    gripDragState.snapEdge = snap.edge
+    gripDragState.snapRatio = snap.ratio
+    showDockPreview(snap)
+  })
+  let snapAnimTimer = 0
+  const endGripDrag = (e: PointerEvent) => {
+    e.stopPropagation()
+    e.preventDefault()
+    if (!gripDragState || e.pointerId !== gripDragState.pointerId) return
+    const {snapEdge, snapRatio} = gripDragState
+    gripDragState = null
+    toolbarEl.classList.remove('dragging')
+    dockPreview.classList.remove('show')
+    toolbarEl.classList.add('snapping')
+    clearTimeout(snapAnimTimer)
+    snapAnimTimer = window.setTimeout(() => toolbarEl.classList.remove('snapping'), 240)
+    setToolbarDock(snapEdge, snapRatio)
+  }
+  tbGrip.addEventListener('pointerup', endGripDrag)
+  tbGrip.addEventListener('pointercancel', endGripDrag)
+
+  // ---------- End-Drag Resize Handle (Vertical Rail, 3..16 slots) ----------
+  let resizeDrag: {pointerId: number; startY: number; startSlots: number} | null = null
+  tbResize.addEventListener('pointerdown', (e) => {
+    e.stopPropagation()
+    e.preventDefault()
+    if (!e.isPrimary) return
+    tbResize.setPointerCapture?.(e.pointerId)
+    resizeDrag = {pointerId: e.pointerId, startY: e.clientY, startSlots: toolbarPrefs.maxSlots}
+  })
+  const onResizeMove = (e: PointerEvent) => {
+    if (!resizeDrag || e.pointerId !== resizeDrag.pointerId) return
+    e.stopPropagation()
+    e.preventDefault()
+    const deltaSlots = Math.round((e.clientY - resizeDrag.startY) / 36)
+    const next = Math.max(3, Math.min(16, resizeDrag.startSlots + deltaSlots))
+    if (next !== toolbarPrefs.maxSlots) setToolbarMaxSlots(next)
+  }
+  const endResizeDrag = (e: PointerEvent) => {
+    if (!resizeDrag || e.pointerId !== resizeDrag.pointerId) return
+    e.stopPropagation()
+    e.preventDefault()
+    resizeDrag = null
+    saveToolbarPrefsForPosture()
+  }
+  tbResize.addEventListener('pointermove', onResizeMove)
+  tbResize.addEventListener('pointerup', endResizeDrag)
+  tbResize.addEventListener('pointercancel', endResizeDrag)
+  window.addEventListener('pointermove', onResizeMove)
+  window.addEventListener('pointerup', endResizeDrag)
+  window.addEventListener('pointercancel', endResizeDrag)
+
+  // ---------- Outward Edge Tuck Swipe & Hold-Any-Button-For-More (420ms) ----------
+  const HOLDABLE_TB = new Set(['displays', 'mic', 'dictate', 'camera', 'host-audio', 'lock', 'front-app', 'trackpad', 'zoom'])
+  let tbSwipeStart: {id: number; x: number; y: number; tucked: boolean} | null = null
+  let tbHoldTimer = 0
+  let tbHoldStart: {id: number; x: number; y: number; tb: string} | null = null
+  let suppressNextTbClick = false
+
+  function clearTbHold() {
+    if (tbHoldTimer) {
+      clearTimeout(tbHoldTimer)
+      tbHoldTimer = 0
+    }
+    tbHoldStart = null
+  }
+
+  toolbarEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation()
+    // Keep #kbd focused when tapping toolbar controls (especially Abc ⌘/⌃/⌥ modifiers!)
+    if ((e.target as HTMLElement)?.closest?.('.rx-tb-btn')) e.preventDefault()
+    wakeHotbar()
+    if (!e.isPrimary) return
+    const target = e.target as HTMLElement
+    if (target.closest('.rx-tb-grip, .rx-tb-resize-handle')) return
+    tbSwipeStart = {id: e.pointerId, x: e.clientX, y: e.clientY, tucked: false}
+    const btn = target.closest<HTMLElement>('[data-tb]')
+    const tb = btn?.dataset.tb || ''
+    if (tb && HOLDABLE_TB.has(tb)) {
+      clearTbHold()
+      tbHoldStart = {id: e.pointerId, x: e.clientX, y: e.clientY, tb}
+      tbHoldTimer = window.setTimeout(() => {
+        tbHoldTimer = 0
+        if (!tbHoldStart || tbHoldStart.id !== e.pointerId) return
+        const heldTb = tbHoldStart.tb
+        tbHoldStart = null
+        suppressNextTbClick = true
+        try {
+          navigator.vibrate?.(10)
+        } catch {}
+        if (heldTb === 'displays' || heldTb === 'zoom') openPopover('displays')
+        else if (heldTb === 'mic' || heldTb === 'dictate') openPopover('mic')
+        else if (heldTb === 'camera') openPopover('camera')
+        else if (heldTb === 'host-audio') openPopover('audio')
+        else if (heldTb === 'lock') openPopover('lock')
+        else if (heldTb === 'front-app') openQuick()
+        else if (heldTb === 'trackpad') openPopover('layout')
+      }, 420)
+    }
+  })
+
+  const onTbWindowMove = (e: PointerEvent) => {
+    if (tbHoldStart && e.pointerId === tbHoldStart.id) {
+      if (Math.hypot(e.clientX - tbHoldStart.x, e.clientY - tbHoldStart.y) > 10) clearTbHold()
+    }
+    if (tbSwipeStart && e.pointerId === tbSwipeStart.id && !tbSwipeStart.tucked) {
+      const dx = e.clientX - tbSwipeStart.x
+      const dy = e.clientY - tbSwipeStart.y
+      if (toolbarPrefs.edge === 'right' || toolbarPrefs.edge === 'left') {
+        const outward = toolbarPrefs.edge === 'right' ? dx : -dx
+        if (outward > 24 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+          tbSwipeStart.tucked = true
+          suppressNextTbClick = true
+          clearTbHold()
+          setToolbarTucked(true)
+        }
+      }
+    }
+  }
+
+  const endTbPointer = (e: PointerEvent) => {
+    if (tbHoldStart && e.pointerId === tbHoldStart.id) clearTbHold()
+    if (tbSwipeStart && e.pointerId === tbSwipeStart.id) tbSwipeStart = null
+  }
+  toolbarEl.addEventListener('pointermove', (e) => {
+    e.stopPropagation()
+    onTbWindowMove(e)
+  })
+  toolbarEl.addEventListener('pointerup', (e) => {
+    e.stopPropagation()
+    endTbPointer(e)
+  })
+  toolbarEl.addEventListener('pointercancel', (e) => {
+    e.stopPropagation()
+    endTbPointer(e)
+  })
+  window.addEventListener('pointermove', onTbWindowMove, {passive: true})
+  window.addEventListener('pointerup', endTbPointer, {passive: true})
+  window.addEventListener('pointercancel', endTbPointer, {passive: true})
+
+  // Tuck tab inward swipe OR tap to unfurl (2-stage glass-first unfurl)
+  let tuckTabSwipe: {id: number; x: number; y: number; fired: boolean} | null = null
+  tuckTab.addEventListener('pointerdown', (e) => {
+    e.stopPropagation()
+    e.preventDefault()
+    if (!e.isPrimary) return
+    tuckTab.setPointerCapture?.(e.pointerId)
+    tuckTabSwipe = {id: e.pointerId, x: e.clientX, y: e.clientY, fired: false}
+  })
+  tuckTab.addEventListener('pointermove', (e) => {
+    e.stopPropagation()
+    if (!tuckTabSwipe || e.pointerId !== tuckTabSwipe.id || tuckTabSwipe.fired) return
+    const dx = e.clientX - tuckTabSwipe.x
+    const dy = e.clientY - tuckTabSwipe.y
+    const inward =
+      toolbarPrefs.edge === 'right' ? -dx : toolbarPrefs.edge === 'left' ? dx : -dy
+    if (inward > 18) {
+      tuckTabSwipe.fired = true
+      setToolbarTucked(false)
+    }
+  })
+  tuckTab.addEventListener('pointerup', (e) => {
+    e.stopPropagation()
+    if (!tuckTabSwipe || e.pointerId !== tuckTabSwipe.id) return
+    const fired = tuckTabSwipe.fired
+    tuckTabSwipe = null
+    if (!fired) setToolbarTucked(false)
+  })
+  tuckTab.addEventListener('pointercancel', (e) => {
+    e.stopPropagation()
+    tuckTabSwipe = null
+  })
+  tuckTab.addEventListener('click', (e) => {
+    e.stopPropagation()
+    // Keyboard / assistive activation fallback
+    if (e.detail === 0 || toolbarTucked) setToolbarTucked(false)
+  })
+
+  function handleToolbarAction(action: string, btn?: HTMLElement) {
+    if (action === 'back') window.parent.postMessage({type: 'reflex:close-stream'}, location.origin)
+    else if (action === 'settings') openPopover('settings')
+    else if (action === 'displays') openPopover('displays')
+    else if (action === 'controls' || action === 'layout') openPopover('layout')
+    else if (action === 'agent-bead') {
+      if (peekOpen) closeRemotePopovers()
+      else {
+        void refreshAgentState().then(() => {
+          if (peekOpen) renderPeekSheet(false)
+        })
+        renderPeekSheet(false)
+      }
+    } else if (action === 'front-app') {
+      if (!holdBarOpen) setInputMode('mac')
+      const ctrlAny = keyDeckCtrl as any
+      if (typeof ctrlAny?.toggleCommandGrid === 'function') {
+        ctrlAny.toggleCommandGrid()
+        commandGridOpen = Boolean(ctrlAny.isCommandGridOpen?.() ?? !commandGridOpen)
+        renderSlimToolbar()
+      } else {
+        openQuick()
+      }
+    } else if (action === 'dict-cancel') {
+      ;(keyDeckCtrl as any)?.cancelDictation?.()
+      dictatingActive = false
+      renderSlimToolbar()
+    } else if (action === 'dict-return') {
+      ;(keyDeckCtrl as any)?.commitDictation?.(true)
+      dictatingActive = false
+      renderSlimToolbar()
+    } else if (action === 'dict-ok') {
+      ;(keyDeckCtrl as any)?.commitDictation?.(false)
+      dictatingActive = false
+      renderSlimToolbar()
+    } else if (action === 'abc-mod-meta') tapAbcMod('meta')
+    else if (action === 'abc-mod-ctrl') tapAbcMod('ctrl')
+    else if (action === 'abc-mod-alt') tapAbcMod('alt')
+    else if (action === 'dictate') {
+      setInputMode(inputMode === 'mac-pad' ? 'mac-pad' : 'mac', {startDictation: true})
+    } else if (action === 'lang') {
+      dictationLangIdx = (dictationLangIdx + 1) % DICTATION_LANGS.length
+      ;(keyDeckCtrl as any)?.cycleDictationLanguage?.()
+      renderSlimToolbar()
+    } else if (action === 'host-audio') {
+      if (canControlHostAudio && hostAudio) void syncHostAudio(!hostAudio.playOnHost)
+      else openPopover('audio')
+    } else if (action === 'send') {
+      document.getElementById('files-btn')?.click()
+    } else if (action === 'zoom') {
+      setZoom(zoomScale > 1.05 ? 1.0 : 2.5)
+    } else if (action === 'camera') {
+      toggleCamera()
+    } else if (action === 'mic') {
+      setMacMicLive(!macMicLive)
+    } else if (action === 'mission-control') {
+      void sendDesktopAction('mission-control', hostFocusGen)
+    } else if (action === 'lock') {
+      void sendDesktopAction('lock', hostFocusGen)
+    } else if (action === 'pinned-app') {
+      const bundle = btn?.dataset.bundle
+      if (bundle) void macApps(bundle).catch(() => showCamToast('Could not open app', 2000))
+    } else if (action === 'overflow') {
+      openPopover('overflow')
+    } else if (action === 'quick') {
+      if (machine) openQuick()
+      else void sendDesktopAction('spotlight', hostFocusGen)
+    } else if (action === 'abc') {
+      setInputMode(inputMode === 'abc' ? 'none' : 'abc')
+    } else if (action === 'mac' || action === 'keydeck') {
+      setInputMode(inputMode === 'mac' ? 'none' : 'mac')
+    } else if (action === 'mac-pad') {
+      setInputMode(inputMode === 'mac-pad' ? 'none' : 'mac-pad')
+    } else if (action === 'trackpad') {
+      setInputMode(inputMode === 'trackpad' ? 'none' : 'trackpad')
+    } else if (action === 'touch') {
+      setPointerMode(pointerMode === 'direct-touch' ? 'screen-trackpad' : 'direct-touch')
+    }
+  }
+
+  toolbarEl.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (suppressNextTbClick) {
+      suppressNextTbClick = false
+      return
+    }
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-tb]')
+    if (!btn) return
+    const action = btn.dataset.tb || ''
+    handleToolbarAction(action, btn)
+  })
+
+  // Keep Voxl's zoom transform intact. Fit its entire surface above the measured deck & seam toolbar.
   function fitDeck() {
     const surface = document.getElementById('surface')
     if (!surface) return
-    const deck = holdBarOpen ? keydeckHost : trackpadDeckOpen ? trackpadDeck : null
-    const available = Math.max(1, window.innerHeight - (deck?.offsetHeight || 0))
+    const deck = getActiveDeckEl()
+    const deckH = deck?.offsetHeight || 0
+    const seamToolbarReserve =
+      toolbarStyle === 'slim' && !toolbarTucked && !hotbarCollapsed && toolbarPrefs.edge === 'seam' && deck
+        ? Math.min(toolbarEl.offsetHeight + 10, Math.max(0, window.innerHeight - deckH - 64))
+        : 0
+    const available = Math.max(1, window.innerHeight - deckH - seamToolbarReserve)
     // Voxl maps hardware input through the surface rectangle. Scale that same
     // box, including the video stripes and touch pointer, never just the canvas.
     const fit = deck ? Math.min(1, available / Math.max(1, surface.offsetHeight)) : 1
@@ -2218,27 +4228,44 @@
     const center = (1 - scale) * 50 + '%'
     const y = deck ? `calc(${available / 2 - surface.offsetTop}px - ${scale * 50}%)` : center
     surface.style.translate = deck || scale !== 1 ? `${center} ${y}` : ''
+    positionSlimToolbar()
   }
   if (typeof ResizeObserver !== 'undefined') {
     const observer = new ResizeObserver(fitDeck)
-    for (const el of [keydeckHost, trackpadDeck, document.getElementById('surface')]) if (el) observer.observe(el)
+    for (const el of [keydeckHost, trackpadDeck, toolbarEl, document.getElementById('surface')]) if (el) observer.observe(el)
   }
-  window.addEventListener('resize', fitDeck)
+  window.addEventListener('resize', () => {
+    renderSlimToolbar()
+    fitDeck()
+    const segs = window.viewport?.segments
+    const segCount = Array.isArray(segs) ? segs.length : 1
+    if (segCount !== lastSegmentCount) {
+      lastSegmentCount = segCount
+      triggerFoldVeil(detectPosture())
+    }
+  })
 
   function syncHotbarVisuals() {
     const showNimvo = shouldShowNimvoChrome()
     document.body.classList.toggle('reflex-nimvo-active', showNimvo)
+    document.body.classList.toggle('reflex-toolbar-slim', toolbarStyle === 'slim')
+    document.body.classList.toggle('reflex-toolbar-classic', toolbarStyle === 'classic')
+    document.body.classList.toggle('reflex-toolbar-tucked', toolbarTucked)
     document.body.classList.toggle('reflex-hotbar-collapsed', hotbarCollapsed)
     document.body.classList.toggle('reflex-keydeck-open', holdBarOpen)
     document.body.classList.toggle('reflex-trackpad-deck-open', trackpadDeckOpen)
     document.body.classList.toggle('reflex-posture-clamshell', resolvedPosture === 'clamshell')
 
-    hotbarEl.querySelector('[data-hb="displays"]')?.classList.toggle('on', isFullscreen)
-    hotbarEl.querySelector('[data-hb="layout"]')?.classList.toggle('on', pointerMode === 'trackpad')
-    hotbarEl.querySelector('[data-hb="touch"]')?.classList.toggle('on', pointerMode === 'direct-touch')
-    hotbarEl.querySelector('[data-hb="camera"]')?.classList.toggle('cam-on', camState.active)
-    hotbarEl.querySelector('[data-hb="mic"]')?.classList.toggle('mic-live', macMicLive)
-    hotbarEl.querySelector('[data-hb="keydeck"]')?.classList.toggle('on', holdBarOpen)
+    renderSlimToolbar()
+
+    hotbarEl.querySelector('[data-classic-hb="displays"]')?.classList.toggle('on', isFullscreen)
+    hotbarEl.querySelector('[data-classic-hb="layout"]')?.classList.toggle('on', pointerMode === 'trackpad')
+    hotbarEl.querySelector('[data-classic-hb="touch"]')?.classList.toggle('on', pointerMode === 'direct-touch')
+    hotbarEl.querySelector('[data-classic-hb="camera"]')?.classList.toggle('cam-on', camState.active)
+    hotbarEl.querySelector('[data-classic-hb="mic"]')?.classList.toggle('mic-live', macMicLive)
+    hotbarEl.querySelector('[data-classic-hb="keydeck"]')?.classList.toggle('on', holdBarOpen)
+    hotbarEl.querySelector('[data-classic-hb="mic"]')?.setAttribute('aria-pressed', String(macMicLive))
+    hotbarEl.querySelector('[data-classic-hb="camera"]')?.setAttribute('aria-pressed', String(camState.active))
 
     const beadEl = document.getElementById('rx-hotbar-bead')
     const countEl = document.getElementById('rx-hotbar-bead-count')
@@ -2249,9 +4276,8 @@
       countEl.hidden = agentState.blockedCount <= 0
       countEl.textContent = String(agentState.blockedCount)
     }
-    hotbarEl.querySelector('[data-hb="mic"]')?.setAttribute('aria-pressed', String(macMicLive))
-    hotbarEl.querySelector('[data-hb="camera"]')?.setAttribute('aria-pressed', String(camState.active))
     micBanner.classList.toggle('show', macMicLive)
+    unlockPill.classList.toggle('show', hostLocked)
     fitDeck()
   }
 
@@ -2265,7 +4291,15 @@
     const tp = document.getElementById('tp-btn')
     if (tp && tp.classList.contains('on') !== (mode !== 'direct-touch')) tp.click()
     pointerMode = mode
-    trackpadDeckOpen = mode === 'trackpad'
+    if (mode === 'trackpad') {
+      setInputMode('trackpad')
+      showCamToast('Dedicated trackpad deck', 1800)
+      return
+    }
+    if (trackpadDeckOpen) {
+      trackpadDeckOpen = false
+      if (inputMode === 'trackpad') inputMode = 'none'
+    }
     if (dragLockActive) releaseDragLock()
     syncHotbarVisuals()
     const labels: Record<PointerMode, string> = {
@@ -2276,13 +4310,61 @@
     showCamToast(labels[mode], 1800)
   }
 
+  let foldVeilTimer = 0
+  function triggerFoldVeil(nextPosture?: PostureName, aspect?: number, hingeAngle?: number) {
+    clearTimeout(foldVeilTimer)
+    foldVeil.classList.add('show')
+    foldVeilTimer = window.setTimeout(() => {
+      foldVeil.classList.remove('show')
+      if (nextPosture) setPosture(nextPosture)
+      else setPosture(posturePref)
+      if (typeof aspect === 'number' && Number.isFinite(aspect) && aspect > 0) {
+        window.dispatchEvent(
+          new CustomEvent('reflex:voxl-resize', {detail: {posture: resolvedPosture, aspect, hingeAngle}}),
+        )
+      }
+      window.dispatchEvent(new Event('resize'))
+      fitDeck()
+    }, 250)
+  }
+
+  // Native iOS Posture Bridge (Worker 4 contract)
+  window.addEventListener('reflex:native-posture', (ev) => {
+    const detail = (ev as CustomEvent<{
+      posture?: PostureName
+      aspect?: number
+      hingeAngle?: number
+      transition?: 'folding' | 'settled'
+    }>).detail
+    if (!detail) return
+    if (detail.transition === 'folding') {
+      triggerFoldVeil(detail.posture, detail.aspect, detail.hingeAngle)
+    } else if (detail.transition === 'settled') {
+      clearTimeout(foldVeilTimer)
+      foldVeil.classList.remove('show')
+      if (detail.posture) setPosture(detail.posture)
+      if (typeof detail.aspect === 'number' && Number.isFinite(detail.aspect) && detail.aspect > 0) {
+        window.dispatchEvent(
+          new CustomEvent('reflex:voxl-resize', {
+            detail: {posture: resolvedPosture, aspect: detail.aspect, hingeAngle: detail.hingeAngle},
+          }),
+        )
+      }
+      window.dispatchEvent(new Event('resize'))
+      fitDeck()
+    }
+  })
+
   function setPosture(next: PostureMode) {
     posturePref = next
     const prev = resolvedPosture
     resolvedPosture = detectPosture()
+    if (prev !== resolvedPosture) {
+      loadToolbarPrefsForPosture(resolvedPosture)
+    }
     if (resolvedPosture === 'clamshell') {
       trackpadDeckOpen = false
-      openKeyDeck(false)
+      if (!holdBarOpen) setInputMode('mac')
       keyDeckCtrl?.setVariant('clamshell')
     } else if (resolvedPosture === 'portrait' || resolvedPosture === 'cover') {
       keyDeckCtrl?.setVariant('compact')
@@ -2340,6 +4422,11 @@
       buttons: type === 'pointerdown' || (type === 'pointermove' && dragLockActive) ? 1 : 0,
     }))
   }
+  function dispatchRemoteWheel(deltaX: number, deltaY: number) {
+    const surface = document.getElementById('surface')
+    if (!surface) return
+    surface.dispatchEvent(new WheelEvent('wheel', {deltaX, deltaY, bubbles: true, cancelable: true}))
+  }
 
   function engageDragLock() {
     if (dragLockActive) return
@@ -2348,6 +4435,8 @@
     dragFrame.classList.add('active')
     dragPill.classList.add('show')
     document.getElementById('rx-tp-well')?.classList.add('drag-locked')
+    document.getElementById('rx-mini-pad')?.classList.add('drag-locked')
+    ;(keyDeckCtrl as any)?.getMiniPadElement?.()?.classList?.add('drag-locked')
     try {
       navigator.vibrate?.([12, 18, 12])
     } catch {}
@@ -2361,6 +4450,8 @@
     dragFrame.classList.remove('active')
     dragPill.classList.remove('show')
     document.getElementById('rx-tp-well')?.classList.remove('drag-locked')
+    document.getElementById('rx-mini-pad')?.classList.remove('drag-locked')
+    ;(keyDeckCtrl as any)?.getMiniPadElement?.()?.classList?.remove('drag-locked')
     dispatchRemotePointer('pointerup')
   }
 
@@ -2491,7 +4582,7 @@
     appError = ''
     try {
       const data = await macApps()
-      apps = data.apps
+      apps = Array.isArray(data.apps) ? data.apps : []
       loadedAt = Date.now()
     } catch {
       appError = 'Apps unavailable. Connect to a writable Mac desktop.'
@@ -2531,27 +4622,45 @@
   }
   trackpadDeck.querySelector('[data-tp-action="quick"]').addEventListener('click', openQuick)
 
+  const attachedPads = new WeakSet<HTMLElement>()
   const tpWell = trackpadDeck.querySelector('#rx-tp-well') as HTMLElement
-  const padHalo = trackpadDeck.querySelector('#rx-pad-halo') as HTMLElement
   const attachDragAndTrackpad = (el: HTMLElement, isDedicatedPad: boolean) => {
+    if (attachedPads.has(el)) return
+    attachedPads.add(el)
+    let halo = el.querySelector<HTMLElement>('.rx-pad-halo')
+    if (isDedicatedPad && !halo) {
+      halo = document.createElement('div')
+      halo.className = 'rx-pad-halo'
+      el.appendChild(halo)
+    }
     const padPointers = new Map<number, {x: number; y: number; t: number; startX: number; startY: number}>()
 
     let multiTouch = false
     let pinchSpan = 0
     let pinchReady = false
+    let lastMidX = 0
+    let lastMidY = 0
     el.addEventListener('pointerdown', (e) => {
       if (!isDedicatedPad && (pointerMode === 'direct-touch' || e.pointerType !== 'touch')) return
-      if (isDedicatedPad) el.setPointerCapture?.(e.pointerId)
-      if (!isDedicatedPad && (e.target as HTMLElement)?.closest?.('#rx-hotbar, #rx-keydeck-host, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill')) {
+      if (isDedicatedPad) {
+        e.stopPropagation()
+        el.setPointerCapture?.(e.pointerId)
+      }
+      if (
+        !isDedicatedPad &&
+        (e.target as HTMLElement)?.closest?.(
+          '#rx-toolbar, #rx-tuck-tab, #rx-dock-preview, #rx-unlock-pill, #rx-fold-veil, #rx-mini-pad, #rx-hotbar, #rx-keydeck-host, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill',
+        )
+      ) {
         return
       }
       const now = performance.now()
       padPointers.set(e.pointerId, {x: e.clientX, y: e.clientY, t: now, startX: e.clientX, startY: e.clientY})
-      if (isDedicatedPad && padHalo) {
+      if (isDedicatedPad && halo) {
         const r = el.getBoundingClientRect()
-        padHalo.style.left = `${e.clientX - r.left}px`
-        padHalo.style.top = `${e.clientY - r.top}px`
-        padHalo.classList.add('on')
+        halo.style.left = `${e.clientX - r.left}px`
+        halo.style.top = `${e.clientY - r.top}px`
+        halo.classList.add('on')
       }
       if (isDedicatedPad && e.pointerType === 'touch' && padPointers.size === 1 && !dragLockActive) {
         cancelDragTimer()
@@ -2569,6 +4678,8 @@
           multiTouch = true
           const [a, b] = padPointers.values()
           pinchSpan = padPointers.size === 2 ? Math.hypot(a.x - b.x, a.y - b.y) : 0
+          lastMidX = (a.x + b.x) / 2
+          lastMidY = (a.y + b.y) / 2
         }
       }
     })
@@ -2576,6 +4687,7 @@
     el.addEventListener('pointermove', (e) => {
       const rec = padPointers.get(e.pointerId)
       if (!rec) return
+      if (isDedicatedPad) e.stopPropagation()
       const now = performance.now()
       const rawDx = e.clientX - rec.x
       const rawDy = e.clientY - rec.y
@@ -2584,22 +4696,31 @@
           cancelDragTimer()
         }
       }
-      if (isDedicatedPad && padHalo) {
+      if (isDedicatedPad && halo) {
         const r = el.getBoundingClientRect()
-        padHalo.style.left = `${e.clientX - r.left}px`
-        padHalo.style.top = `${e.clientY - r.top}px`
+        halo.style.left = `${e.clientX - r.left}px`
+        halo.style.top = `${e.clientY - r.top}px`
       }
       const elapsed = now - rec.t
       rec.x = e.clientX
       rec.y = e.clientY
       rec.t = now
       if (multiTouch) {
-        if (pinchSpan >= 80 && padPointers.size === 2) {
+        if (padPointers.size === 2) {
           const [a, b] = padPointers.values()
-          if (pinchSpan - Math.hypot(a.x - b.x, a.y - b.y) >= Math.max(40, pinchSpan * 0.25)) {
+          const curDist = Math.hypot(a.x - b.x, a.y - b.y)
+          if (pinchSpan >= 80 && pinchSpan - curDist >= Math.max(40, pinchSpan * 0.25)) {
             pinchSpan = 0
             pinchReady = true
             void refreshApps()
+          } else if (isDedicatedPad && !pinchReady) {
+            const midX = (a.x + b.x) / 2
+            const midY = (a.y + b.y) / 2
+            const sdx = lastMidX - midX
+            const sdy = lastMidY - midY
+            lastMidX = midX
+            lastMidY = midY
+            if (Math.hypot(sdx, sdy) > 0.5) dispatchRemoteWheel(sdx * 2, sdy * 2)
           }
         }
         return
@@ -2617,8 +4738,9 @@
     const onPadEnd = (e: PointerEvent) => {
       const rec = padPointers.get(e.pointerId)
       padPointers.delete(e.pointerId)
+      if (isDedicatedPad) e.stopPropagation()
       if (dragPressStart && dragPressStart.id === e.pointerId) cancelDragTimer()
-      if (isDedicatedPad && padPointers.size === 0 && padHalo) padHalo.classList.remove('on')
+      if (isDedicatedPad && padPointers.size === 0 && halo) halo.classList.remove('on')
       if (multiTouch) {
         pinchSpan = 0
         if (e.type === 'pointercancel') pinchReady = false
@@ -2701,36 +4823,10 @@
 
   hotbarEl.addEventListener('click', (e) => {
     e.stopPropagation()
-    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-hb]')
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-classic-hb]')
     if (!btn) return
-    const action = btn.dataset.hb
-    if (action === 'back') window.parent.postMessage({type: 'reflex:close-stream'}, location.origin)
-    else if (action === 'settings') openPopover('settings')
-    else if (action === 'displays') openPopover('displays')
-    else if (action === 'layout') openPopover('layout')
-    else if (action === 'agent-bead') {
-      if (peekOpen) closeRemotePopovers()
-      else {
-        void refreshAgentState().then(() => {
-          if (peekOpen) renderPeekSheet(false)
-        })
-        renderPeekSheet(false)
-      }
-    } else if (action === 'send') {
-      document.getElementById('files-btn')?.click()
-    } else if (action === 'touch') {
-      setPointerMode(pointerMode === 'direct-touch' ? 'screen-trackpad' : 'direct-touch')
-    } else if (action === 'quick') {
-      openQuick()
-    } else if (action === 'camera') {
-      toggleCamera()
-    } else if (action === 'mic') {
-      setMacMicLive(!macMicLive)
-    } else if (action === 'dictate') {
-      openKeyDeck(true)
-    } else if (action === 'keydeck') {
-      setHoldBar(!holdBarOpen)
-    }
+    const action = btn.dataset.classicHb || ''
+    handleToolbarAction(action, btn)
   })
 
   let fadeTimer: number
@@ -2747,12 +4843,18 @@
   let dimTimer: number
   function wakeHotbar() {
     hotbarEl.classList.remove('rx-idle')
+    toolbarEl.classList.remove('rx-idle')
     window.clearTimeout(dimTimer)
-    dimTimer = window.setTimeout(() => hotbarEl.classList.add('rx-idle'), 3000)
+    dimTimer = window.setTimeout(() => {
+      hotbarEl.classList.add('rx-idle')
+      toolbarEl.classList.add('rx-idle')
+    }, 3000)
   }
   hotbarEl.addEventListener('pointerdown', wakeHotbar)
   hotbarEl.addEventListener('pointermove', wakeHotbar)
   hotbarEl.addEventListener('focusin', wakeHotbar)
+  toolbarEl.addEventListener('pointermove', wakeHotbar)
+  toolbarEl.addEventListener('focusin', wakeHotbar)
   wakeHotbar()
 
   function bindGrabber(handle: HTMLElement, collapse: boolean) {
@@ -2816,12 +4918,46 @@
     })
   }
 
-  function mountKeyDeckNow(startDictationAfter: boolean) {
+  function syncMiniPadSurface(enabled: boolean) {
+    const ctrlAny = keyDeckCtrl as any
+    ctrlAny?.setMiniPad?.(enabled)
+    const existingFallback = keydeckHost.querySelector<HTMLElement>('#rx-mini-pad')
+    if (!enabled) {
+      existingFallback?.remove()
+      return
+    }
+    const nativePad = ctrlAny?.getMiniPadElement?.() as HTMLElement | null | undefined
+    if (nativePad) {
+      existingFallback?.remove()
+      attachDragAndTrackpad(nativePad, true)
+      return
+    }
+    // Pre-merge height-invariant centered Mini-Trackpad inside .rkbd-well so total deck height never jumps!
+    const well = keydeckHost.querySelector<HTMLElement>('.rkbd-well') || keydeckHost.querySelector<HTMLElement>('.rkbd')
+    if (!well) return
+    let padEl = existingFallback
+    if (!padEl) {
+      padEl = document.createElement('div')
+      padEl.id = 'rx-mini-pad'
+      padEl.className = 'rx-mini-pad'
+      padEl.setAttribute('aria-label', 'Mini Trackpad')
+      padEl.innerHTML = `<span class="rx-mini-pad-hint">Mini Pad</span><div class="rx-pad-halo"></div>`
+      well.appendChild(padEl)
+    }
+    attachDragAndTrackpad(padEl, true)
+  }
+
+  function mountKeyDeckNow(startDictationAfter: boolean, withMiniPad: boolean) {
     if (!window.ReflexKeyboard?.create) return
     if (!keyDeckCtrl) {
       const wantVariant = resolvedPosture === 'portrait' || resolvedPosture === 'cover' ? 'compact' : 'clamshell'
       keyDeckCtrl = window.ReflexKeyboard.create(keydeckInner, {
         outputMode: 'desktop',
+        externalToolbar: toolbarStyle === 'slim',
+        miniPad: withMiniPad,
+        liveMirror,
+        targetLabel: hostFrontAppName || hostFrontBundleId || '',
+        frontmostApp: hostFrontBundleId || '',
         onDesktopText: (text: string) => {
           document.getElementById('kbd')?.dispatchEvent(new CompositionEvent('compositionend', {data: text, bubbles: true}))
         },
@@ -2846,43 +4982,123 @@
           surface.dispatchEvent(ke)
         },
         onMediaAction: (act: string) => {
-          showCamToast(`Mac ${act.replace('media-', '').replace('-', ' ')}`, 1400)
+          void sendDesktopAction(act, hostFocusGen)
         },
+        onCommandGridChange: (open: boolean) => {
+          commandGridOpen = Boolean(open)
+          renderSlimToolbar()
+        },
+        onDictationStateChange: (active: boolean) => {
+          dictatingActive = Boolean(active)
+          renderSlimToolbar()
+        },
+        onValidateFocus: () => pollDesktopContext(),
         onMacMicToggle: (active: boolean) => setMacMicLive(active),
-        onToggleTrackpad: () => {
-          setHoldBar(false)
-          setPointerMode('trackpad')
-        },
-        onDismiss: () => setHoldBar(false),
+        onToggleTrackpad: () => setInputMode('trackpad'),
+        onDismiss: () => setInputMode('none'),
       })
       keyDeckCtrl.setMacMicActive(macMicLive)
+      const ctrlAny = keyDeckCtrl as any
+      ctrlAny?.setFrontmostApp?.(hostFrontBundleId || '', hostFocusGen)
+      ctrlAny?.setLocked?.(hostLocked)
     }
-    if (startDictationAfter) keyDeckCtrl.startDictation()
+    syncMiniPadSurface(withMiniPad)
+    if (startDictationAfter) {
+      dictatingActive = true
+      keyDeckCtrl.startDictation()
+      renderSlimToolbar()
+    }
+    fitDeck()
   }
 
-  function openKeyDeck(startDictationAfter = false) {
-    if (window.reflexHardwareKeyboard) {
-      showCamToast(startDictationAfter ? 'Disconnect the hardware keyboard to use KeyDeck dictation' : 'Hardware keyboard connected')
+  function setInputMode(next: InputMode, opts?: {startDictation?: boolean}) {
+    if ((next === 'mac' || next === 'mac-pad') && window.reflexHardwareKeyboard) {
+      showCamToast(
+        opts?.startDictation
+          ? 'Disconnect the hardware keyboard to use KeyDeck dictation'
+          : 'Hardware keyboard connected',
+      )
       focusVoxlInput()
       return
     }
+    if (next === 'abc' && window.reflexHardwareKeyboard) {
+      showCamToast('Hardware keyboard connected')
+      return
+    }
     closeRemotePopovers()
+    const leavingKeyDeck = (inputMode === 'mac' || inputMode === 'mac-pad') && next !== 'mac' && next !== 'mac-pad'
+    if (leavingKeyDeck || next === 'abc' || next === 'none') {
+      releaseAllHeld()
+      releaseAbcMods()
+      ;(keyDeckCtrl as any)?.releaseAllModifiers?.()
+      keyDeckCtrl?.resetModifiers?.()
+    }
+    if (leavingKeyDeck) {
+      keyDeckCtrl?.cancelDictation?.()
+      dictatingActive = false
+      commandGridOpen = false
+      ;(keyDeckCtrl as any)?.setCommandGridOpen?.(false)
+      syncMiniPadSurface(false)
+    }
+    if (inputMode === 'abc' && next !== 'abc') {
+      setTouchSoftKeyboard(false, false)
+    }
+
+    inputMode = next
+
+    if (next === 'none') {
+      holdBarOpen = false
+      trackpadDeckOpen = false
+      if (pointerMode === 'trackpad') pointerMode = 'screen-trackpad'
+      if (dragLockActive) releaseDragLock()
+      if (toolEls.holdBtn) toolEls.holdBtn.classList.toggle('on', false)
+      syncPostureTools()
+      if (inIframe) window.parent.postMessage({type: 'reflex:holdbar', open: false}, location.origin)
+      return
+    }
+
+    if (next === 'abc') {
+      holdBarOpen = false
+      trackpadDeckOpen = false
+      if (pointerMode === 'trackpad') pointerMode = 'screen-trackpad'
+      if (dragLockActive) releaseDragLock()
+      if (toolEls.holdBtn) toolEls.holdBtn.classList.toggle('on', false)
+      setTouchSoftKeyboard(true, true)
+      syncHotbarVisuals()
+      return
+    }
+
+    if (next === 'trackpad') {
+      holdBarOpen = false
+      trackpadDeckOpen = true
+      pointerMode = 'trackpad'
+      setTouchSoftKeyboard(false, false)
+      const tp = document.getElementById('tp-btn')
+      if (tp && !tp.classList.contains('on')) tp.click()
+      if (dragLockActive) releaseDragLock()
+      if (toolEls.holdBtn) toolEls.holdBtn.classList.toggle('on', false)
+      syncHotbarVisuals()
+      return
+    }
+
+    // next === 'mac' || next === 'mac-pad'
+    const withMiniPad = next === 'mac-pad'
     holdBarOpen = true
     pendingTextTapUntil = 0
-    setTouchSoftKeyboard(false)
+    setTouchSoftKeyboard(false, false)
     if (pointerMode === 'trackpad') pointerMode = 'screen-trackpad'
     if (dragLockActive) releaseDragLock()
     trackpadDeckOpen = false
     syncHotbarVisuals()
     if (toolEls.holdBtn) toolEls.holdBtn.classList.toggle('on', true)
     if (window.ReflexKeyboard?.create) {
-      mountKeyDeckNow(startDictationAfter)
+      mountKeyDeckNow(Boolean(opts?.startDictation), withMiniPad)
     } else {
       void ensureKeyboardScript().then((ok) => {
         if (!holdBarOpen) return
-        if (ok) mountKeyDeckNow(startDictationAfter)
+        if (ok) mountKeyDeckNow(Boolean(opts?.startDictation), inputMode === 'mac-pad')
         else {
-          setHoldBar(false)
+          setInputMode('none')
           showCamToast('Unable to load the keyboard. Try again.')
         }
       })
@@ -2892,24 +5108,27 @@
     }
   }
 
+  function openKeyDeck(startDictationAfter = false, withMiniPad = false) {
+    setInputMode(withMiniPad ? 'mac-pad' : 'mac', {startDictation: startDictationAfter})
+  }
+
   window.addEventListener('blur', () => {
     releaseAllHeld()
+    releaseAbcMods()
     if (dragLockActive) releaseDragLock()
   })
 
   function setHoldBar(open) {
     if (open) {
-      openKeyDeck(false)
+      setInputMode('mac')
       return
     }
-    holdBarOpen = false
-    keyDeckCtrl?.cancelDictation()
-    releaseAllHeld()
-    keyDeckCtrl?.resetModifiers()
-    syncPostureTools()
-    if (toolEls.holdBtn) toolEls.holdBtn.classList.toggle('on', false)
-    if (inIframe) {
-      window.parent.postMessage({type: 'reflex:holdbar', open: false}, location.origin)
+    if (inputMode === 'mac' || inputMode === 'mac-pad') {
+      setInputMode('none')
+    } else {
+      holdBarOpen = false
+      syncPostureTools()
+      if (toolEls.holdBtn) toolEls.holdBtn.classList.toggle('on', false)
     }
   }
 
@@ -2917,17 +5136,28 @@
     window.reflexStreamBack = () => {
       if (quick.open) quick.close()
       else if (activePopover || peekOpen) closeRemotePopovers()
-      else if (holdBarOpen) setHoldBar(false)
-      else if (trackpadDeckOpen) setPointerMode('screen-trackpad')
+      else if (inputMode !== 'none') setInputMode('none')
       else if (document.fullscreenElement) void document.exitFullscreen()
       else return false
       return true
     }
   }
 
+  // Trigger an initial desktop context poll once DOM is ready
+  setTimeout(() => void pollDesktopContext(), 120)
+
   window.__reflexOverlayApi = {
     setPosture,
     setPointerMode,
+    setInputMode,
+    setToolbarStyle,
+    setToolbarDock,
+    setToolbarTucked,
+    setToolbarMaxSlots,
+    setToolbarOrder,
+    togglePinnedBundle,
+    pollDesktopContext,
+    sendDesktopAction,
     setZoom,
     setHotbarCollapsed,
     openKeyDeck,
@@ -2938,7 +5168,10 @@
     setMacMicLive,
     toggleCamera,
     openQuick,
-    spotlight: () => sendKeyTap(' ', 'Space', {meta: true}),
+    spotlight: () => {
+      if (hasDirectDesktopControls || machine) void sendDesktopAction('spotlight', hostFocusGen)
+      else sendKeyTap(' ', 'Space', {meta: true})
+    },
     openPopover,
     openPeek: (askFocus = false) => renderPeekSheet(askFocus),
     closePopovers: closeRemotePopovers,
@@ -2950,12 +5183,25 @@
       return {
         posture: resolvedPosture,
         pointerMode,
+        inputMode,
+        toolbarStyle,
+        toolbarEdge: toolbarPrefs.edge,
+        toolbarTucked,
+        toolbarMaxSlots: toolbarPrefs.maxSlots,
         hotbarCollapsed,
         keyDeckOpen: holdBarOpen,
         trackpadDeckOpen,
         zoomScale,
         dragLockActive,
         macMicLive,
+        dictatingActive,
+        commandGridOpen,
+        abcMods: {...abcMods},
+        hostLocked,
+        hostFrontBundleId,
+        hostFrontAppName,
+        hostContextSupported,
+        hostFocusGen,
         agentState,
       }
     },
@@ -4044,7 +6290,7 @@
     if (!target) return false
     if (
       target.closest?.(
-        '#tools, #rx-hotbar, #rx-hotbar-pill, #rx-keydeck-host, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill, #rx-mic-banner, #files, #display-menu',
+        '#tools, #rx-toolbar, #rx-tuck-tab, #rx-dock-preview, #rx-unlock-pill, #rx-fold-veil, #rx-mini-pad, #rx-hotbar, #rx-hotbar-pill, #rx-keydeck-host, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill, #rx-mic-banner, #files, #display-menu',
       )
     )
       return false
@@ -4221,7 +6467,11 @@
     }
     syncToolsClearance()
     syncTopBarState()
-    resolvedPosture = detectPosture()
+    const nextPosture = detectPosture()
+    if (nextPosture !== resolvedPosture) {
+      resolvedPosture = nextPosture
+      loadToolbarPrefsForPosture(resolvedPosture)
+    }
     syncHotbarVisuals()
   }
   fineMq.addEventListener?.('change', () => syncPostureTools())
@@ -4277,7 +6527,7 @@
     lastPhysicalKeyAt = 0
     pendingTextTapUntil = 0
     if (connected) {
-      if (holdBarOpen) setHoldBar(false)
+      if (holdBarOpen || inputMode === 'abc') setInputMode('none')
       setTouchSoftKeyboard(false)
     }
   }

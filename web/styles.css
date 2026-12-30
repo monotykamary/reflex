@@ -7317,3 +7317,88 @@ html[data-reflex-host="palette"] #root { display: none; }
 .pal-foot span { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pal-foot button { min-height: 42px; color: var(--ink); font-size: 13px; font-weight: 600; }
 @media (max-height: 500px) { #paletteOverlay { padding-block: 8px; } }
+
+/* ---------- Meniscus × Nimvo 1.14 Shared Overlay, Command Grid & Mini-Pad Tokens ---------- */
+:root {
+  --nimvo-rail-glass: rgba(24, 27, 36, 0.72);
+  --nimvo-rail-rim: rgba(255, 255, 255, 0.18);
+  --nimvo-rail-rim-top: rgba(255, 255, 255, 0.28);
+  --nimvo-spring: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --nimvo-fold-veil: rgba(12, 15, 22, 0.94);
+  --nimvo-hinge-px: 14px;
+}
+
+.rkbd-command-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+  padding: 6px;
+  border-radius: 13px;
+  background: var(--deck-well);
+  border: 0.75px solid var(--deck-well-rim);
+  max-height: 210px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.rkbd-command-tile {
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 0.75px solid var(--key-rim);
+  background: var(--key-bg);
+  color: var(--key-ink);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms var(--out), transform 110ms var(--out);
+}
+
+.rkbd-command-tile:hover,
+.rkbd-command-tile:active {
+  background: color-mix(in srgb, var(--key-ink) 14%, transparent);
+}
+
+.rkbd-command-tile:active {
+  transform: scale(0.97);
+}
+
+.rkbd-command-tile b {
+  font: 600 12.5px/1.15 var(--rounded);
+  color: var(--key-ink);
+}
+
+.rkbd-command-tile kbd {
+  font: 600 10.5px/1 var(--mono);
+  color: var(--key-ink-sub);
+}
+
+.rkbd-mini-pad,
+.rx-mini-pad {
+  position: relative;
+  border-radius: 12px;
+  background: rgba(30, 34, 44, 0.86);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 1px 8px rgba(0, 0, 0, 0.34);
+  touch-action: none;
+  overflow: hidden;
+}
+
+.rkbd-mini-pad.drag-locked,
+.rx-mini-pad.drag-locked {
+  border-color: rgba(92, 160, 255, 0.88);
+  box-shadow: inset 0 0 20px rgba(59, 130, 246, 0.28), 0 0 12px rgba(59, 130, 246, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rkbd-command-tile {
+    transition: none !important;
+  }
+  .rkbd-command-tile:active {
+    transform: none !important;
+  }
+}
