@@ -2161,6 +2161,9 @@ fn classify_gh(args: &[String], out: &mut Analysis) {
         ) => {
             out.promote(EffectTier::AutonomousDev);
         }
+        (Some("run"), Some("rerun" | "watch" | "download")) => {
+            out.promote(EffectTier::AutonomousDev);
+        }
         (Some("release"), Some("download" | "upload" | "create" | "edit")) => {
             out.promote(EffectTier::AutonomousDev);
         }
@@ -2781,6 +2784,9 @@ mod tests {
         // Regression tests: piped inline python3 -c, read-only urllib download, and PROMPT=$(cat <<'EOF')
         for cmd in [
             "HOME=/Users/dev reflex amp run threads export T-123 </dev/null 2>&1 | python3 -c \"import sys, json; print(json.load(sys.stdin)['id'])\"",
+            "gh run rerun 52696840139 --failed --repo katalon-studio/ai-platform-private",
+            "gh run watch 52696840139 --repo katalon-studio/ai-platform-private",
+            "gh run download 52696840139 --repo katalon-studio/ai-platform-private",
             "OUT=/Users/dev/project/handoffs/v5\nmkdir -p \"$OUT\"\nHOME=/Users/dev reflex amp run threads export T-123 </dev/null 2>&1 | python3 -c \"\nimport sys, json, re, urllib.request, os\nd = json.load(sys.stdin)\nurllib.request.urlretrieve('https://example.com/a.png', os.path.join(os.path.expanduser('/tmp'), 'a.png'))\n\"",
             "PROMPT=$(cat <<'EOF'\nYou are working on PR #5270 (`git fetch origin feat/foo`).\nEOF\n)\nHOME=/Users/dev reflex amp run --visibility private --title \"PR check\" -ox \"$PROMPT\"",
         ] {
