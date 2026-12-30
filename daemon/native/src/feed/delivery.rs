@@ -191,7 +191,10 @@ impl Feed {
             return Ok((live, false));
         }
         if let Some((pane, _, owner)) = booting {
-            ensure!(State::compatible(owner, p), AwaitOwner);
+            ensure!(
+                State::compatible(owner, p) || (!session.is_empty() && State::same_kind(owner, p)),
+                AwaitOwner
+            );
             return Ok((pane.clone(), false));
         }
         drop(st);
@@ -553,6 +556,26 @@ mod tests {
         live["session"] = json!("abc");
         assert_eq!(Feed::resume_owner(&[live], &post, true, false)?, "air/t1");
         assert!(Feed::resume_owner(&[], &post, true, false)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn live_session_with_drifted_profile_label_is_reused_not_relaunched() -> Result<()> {
+        let post = json!({"authorPane":"mini2/t6g","machine":"mini2","authorKind":"agy","authorProfile":"mono","authorSession":"4220970b-4d4e-4a5a-a2bb-66de1cedf7fa","cwd":"/repo"});
+        let drifted = json!({"pane":"mini2/t6g","kind":"agy","profile":"linkme","session":"4220970b-4d4e-4a5a-a2bb-66de1cedf7fa","cwd":"/repo"});
+        assert_eq!(
+            Feed::resume_owner(&[drifted.clone()], &post, true, false)?,
+            "mini2/t6g"
+        );
+        // Exact profile match still wins over a drifted label when both exist.
+        let exact = json!({"pane":"mini2/t6z","kind":"agy","profile":"mono","session":"4220970b-4d4e-4a5a-a2bb-66de1cedf7fa","cwd":"/repo"});
+        assert_eq!(
+            Feed::resume_owner(&[drifted, exact], &post, true, false)?,
+            "mini2/t6z"
+        );
+        // A different harness kind never aliases the session.
+        let other_kind = json!({"pane":"mini2/t6g","kind":"codex","profile":"linkme","session":"4220970b-4d4e-4a5a-a2bb-66de1cedf7fa","cwd":"/repo"});
+        assert!(Feed::resume_owner(&[other_kind], &post, true, false)?.is_empty());
         Ok(())
     }
 

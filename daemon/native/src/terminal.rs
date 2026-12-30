@@ -986,9 +986,9 @@ pub(crate) fn launch_params(b: &Value, resume: bool) -> Result<Value> {
         &shell
     };
     let mut argv:Vec<String>=if machine.is_empty(){
- vec![shell,"-lic",r#""$@"; exec "$0" -li"#,shell]
+ vec![shell,"-lic",r#""$@"; rc=$?; [ "$rc" -eq 75 ] && exit 75; exec "$0" -li"#,shell]
  }else{
- vec!["sh","-c",r#"s="${SHELL:-/bin/sh}"; case "${s##*/}" in fish|nu) s=/bin/sh;; esac; exec "$s" -lic '"$@"; exec "$0" -li' "$s" "$@""#,"sh"]
+ vec!["sh","-c",r#"s="${SHELL:-/bin/sh}"; case "${s##*/}" in fish|nu) s=/bin/sh;; esac; exec "$s" -lic '"$@"; rc=$?; [ "$rc" -eq 75 ] && exit 75; exec "$0" -li' "$s" "$@""#,"sh"]
  }.into_iter().map(str::to_owned).collect();
     if kind == "amp" {
         argv.extend(["reflex".into(), "profile".into(), "run".into(), alias])
@@ -1061,7 +1061,10 @@ async fn launch(core: &str, b: &Value, resume: bool) -> Result<Value> {
         }
         if !key.is_empty() && !profile.is_empty() && !home.is_empty() {
             params["env"][key] = json!(format!("{root}/{k}/{profile}/{k}"));
-            params["env"]["REFLEX_HARNESS_PROFILE"] = json!(format!("{k}[{profile}]"))
+            params["env"]["REFLEX_HARNESS_PROFILE"] = json!(format!("{k}[{profile}]"));
+            if text(&params["labels"], "reflex.profile").is_empty() {
+                params["labels"]["reflex.profile"] = json!(profile);
+            }
         }
     }
     wake(core, text(&params, "on"), None).await;

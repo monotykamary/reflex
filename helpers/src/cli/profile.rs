@@ -31,12 +31,19 @@ struct Profile {
     name: String,
     path: PathBuf,
 }
+const RESUME_CONFLICT_EXIT: i32 = 75;
+
+enum ClaimError {
+    Busy(anyhow::Error),
+    Other(anyhow::Error),
+}
+
 // Independent daemons can both observe a vacant sandbox. Take the final
 // claim on the execution host. The OS releases it on exit, even after a crash.
-fn claim_resume(dir: &Path, harness: &str, session: &str) -> Result<fs::File> {
+fn claim_resume(dir: &Path, harness: &str, session: &str) -> std::result::Result<fs::File, ClaimError> {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::OpenOptionsExt;
-    mkdir(dir)?;
+    mkdir(dir).map_err(ClaimError::Other)?;
     let key = Sha256::digest(format!("{harness}/{}", crate::identity::id(session)));
     let fd = fs::OpenOptions::new()
         .create(true)
@@ -45,23 +52,46 @@ fn claim_resume(dir: &Path, harness: &str, session: &str) -> Result<fs::File> {
         .write(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(dir.join(format!("{key:x}")))?;
+        .open(dir.join(format!("{key:x}")))
+        .map_err(|e| ClaimError::Other(e.into()))?;
     fd.try_lock()
-        .context("session already resuming or active on this machine")?;
+        .context("session already resuming or active on this machine")
+        .map_err(ClaimError::Busy)?;
     Ok(fd)
+}
+
+fn should_label_pane(label_pane: bool, existing_profile: &str, terminal_id: &str) -> bool {
+    label_pane && existing_profile.is_empty() && !terminal_id.is_empty()
 }
 
 #[test]
 fn concurrent_resumes_share_a_host_claim() -> Result<()> {
     let d = tempfile::tempdir()?;
-    let first = claim_resume(d.path(), "amp", "T-abc")?;
-    assert!(claim_resume(d.path(), "amp", "T-abc").is_err());
+    let first = claim_resume(d.path(), "amp", "T-abc").ok().unwrap();
+    assert!(matches!(
+        claim_resume(d.path(), "amp", "T-abc"),
+        Err(ClaimError::Busy(_))
+    ));
     assert!(claim_resume(d.path(), "amp", "T-def").is_ok());
     drop(first);
     assert!(claim_resume(d.path(), "amp", "T-abc").is_ok());
-    let _pi = claim_resume(d.path(), "pi", "time_abc.jsonl")?;
-    assert!(claim_resume(d.path(), "pi", "abc").is_err());
+    let _pi = claim_resume(d.path(), "pi", "time_abc.jsonl").ok().unwrap();
+    assert!(matches!(
+        claim_resume(d.path(), "pi", "abc"),
+        Err(ClaimError::Busy(_))
+    ));
     Ok(())
+}
+
+#[test]
+fn nested_or_non_launch_profile_does_not_relabel_pane() {
+    assert!(should_label_pane(true, "", "t6g"));
+    // Nested harness invocation (e.g. `reflex amp run` inside `agy[mono]`) must not clobber pane label.
+    assert!(!should_label_pane(true, "agy[mono]", "t6g"));
+    assert!(!should_label_pane(true, "agy[]", "t6g"));
+    // Transient `profile exec` / `profile login` must not clobber pane label.
+    assert!(!should_label_pane(false, "", "t6g"));
+    assert!(!should_label_pane(true, "", ""));
 }
 
 impl Profile {
@@ -98,10 +128,13 @@ impl Profile {
     fn label(&self) -> String {
         format!("{}[{}]", self.harness, self.name)
     }
-    fn exec(&self, cmd: &mut Command) -> Result<()> {
+    fn exec(&self, cmd: &mut Command, label_pane: bool) -> Result<()> {
         self.prepare(cmd)?;
         let id = var("HC_TERMINAL_ID");
-        if !id.is_empty() && io::stdin().is_terminal() && io::stdout().is_terminal() {
+        if should_label_pane(label_pane, &var("REFLEX_HARNESS_PROFILE"), &id)
+            && io::stdin().is_terminal()
+            && io::stdout().is_terminal()
+        {
             let _ = Command::new("hc")
                 .arg("label")
                 .arg(id)
@@ -114,7 +147,15 @@ impl Profile {
         let session = var("REFLEX_RESUME_ID");
         if !session.is_empty() {
             use std::os::unix::process::ExitStatusExt;
-            let _claim = claim_resume(&home().join(".reflex/resume"), &self.harness, &session)?;
+            let _claim = match claim_resume(&home().join(".reflex/resume"), &self.harness, &session)
+            {
+                Ok(claim) => claim,
+                Err(ClaimError::Busy(err)) => {
+                    eprintln!("reflex: {err:#}");
+                    std::process::exit(RESUME_CONFLICT_EXIT);
+                }
+                Err(ClaimError::Other(err)) => return Err(err),
+            };
             let status = cmd.env_remove("REFLEX_RESUME_ID").status()?;
             std::process::exit(
                 status
@@ -144,7 +185,7 @@ impl Profile {
                 cmd.arg("login");
             }
         }
-        self.exec(&mut cmd)
+        self.exec(&mut cmd, false)
     }
     fn launch(&self, args: &[String]) -> Result<()> {
         let mut cmd = Command::new(&self.harness);
@@ -171,7 +212,7 @@ impl Profile {
             cmd = Command::new(helper());
             cmd.args(["amp", "run"]);
         }
-        self.exec(cmd.args(args))
+        self.exec(cmd.args(args), true)
     }
 }
 
@@ -269,7 +310,7 @@ fn profile(args: &[String]) -> Result<()> {
         ("relogin", [key]) => relogin(key),
         ("login", [spec, rest @ ..]) => Profile::parse(spec)?.login(rest),
         ("exec", [spec, exe, rest @ ..]) => {
-            Profile::parse(spec)?.exec(Command::new(exe).args(rest))
+            Profile::parse(spec)?.exec(Command::new(exe).args(rest), false)
         }
         ("run", [spec, rest @ ..]) => launch(spec, rest),
         ("default", [spec]) => {

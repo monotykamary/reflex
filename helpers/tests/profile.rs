@@ -179,3 +179,52 @@ fn remote_gate_arguments_and_keys_staging() {
         fs::read(h.join("reflex-keys")).unwrap()
     );
 }
+
+#[test]
+fn resume_conflict_exits_with_tempfail_code() {
+    let f = Fixture::new();
+    let h = f.home();
+    let ready = h.join("ready");
+    executable(
+        &h.join("bin/codex"),
+        &format!(
+            "touch '{}' && sleep 3",
+            ready.display()
+        ),
+    );
+    let mut first = Command::new(env!("CARGO_BIN_EXE_reflex-helper"))
+        .args(["cli", "profile", "run", "codex[]"])
+        .current_dir(h)
+        .env_clear()
+        .env("HOME", h)
+        .env("REFLEX_SCRIPTS", h.join("scripts"))
+        .env("PATH", format!("{}/bin:/usr/bin:/bin:/usr/sbin:/sbin", h.display()))
+        .env("REFLEX_RESUME_ID", "4220970b-4d4e-4a5a-a2bb-66de1cedf7fa")
+        .spawn()
+        .unwrap();
+    for _ in 0..50 {
+        if ready.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(ready.exists(), "first resume holder did not start");
+    let second = Command::new(env!("CARGO_BIN_EXE_reflex-helper"))
+        .args(["cli", "profile", "run", "codex[]"])
+        .current_dir(h)
+        .env_clear()
+        .env("HOME", h)
+        .env("REFLEX_SCRIPTS", h.join("scripts"))
+        .env("PATH", format!("{}/bin:/usr/bin:/bin:/usr/sbin:/sbin", h.display()))
+        .env("REFLEX_RESUME_ID", "4220970b-4d4e-4a5a-a2bb-66de1cedf7fa")
+        .output()
+        .unwrap();
+    let _ = first.kill();
+    let _ = first.wait();
+    assert_eq!(second.status.code(), Some(75), "{second:?}");
+    let stderr = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        stderr.contains("session already resuming or active on this machine"),
+        "{stderr}"
+    );
+}

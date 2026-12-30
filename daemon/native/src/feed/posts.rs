@@ -187,30 +187,49 @@ impl State {
     pub(super) fn target(&self, p: &Value) -> String {
         Self::target_in(&self.agents, p)
     }
+    pub(super) fn same_kind(a: &Value, p: &Value) -> bool {
+        matches!(s(p, "authorKind"), "" | "agent")
+            || s(a, "kind").is_empty()
+            || p["authorKind"] == a["kind"]
+    }
     pub(super) fn compatible(a: &Value, p: &Value) -> bool {
         let x = crate::identity::profile(s(p, "authorProfile"));
         let y = crate::identity::profile(s(a, "profile"));
-        (x.is_empty() || y.is_empty() || x == y)
-            && (matches!(s(p, "authorKind"), "" | "agent")
-                || s(a, "kind").is_empty()
-                || p["authorKind"] == a["kind"])
+        (x.is_empty() || y.is_empty() || x == y) && Self::same_kind(a, p)
     }
     pub(super) fn target_in(agents: &[Value], p: &Value) -> String {
         let session = s(p, "authorSession");
+        if session.is_empty() {
+            return agents
+                .iter()
+                .find(|a| {
+                    machine(s(a, "pane")) == s(p, "machine")
+                        && a["pane"] == p["authorPane"]
+                        && Self::compatible(a, p)
+                        && (s(p, "cwd").is_empty()
+                            || p["cwd"] == a["cwd"]
+                            || (!s(p, "authorPaneCwd").is_empty()
+                                && p["authorPaneCwd"] == a["cwd"]))
+                })
+                .map(|a| s(a, "pane").into())
+                .unwrap_or_default();
+        }
+        // Prefer an exact compatible (kind + profile) match; fall back to any live
+        // pane on the same machine holding the same harness session ID so a drifted
+        // profile label never triggers a duplicate resume (which fails claim_resume).
         agents
             .iter()
             .find(|a| {
                 machine(s(a, "pane")) == s(p, "machine")
-                    && if session.is_empty() {
-                        a["pane"] == p["authorPane"]
-                            && Self::compatible(a, p)
-                            && (s(p, "cwd").is_empty()
-                                || p["cwd"] == a["cwd"]
-                                || (!s(p, "authorPaneCwd").is_empty()
-                                    && p["authorPaneCwd"] == a["cwd"]))
-                    } else {
-                        crate::identity::same(s(a, "session"), session) && Self::compatible(a, p)
-                    }
+                    && crate::identity::same(s(a, "session"), session)
+                    && Self::compatible(a, p)
+            })
+            .or_else(|| {
+                agents.iter().find(|a| {
+                    machine(s(a, "pane")) == s(p, "machine")
+                        && crate::identity::same(s(a, "session"), session)
+                        && Self::same_kind(a, p)
+                })
             })
             .map(|a| s(a, "pane").into())
             .unwrap_or_default()
