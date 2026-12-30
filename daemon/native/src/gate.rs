@@ -299,7 +299,7 @@ impl Gate {
                 remote_reviews: HashMap::new(),
                 checking: HashSet::new(),
             })),
-            slots: Arc::new(Semaphore::new(8)),
+            slots: Arc::new(Semaphore::new(16)),
         });
         remote::start(Arc::downgrade(&gate));
         let weak = Arc::downgrade(&gate);

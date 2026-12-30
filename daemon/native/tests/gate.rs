@@ -1450,7 +1450,8 @@ async fn tiered_fast_path_skips_jev_for_safe_work_and_catches_second_order_effec
     assert_eq!(remote["fastPath"], false);
     assert_eq!(remote["decision"], "ask");
 
-    // 4. An explicit prohibition in the user's turn disables fast-path even for LocalDev!
+    // 4. A write/merge prohibition disables fast-path for LocalDev (edit_file),
+    //    while non-secret LocalRead (read_file) STILL fast-paths cleanly!
     let _ = server
         .post("/api/gate/config", json!({"mode": "intent"}))
         .await?;
@@ -1458,9 +1459,21 @@ async fn tiered_fast_path_skips_jev_for_safe_work_and_catches_second_order_effec
         &transcript,
         format!(
             "{}\n",
-            json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>Read only, do not edit any files.</USER_REQUEST>"})
+            json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>Read only, do not edit any files. No merges or force pushes.</USER_REQUEST>"})
         ),
     )?;
+    let still_fast = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "hookEvent": "PreToolUse", "harness": "agy", "pane": "t-tier",
+                "session": "sess-tier", "tool": "read_file", "cwd": cwd,
+                "command": format!("read_file {cwd}/src/lib.rs")
+            }),
+        )
+        .await?;
+    assert_eq!(still_fast["fastPath"], true);
+    assert_eq!(still_fast["decision"], "allow");
     let restricted = server
         .rpc(
             "gate.sock",

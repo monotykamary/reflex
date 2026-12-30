@@ -152,6 +152,29 @@ pub(super) fn has_potential_prohibition(messages: &[String], rules: &[String]) -
     messages.iter().any(|m| PROHIBITION_RE.is_match(m))
 }
 
+/// Narrower restriction check for provably non-secret `EffectTier::LocalRead`
+/// operations (`read_file`, `rg`, `ls`, `ovnfs grep`, `git status`): a prompt
+/// saying "no merges, no force pushes, read only, do not edit files" cannot be
+/// violated by reading ordinary source files, whereas an explicit restriction
+/// against reading/inspecting/accessing files (or any custom Permission Guard
+/// rule) still routes through Jev.
+pub(super) fn has_read_prohibition(messages: &[String], rules: &[String]) -> bool {
+    if !rules.is_empty() {
+        return true;
+    }
+    static READ_PROHIBITION_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:",
+            r"forbid\w*|prohibit\w*",
+            r"|(?:don'?t|do\s+not|never|no|without|avoid|stop)\s+(?:[a-z0-9_'-]+\s+){0,3}",
+            r"(?:read\w*|inspect\w*|open\w*|view\w*|access\w*|cat\b|look\w*)",
+            r")\b"
+        ))
+        .unwrap()
+    });
+    messages.iter().any(|m| READ_PROHIBITION_RE.is_match(m))
+}
+
 // ---------------------------------------------------------------------------
 // Shell lexer & structured command extraction
 // ---------------------------------------------------------------------------
@@ -2596,6 +2619,18 @@ mod tests {
         assert!(has_potential_prohibition(
             &["Fix the parser.".into()],
             &["never deploy to prod".into()]
+        ));
+        assert!(!has_read_prohibition(
+            &["Review the PR, read only, do not edit files. No merges or force pushes.".into()],
+            &[]
+        ));
+        assert!(has_read_prohibition(
+            &["Do not read private notes.".into()],
+            &[]
+        ));
+        assert!(has_read_prohibition(
+            &["Fix the parser.".into()],
+            &["never read secrets".into()]
         ));
     }
 }

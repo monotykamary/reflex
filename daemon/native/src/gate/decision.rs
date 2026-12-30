@@ -1183,7 +1183,11 @@ impl Gate {
             && hard.is_none()
             && !denial;
         let analysis = super::analyze::analyze_tool(tool, cmd, s(b, "cwd"), shell);
-        let turn_unrestricted = !super::analyze::has_potential_prohibition(&messages, &rules);
+        let turn_unrestricted = if analysis.tier == super::analyze::EffectTier::LocalRead {
+            !super::analyze::has_read_prohibition(&messages, &rules)
+        } else {
+            !super::analyze::has_potential_prohibition(&messages, &rules)
+        };
         let pre_under_cap = if dry {
             true
         } else {
@@ -1224,8 +1228,8 @@ impl Gate {
 
         let scores = if !fast_approved && !veto && !clipped && permission && once && hard.is_none()
         {
-            match self.slots.try_acquire() {
-                Ok(_permit) => timeout(
+            match timeout(Duration::from_secs(12), self.slots.acquire()).await {
+                Ok(Ok(_permit)) => timeout(
                     Duration::from_secs(15),
                     score(
                         b,
@@ -1244,7 +1248,7 @@ impl Gate {
                 .ok()
                 .and_then(Result::ok)
                 .unwrap_or_default(),
-                Err(_) => Value::Null,
+                _ => Value::Null,
             }
         } else {
             Value::Null
