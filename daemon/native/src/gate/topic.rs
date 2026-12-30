@@ -23,7 +23,7 @@ fn words(text: &str) -> String {
     out
 }
 
-fn compact(text: &str) -> String {
+pub(super) fn compact(text: &str) -> String {
     static FEED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r#"(<reflex-feed reply to="[^"<>]+" title="[^"<>]*")(?: (?:slide|path|time_ms)="[^"<>]*")+>"#

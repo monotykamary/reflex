@@ -246,7 +246,7 @@ async fn api(
         | "/api/feed/playback" | "/api/feed/read" | "/api/feed/resolve" | "/api/feed/dismiss"
         | "/api/feed/snooze" | "/api/feed/prefs" => app.feed.api(&path, &body).await,
         "/api/gate" | "/api/gate/status" | "/api/gate/log" | "/api/gate/config"
-        | "/api/gate/veto" | "/api/gate/hold" | "/api/gate/eval" => {
+        | "/api/gate/veto" | "/api/gate/hold" | "/api/gate/eval" | "/api/gate/key" => {
             app.gate.api(&path, &body).await
         }
         "/api/config" | "/api/profiles" | "/api/folders" | "/api/reindex" | "/api/route"
@@ -349,6 +349,7 @@ async fn main() -> Result<()> {
     lock.try_lock()?;
     let gate = gate::Gate::new(&cfg.data, &cfg.core).await?;
     let feed = feed::Feed::new(&cfg.data, &cfg.core).await?;
+    gate.attach_feed(feed.clone()).await;
     let alerts = feed::Alerts::new(
         &cfg.data,
         &format!("{:x}", sha2::Sha256::digest(cfg.token.as_bytes())),

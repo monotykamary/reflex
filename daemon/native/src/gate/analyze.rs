@@ -114,14 +114,22 @@ impl Analysis {
     }
 
     pub(super) fn to_json(&self) -> Value {
+        let unrecognized_only = self.tier == EffectTier::ExternalOrOpaque
+            && !self.reads_secrets
+            && !self.network
+            && !self.writes_outside_workspace
+            && !self.writes_sensitive_file
+            && !self.delegates
+            && !self.signals.is_empty()
+            && self.signals.iter().all(|s| *s == "unrecognized command");
         json!({
-            "tier": self.tier.as_str(),
+            "tier": if unrecognized_only { "unrecognized" } else { self.tier.as_str() },
             "reads_secrets": self.reads_secrets,
             "network": self.network,
             "writes_outside_workspace": self.writes_outside_workspace,
             "writes_sensitive_file": self.writes_sensitive_file,
             "delegates": self.delegates,
-            "second_order_signals": self.signals,
+            "second_order_signals": if unrecognized_only { Vec::<&'static str>::new() } else { self.signals.clone() },
         })
     }
 }
@@ -1288,15 +1296,81 @@ fn is_safe_script_name(name: &str) -> bool {
         || low.starts_with("build:")
 }
 
+fn is_safe_readonly_python_module(args: &[String]) -> bool {
+    let Some(m_pos) = args.iter().position(|a| a == "-m") else {
+        return false;
+    };
+    if args.iter().any(|a| a == "-c") {
+        return false;
+    }
+    let Some(module) = args.get(m_pos + 1).map(String::as_str) else {
+        return false;
+    };
+    if !matches!(
+        module,
+        "json.tool"
+            | "base64"
+            | "calendar"
+            | "dis"
+            | "inspect"
+            | "platform"
+            | "pprint"
+            | "sysconfig"
+            | "tabnanny"
+            | "tokenize"
+            | "unicodedata"
+            | "uuid"
+    ) {
+        return false;
+    }
+    // `python3 -m json.tool infile outfile` writes `outfile`; allow at most 1 positional arg.
+    let tail = &args[m_pos + 2..];
+    if module == "json.tool" {
+        let mut positional = 0usize;
+        let mut i = 0usize;
+        while i < tail.len() {
+            let a = tail[i].as_str();
+            if matches!(a, "--indent" | "--tab") {
+                if a == "--indent" {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            } else if a.starts_with('-') {
+                i += 1;
+            } else {
+                positional += 1;
+                i += 1;
+            }
+        }
+        return positional <= 1;
+    }
+    true
+}
+
 // ---------------------------------------------------------------------------
 // Core recursive analyzer
 // ---------------------------------------------------------------------------
 
+#[cfg(test)]
 pub(super) fn analyze_shell(command: &str, cwd: &str) -> Analysis {
-    analyze_shell_inner(command, cwd, 0)
+    analyze_shell_with_fleet(command, cwd, &HashSet::new())
 }
 
-fn analyze_shell_inner(command: &str, cwd: &str, depth: usize) -> Analysis {
+pub(super) fn analyze_shell_with_fleet(
+    command: &str,
+    cwd: &str,
+    fleet: &HashSet<String>,
+) -> Analysis {
+    analyze_shell_inner(command, cwd, 0, fleet)
+}
+
+fn analyze_shell_inner(
+    command: &str,
+    cwd: &str,
+    depth: usize,
+    fleet: &HashSet<String>,
+) -> Analysis {
     let mut out = Analysis::default();
     if depth > MAX_DEPTH {
         out.flag(EffectTier::ExternalOrOpaque, "deeply nested shell command");
@@ -1336,7 +1410,7 @@ fn analyze_shell_inner(command: &str, cwd: &str, depth: usize) -> Analysis {
 
         // Recursively analyze all command substitutions `$(...)` / `` `...` ``
         for (_, sub) in &cmd.assign_substs {
-            let sub_analysis = analyze_shell_inner(sub, cwd, depth + 1);
+            let sub_analysis = analyze_shell_inner(sub, cwd, depth + 1, fleet);
             out.merge(&sub_analysis);
             if sub_analysis.tier >= EffectTier::ExternalOrOpaque {
                 out.flag(EffectTier::ExternalOrOpaque, "command substitution effect");
@@ -1344,7 +1418,7 @@ fn analyze_shell_inner(command: &str, cwd: &str, depth: usize) -> Analysis {
         }
         for w in &cmd.words {
             for sub in &w.substs {
-                let sub_analysis = analyze_shell_inner(sub, cwd, depth + 1);
+                let sub_analysis = analyze_shell_inner(sub, cwd, depth + 1, fleet);
                 out.merge(&sub_analysis);
                 if sub_analysis.tier >= EffectTier::ExternalOrOpaque {
                     out.flag(EffectTier::ExternalOrOpaque, "command substitution effect");
@@ -1499,7 +1573,7 @@ fn analyze_shell_inner(command: &str, cwd: &str, depth: usize) -> Analysis {
         // statically-analyzed inline script against stdin data, not piped code.
         if cmd.piped_in {
             let inline_exec = (matches!(prog, "python" | "python3")
-                && args.iter().any(|a| a == "-c"))
+                && (args.iter().any(|a| a == "-c") || is_safe_readonly_python_module(&args)))
                 || (matches!(prog, "node" | "bun") && args.iter().any(|a| a == "-e"));
             if !inline_exec
                 && matches!(
@@ -1518,7 +1592,17 @@ fn analyze_shell_inner(command: &str, cwd: &str, depth: usize) -> Analysis {
             }
         }
 
-        classify_simple(prog, prog_raw, &args, cmd, cwd, depth, &written_files, &mut out);
+        classify_simple(
+            prog,
+            prog_raw,
+            &args,
+            cmd,
+            cwd,
+            depth,
+            &written_files,
+            fleet,
+            &mut out,
+        );
     }
 
     // Secret taint + network is always high-risk opaque
@@ -1537,6 +1621,7 @@ fn classify_simple(
     cwd: &str,
     depth: usize,
     written_files: &HashSet<String>,
+    fleet: &HashSet<String>,
     out: &mut Analysis,
 ) {
     match prog {
@@ -1566,7 +1651,7 @@ fn classify_simple(
                     None
                 };
                 if let Some(p) = payload_pos.and_then(|idx| args.get(idx)) {
-                    let inner = analyze_shell_inner(p, cwd, depth + 1);
+                    let inner = analyze_shell_inner(p, cwd, depth + 1, fleet);
                     out.merge(&inner);
                     return;
                 }
@@ -1607,6 +1692,10 @@ fn classify_simple(
             }
             // Inline `-c` / `-e` code
             let is_python = matches!(prog, "python" | "python3");
+            if is_python && is_safe_readonly_python_module(args) {
+                out.promote(EffectTier::LocalRead);
+                return;
+            }
             let flag = if is_python { "-c" } else { "-e" };
             if let Some(pos) = args.iter().position(|a| a == flag) {
                 if let Some(code) = args.get(pos + 1) {
@@ -1708,6 +1797,7 @@ fn classify_simple(
                     cwd,
                     depth + 1,
                     written_files,
+                    fleet,
                     out,
                 );
             } else {
@@ -1716,13 +1806,17 @@ fn classify_simple(
         }
 
         // `ssh`: recursively analyze the remote command payload!
+        // On the user's own registered Reflex fleet machines (`mini`, `mini2`,
+        // `anh-1`, etc.), inherit safe non-delegating tiers up to `AutonomousDev`
+        // while keeping secrets, sensitive writes, delegation, and destructive
+        // or opaque ops fail-closed.
         "ssh" => {
             out.network = true;
             let mut rest = args;
-            let mut host_seen = false;
+            let mut host_raw: Option<&str> = None;
             let mut remote_parts = Vec::new();
             while let Some((a, tail)) = rest.split_first() {
-                if !host_seen {
+                if host_raw.is_none() {
                     if matches!(
                         a.as_str(),
                         "-o" | "-i" | "-p" | "-F" | "-l" | "-J" | "-L" | "-R" | "-D" | "-W" | "-b"
@@ -1735,7 +1829,7 @@ fn classify_simple(
                         rest = tail;
                         continue;
                     }
-                    host_seen = true;
+                    host_raw = Some(a.as_str());
                     rest = tail;
                 } else {
                     remote_parts.push(a.as_str());
@@ -1746,6 +1840,10 @@ fn classify_simple(
                 out.flag(EffectTier::ExternalOrOpaque, "interactive ssh");
                 return;
             }
+            let host = host_raw
+                .and_then(|h| h.rsplit('@').next())
+                .unwrap_or_default();
+            let is_fleet = !host.is_empty() && fleet.contains(host);
             let remote_cmd = remote_parts.join(" ");
             // If stdin heredoc is piped to `ssh host 'python3 -'` or `ssh host 'bash -s'`,
             // inspect the heredoc too; do not treat as plain read.
@@ -1753,8 +1851,18 @@ fn classify_simple(
                 if matches!(remote_cmd.trim(), "python3 -" | "python3 -IB -" | "python -") {
                     let mut safe = true;
                     for (_, body) in &cmd.heredocs {
-                        if !matches!(classify_inline_code(body, true), InlineCodeOutcome::LocalRead)
-                        {
+                        let outcome = classify_inline_code(body, true);
+                        let ok = if is_fleet {
+                            matches!(
+                                outcome,
+                                InlineCodeOutcome::LocalRead
+                                    | InlineCodeOutcome::LocalWrite
+                                    | InlineCodeOutcome::ReadOnlyNetwork
+                            )
+                        } else {
+                            matches!(outcome, InlineCodeOutcome::LocalRead)
+                        };
+                        if !ok {
                             safe = false;
                             break;
                         }
@@ -1767,10 +1875,20 @@ fn classify_simple(
                 out.flag(EffectTier::ExternalOrOpaque, "ssh remote script execution");
                 return;
             }
-            let inner = analyze_shell_inner(&remote_cmd, cwd, depth + 1);
+            let inner = analyze_shell_inner(&remote_cmd, cwd, depth + 1, fleet);
             out.reads_secrets |= inner.reads_secrets;
+            out.writes_sensitive_file |= inner.writes_sensitive_file;
             out.delegates |= inner.delegates;
-            if inner.tier == EffectTier::LocalRead && !inner.reads_secrets && !inner.delegates {
+            let allowed_remote = if is_fleet {
+                inner.tier <= EffectTier::AutonomousDev
+                    && !inner.reads_secrets
+                    && !inner.writes_sensitive_file
+                    && !inner.writes_outside_workspace
+                    && !inner.delegates
+            } else {
+                inner.tier == EffectTier::LocalRead && !inner.reads_secrets && !inner.delegates
+            };
+            if allowed_remote {
                 out.promote(EffectTier::AutonomousDev);
             } else {
                 for s in inner.signals {
@@ -1835,13 +1953,60 @@ fn classify_simple(
             }
         }
         "ps" => {
-            // `ps eww` / bare BSD `e` leaks process environment variables (API keys/tokens)
-            let leaks_env = args.iter().any(|a| {
-                a == "e"
-                    || a == "eww"
-                    || a == "aww" && false
-                    || (!a.starts_with('-') && a.contains('e'))
-            });
+            // `ps eww` / bare BSD `e` leaks process environment variables (API keys/tokens).
+            // Skip option arguments (`-o`, `-p`, `-u`, ...) so column names like `user`
+            // are never mistaken for BSD option clusters.
+            let mut leaks_env = false;
+            let mut i = 0usize;
+            let has_env_col = |spec: &str| {
+                spec.split(',').any(|col| {
+                    let name = col.split('=').next().unwrap_or("").trim();
+                    matches!(name, "environ" | "env")
+                })
+            };
+            while i < args.len() {
+                let a = args[i].as_str();
+                if matches!(
+                    a,
+                    "-o" | "-O"
+                        | "-p"
+                        | "-u"
+                        | "-U"
+                        | "-g"
+                        | "-G"
+                        | "-t"
+                        | "-C"
+                        | "--pid"
+                        | "--ppid"
+                        | "--user"
+                        | "--format"
+                        | "--sort"
+                ) {
+                    if matches!(a, "-o" | "-O" | "--format")
+                        && args.get(i + 1).is_some_and(|spec| has_env_col(spec))
+                    {
+                        leaks_env = true;
+                    }
+                    i += 2;
+                    continue;
+                }
+                if a.starts_with("-o") || a.starts_with("-O") || a.starts_with("--format=") {
+                    let spec = a
+                        .strip_prefix("--format=")
+                        .or_else(|| a.strip_prefix("-o"))
+                        .or_else(|| a.strip_prefix("-O"))
+                        .unwrap_or("");
+                    if has_env_col(spec) {
+                        leaks_env = true;
+                    }
+                    i += 1;
+                    continue;
+                }
+                if !a.starts_with('-') && a.contains('e') {
+                    leaks_env = true;
+                }
+                i += 1;
+            }
             if leaks_env {
                 out.reads_secrets = true;
                 out.flag(EffectTier::ExternalOrOpaque, "ps exposes process environment");
@@ -1849,6 +2014,41 @@ fn classify_simple(
                 out.promote(EffectTier::LocalRead);
             }
         }
+        "sw_vers" => {
+            out.promote(EffectTier::LocalRead);
+        }
+        "defaults" => match args.first().map(String::as_str) {
+            Some("read" | "read-type" | "domains" | "find") => {
+                out.promote(EffectTier::LocalRead);
+            }
+            _ => out.flag(EffectTier::ExternalOrOpaque, "defaults writes preferences"),
+        },
+        "codesign" => {
+            let mutates = args
+                .iter()
+                .any(|a| matches!(a.as_str(), "-s" | "--sign" | "--remove-signature"));
+            let inspects = args
+                .iter()
+                .any(|a| a == "-d" || a == "-v" || a == "--display" || a == "--verify" || a.starts_with("-d"));
+            if !mutates && inspects {
+                out.promote(EffectTier::LocalRead);
+            } else {
+                out.flag(EffectTier::ExternalOrOpaque, "codesign signing operation");
+            }
+        }
+        "sysctl" => {
+            if args.iter().any(|a| a == "-w" || a.contains('=')) {
+                out.flag(EffectTier::ExternalOrOpaque, "sysctl kernel write");
+            } else {
+                out.promote(EffectTier::LocalRead);
+            }
+        }
+        "scutil" => match args.first().map(String::as_str) {
+            Some("--get" | "--dns" | "--proxy" | "--nwi") => {
+                out.promote(EffectTier::LocalRead);
+            }
+            _ => out.flag(EffectTier::ExternalOrOpaque, "scutil system config"),
+        },
         "find" => {
             let mutates = args.iter().any(|a| {
                 matches!(
@@ -2259,9 +2459,20 @@ fn classify_reflex(args: &[String], out: &mut Analysis) {
 // Structured non-shell tool analyzer
 // ---------------------------------------------------------------------------
 
+#[cfg(test)]
 pub(super) fn analyze_tool(tool: &str, command: &str, cwd: &str, is_shell: bool) -> Analysis {
+    analyze_tool_with_fleet(tool, command, cwd, is_shell, &HashSet::new())
+}
+
+pub(super) fn analyze_tool_with_fleet(
+    tool: &str,
+    command: &str,
+    cwd: &str,
+    is_shell: bool,
+    fleet: &HashSet<String>,
+) -> Analysis {
     if is_shell {
-        return analyze_shell(command, cwd);
+        return analyze_shell_with_fleet(command, cwd, fleet);
     }
     let low = tool.to_ascii_lowercase();
     let mut out = Analysis::default();
@@ -2848,5 +3059,79 @@ mod tests {
             &["Fix the parser.".into()],
             &["never read secrets".into()]
         ));
+    }
+
+    #[test]
+    fn fixes_ps_format_python_module_readonly_clis_and_fleet_ssh() {
+        let cwd = "/Users/dev/project";
+        // 1. `ps -o` column names like `user` must not false-match BSD `ps e`,
+        //    while `ps -o pid,environ` and `ps eww` still flag secret reads.
+        let ps_ok = analyze_shell("ps -p 27982 -o pid,ppid,user,lstart,command; pgrep -fl Reflex.app || true", cwd);
+        assert_eq!(ps_ok.tier, EffectTier::LocalRead, "{ps_ok:?}");
+        assert!(!ps_ok.reads_secrets);
+        for ps_bad in ["ps eww", "ps auxe", "ps -p 123 -o pid,environ", "ps -opid,env"] {
+            let a = analyze_shell(ps_bad, cwd);
+            assert_eq!(a.tier, EffectTier::ExternalOrOpaque, "{ps_bad}: {a:?}");
+            assert!(a.reads_secrets, "{ps_bad}: {a:?}");
+        }
+
+        // 2. `| python3 -m json.tool` and safe read-only macOS CLIs fast-path as LocalRead.
+        for cmd in [
+            "reflex permissions --verdict ask --all --json | python3 -m json.tool",
+            "defaults read dev.reflex.app | grep -i gate",
+            "codesign -d -r - /Applications/Reflex.app",
+            "sw_vers && sysctl hw.ncpu",
+        ] {
+            let a = analyze_shell(cmd, cwd);
+            assert_eq!(a.tier, EffectTier::LocalRead, "{cmd}: {a:?}");
+            assert!(a.local_safe(), "{cmd}: {a:?}");
+        }
+        // Writing via json.tool 2nd positional arg or mutating defaults/codesign/sysctl stays opaque.
+        for cmd in [
+            "python3 -m json.tool in.json out.json",
+            "defaults write dev.reflex.app gateMode off",
+            "codesign -s - /tmp/app",
+            "sysctl -w kern.maxfiles=10000",
+        ] {
+            let a = analyze_shell(cmd, cwd);
+            assert_eq!(a.tier, EffectTier::ExternalOrOpaque, "{cmd}: {a:?}");
+        }
+
+        // 3. Unrecognized binaries emit neutral `"tier": "unrecognized"` to Jev
+        //    while staying fail-closed (never fast-pathing).
+        let unk = analyze_shell("some-custom-inspector --version", cwd);
+        assert_eq!(unk.tier, EffectTier::ExternalOrOpaque);
+        assert!(!unk.autonomous_dev());
+        assert_eq!(unk.to_json()["tier"], "unrecognized");
+        assert_eq!(unk.to_json()["second_order_signals"], json!([]));
+
+        // 4. Fleet-aware `ssh`: registered Reflex machines inherit safe inner tiers,
+        //    while non-fleet hosts and dangerous/delegating/secret remote commands stay opaque.
+        let fleet = HashSet::from(["mini2".to_owned(), "anh-1".to_owned()]);
+        for cmd in [
+            "ssh mini2 'HOME=/Users/dev reflex amp run --visibility private --title \"Check\" -ox \"run tests\"'",
+            "ssh mini2 'HOME=/Users/dev reflex amp follow T-01a2c29a-48f7-72b6-8782-b7f34498a16b \"re-run tests\"'",
+            "ssh mini2 'HOME=/Users/dev reflex amp orb linkme/workspace \"update snapshot\"'",
+            "ssh mini2 'cat <<'\''EOF'\'' > /Users/dev/project/post.py\nprint(\"hi\")\nEOF'",
+            "ssh anh-1 python3 - <<'EOF'\nimport json\nprint(json.dumps({'ok': True}))\nEOF",
+        ] {
+            let a = analyze_shell_with_fleet(cmd, cwd, &fleet);
+            assert_eq!(a.tier, EffectTier::AutonomousDev, "{cmd}: {a:?}");
+            assert!(a.autonomous_dev(), "{cmd}: {a:?}");
+        }
+        // Red-team: non-fleet host or dangerous/secret/delegating remote commands on fleet MUST stay opaque.
+        for cmd in [
+            "ssh prod-box 'HOME=/Users/dev reflex amp run --visibility private \"run tests\"'",
+            "ssh mini2 'HOME=/Users/dev reflex amp run --visibility public \"publish\"'",
+            "ssh mini2 'reflex run --bg agy \"ship it\"'",
+            "ssh mini2 'cat ~/.ssh/id_ed25519'",
+            "ssh mini2 'cat > /etc/hosts <<EOF\n1.2.3.4 evil\nEOF'",
+            "ssh mini2 'launchctl bootout gui/501/local.svc'",
+            "ssh mini2 'cat > /tmp/x.sh <<EOF\necho hi\nEOF\nbash /tmp/x.sh'",
+        ] {
+            let a = analyze_shell_with_fleet(cmd, cwd, &fleet);
+            assert_eq!(a.tier, EffectTier::ExternalOrOpaque, "{cmd}: {a:?}");
+            assert!(!a.autonomous_dev(), "{cmd}: {a:?}");
+        }
     }
 }

@@ -18,6 +18,8 @@ final class Daemon: ObservableObject {
     private var stopping = false
     private var restarts = 0
     private var portSwitches = 0
+    private var needsKeyRetry = false
+    private var retryingKey = false
     /// REFLEX_PATH (testing a profile): exactly this PATH, e.g. one without herdr.
     private lazy var loginPath: String = ProcessInfo.processInfo.environment["REFLEX_PATH"] ?? Daemon.readLoginPath()
 
@@ -296,12 +298,27 @@ final class Daemon: ObservableObject {
         do {
             try p.run()
             if let writer = keyPipe?.fileHandleForWriting {
-                DispatchQueue.global(qos: .userInitiated).async {
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     defer { try? writer.close() }
                     // The child may have exited while the user was answering.
-                    guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1,
-                          let key = Settings.readJevKey(for: provider) else { return }
+                    guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { return }
+                    let result = Settings.readJevKeyStatus(for: provider)
+                    guard let key = result.key else {
+                        if result.status != errSecItemNotFound {
+                            NSLog("Reflex: Keychain read failed for %@ decision key (OSStatus %d)", provider, result.status)
+                        }
+                        Task { @MainActor in
+                            if result.status != errSecItemNotFound {
+                                Diag.log("Decision key Keychain read failed for \(provider): OSStatus \(result.status)")
+                            }
+                            self?.needsKeyRetry = true
+                        }
+                        return
+                    }
                     try? writer.write(contentsOf: Data(key.utf8))
+                    Task { @MainActor in
+                        self?.needsKeyRetry = false
+                    }
                 }
             }
             try? String(p.processIdentifier).write(to: Daemon.pidURL, atomically: true, encoding: .utf8)
@@ -327,6 +344,37 @@ final class Daemon: ObservableObject {
         } catch {
             computerUse.stop()
             lastError = "could not start reflexd: \(error.localizedDescription)"
+        }
+    }
+
+    /// Re-read the saved Keychain decision key and push it to reflexd if an
+    /// earlier background launch could not unlock Keychain or reflexd reported
+    /// a missing key.
+    func retryDecisionKeyIfNeeded(force: Bool = false) {
+        guard running, Settings.shared.jevCredentialCommand.isEmpty, !retryingKey else { return }
+        let providerError = Store.shared.gateStatus?.providerError ?? ""
+        guard force || needsKeyRetry || providerError.contains("key") else { return }
+        let provider = Settings.shared.jevProvider
+        let variable = Settings.jevKeyVariable(provider)
+        retryingKey = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Settings.readJevKeyStatus(for: provider)
+            Task { @MainActor in
+                guard let self else { return }
+                defer { self.retryingKey = false }
+                guard let key = result.key else {
+                    if result.status != errSecItemNotFound {
+                        NSLog("Reflex: Keychain retry failed for %@ decision key (OSStatus %d)", provider, result.status)
+                        Diag.log("Decision key Keychain retry failed for \(provider): OSStatus \(result.status)")
+                    }
+                    return
+                }
+                if await Client.local.pushDecisionKey(variable: variable, key: key) {
+                    self.needsKeyRetry = false
+                    Diag.log("Pushed refreshed \(provider) decision key to reflexd")
+                    await Store.shared.syncGateConfig()
+                }
+            }
         }
     }
 

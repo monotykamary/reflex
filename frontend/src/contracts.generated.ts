@@ -301,6 +301,7 @@ export interface GateStatusInfo {
   autoDeferAwaySec?: number | null
   sock: string
   logPath?: string | null
+  providerError?: string | null
   counts?: GateLogCounts | null
   recent: Array<GateEventInfo>
 }

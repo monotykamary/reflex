@@ -825,6 +825,7 @@ public struct GateStatusInfo: Codable, Hashable, Sendable {
     public var autoDeferAwaySec: Int?
     public var sock: String
     public var logPath: String?
+    public var providerError: String?
     public var counts: GateLogCounts?
     public var recent: [GateEventInfo]
 
@@ -842,6 +843,7 @@ public struct GateStatusInfo: Codable, Hashable, Sendable {
         autoDeferAwaySec: Int? = nil,
         sock: String,
         logPath: String? = nil,
+        providerError: String? = nil,
         counts: GateLogCounts? = nil,
         recent: [GateEventInfo]
     ) {
@@ -858,6 +860,7 @@ public struct GateStatusInfo: Codable, Hashable, Sendable {
         self.autoDeferAwaySec = autoDeferAwaySec
         self.sock = sock
         self.logPath = logPath
+        self.providerError = providerError
         self.counts = counts
         self.recent = recent
     }

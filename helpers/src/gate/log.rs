@@ -106,17 +106,33 @@ pub(super) fn run(sub: &str, args: &[String]) -> Result<()> {
         return Ok(());
     }
     let counts = &out["counts"];
-    println!(
-        "Permission Guard: {} · {} · {} deferred · {} blocked",
-        s(&out, "mode"),
-        if out["isAway"] == true {
-            "away"
-        } else {
-            "present"
-        },
-        counts["defer"].as_u64().unwrap_or_default(),
-        counts["reject_hard"].as_u64().unwrap_or_default()
-    );
+    let provider_err = s(&out, "providerError");
+    if provider_err.is_empty() {
+        println!(
+            "Permission Guard: {} · {} · {} deferred · {} blocked",
+            s(&out, "mode"),
+            if out["isAway"] == true {
+                "away"
+            } else {
+                "present"
+            },
+            counts["defer"].as_u64().unwrap_or_default(),
+            counts["reject_hard"].as_u64().unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Permission Guard: {} · {} · {} deferred · {} blocked · PROVIDER ERROR: {}",
+            s(&out, "mode"),
+            if out["isAway"] == true {
+                "away"
+            } else {
+                "present"
+            },
+            counts["defer"].as_u64().unwrap_or_default(),
+            counts["reject_hard"].as_u64().unwrap_or_default(),
+            provider_err
+        );
+    }
     if sub == "state" {
         return Ok(());
     }

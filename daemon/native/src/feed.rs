@@ -420,6 +420,27 @@ impl Feed {
         }
         ids
     }
+    pub async fn verified_user_replies(&self) -> HashMap<String, Vec<String>> {
+        let st = self.state.lock().await;
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        for post in list(&st.data, "posts") {
+            let id = s(post, "id");
+            if id.is_empty() {
+                continue;
+            }
+            for reply in list(post, "replies") {
+                if reply["author"] != "user" {
+                    continue;
+                }
+                let body = s(reply, "body");
+                if !body.is_empty() {
+                    out.entry(id.to_owned()).or_default().push(body.to_owned());
+                }
+            }
+        }
+        out
+    }
+
     pub async fn api(&self, path: &str, q: &Value) -> Result<Value> {
         let op = match path {
             "" => s(q, "op"),

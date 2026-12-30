@@ -131,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A user can review, expand or revoke access without the setup card.
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in
+                Daemon.shared.retryDecisionKeyIfNeeded()
                 let access = MacControlAccess.current
                 guard Onboarding.shared.controlAccess != access else { return }
                 Onboarding.shared.controlAccess = access

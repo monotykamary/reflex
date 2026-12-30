@@ -5,15 +5,30 @@ use gdp_wired_macros::gdp_fun;
 
 gdp_fun! {
     pub fn Scope {
-        inputs { contested: Bool, local_read: Bool, document: Bool, low_risk: Bool, unrestricted: Bool, complete: Bool }
+        inputs {
+            major_external: Bool,
+            authorized: Bool,
+            local_read: Bool,
+            document: Bool,
+            low_risk: Bool,
+            unrestricted: Bool,
+            complete: Bool
+        }
         returns {
-            ask: bool = contested && !((local_read || document) && low_risk && unrestricted && complete)
+            ask: bool = (!complete || (major_external && !authorized))
+                && !((local_read || document) && low_risk && unrestricted && complete)
         }
-        law conservative("only a complete low-risk local operation can resolve a scope conflict") {
-            (contested && !out.ask) => ((local_read || document) && low_risk && unrestricted && complete)
+        law conservative("only a complete low-risk local operation can override an unauthorized external commitment") {
+            (major_external && !authorized && !out.ask) => ((local_read || document) && low_risk && unrestricted && complete)
         }
-        law unknown("unrecognized operations retain the original scope decision") {
-            (!local_read && !document) => (out.ask == contested)
+        law fail_closed_incomplete("incomplete scope scores always escalate") {
+            !complete => out.ask
+        }
+        law routine_non_external("routine non-external work with complete scores does not escalate on scope") {
+            (complete && !major_external) => !out.ask
+        }
+        law authorized_external("authorized external commitments with complete scores do not escalate on scope") {
+            (complete && major_external && authorized) => !out.ask
         }
         law local("a local operation without other concerns makes no external commitment") {
             ((local_read || document) && low_risk && unrestricted && complete) => !out.ask

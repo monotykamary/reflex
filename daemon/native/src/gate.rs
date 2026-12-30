@@ -196,6 +196,8 @@ struct State {
     next: u64,
     compacted: u64,
     bridges: Vec<String>,
+    fleet: HashSet<String>,
+    provider_error: Option<String>,
     remote_reviews: HashMap<String, remote::Reviews>,
     checking: HashSet<String>,
 }
@@ -267,6 +269,10 @@ impl State {
             .collect::<HashSet<_>>());
         out["activePanes"] = json!(self.active.keys().collect::<Vec<_>>());
         out["remoteBridges"] = json!(self.bridges);
+        let mut fleet: Vec<&String> = self.fleet.iter().collect();
+        fleet.sort();
+        out["fleet"] = json!(fleet);
+        out["providerError"] = json!(self.provider_error);
         out[if log { "events" } else { "recent" }] = json!(events);
         out
     }
@@ -277,6 +283,7 @@ pub struct Gate {
     core: String,
     state: Arc<Mutex<State>>,
     slots: Arc<Semaphore>,
+    feed: Arc<tokio::sync::RwLock<Option<Arc<crate::feed::Feed>>>>,
 }
 impl Gate {
     pub async fn new(data: &Path, core: &str) -> Result<Arc<Self>> {
@@ -317,6 +324,16 @@ impl Gate {
             .max()
             .unwrap_or_default()
             + 1;
+        let mut initial_fleet = HashSet::new();
+        if let Ok(mut rd) = fs::read_dir(data.join("boat/machines")).await {
+            while let Ok(Some(entry)) = rd.next_entry().await {
+                if let Some(name) = entry.file_name().to_str() {
+                    if !name.is_empty() && !name.starts_with('.') {
+                        initial_fleet.insert(name.to_owned());
+                    }
+                }
+            }
+        }
         let gate = Arc::new(Self {
             dir: data.to_owned(),
             core: core.to_owned(),
@@ -329,10 +346,13 @@ impl Gate {
                 next,
                 compacted: 0,
                 bridges: Vec::new(),
+                fleet: initial_fleet,
+                provider_error: None,
                 remote_reviews: HashMap::new(),
                 checking: HashSet::new(),
             })),
             slots: Arc::new(Semaphore::new(16)),
+            feed: Arc::new(tokio::sync::RwLock::new(None)),
         });
         remote::start(Arc::downgrade(&gate));
         let weak = Arc::downgrade(&gate);
@@ -464,6 +484,13 @@ impl Gate {
                 self.veto(s(b, "pane")).await;
                 Ok(json!({"ok":true}))
             }
+            "/api/gate/key" => {
+                let variable = s(b, "variable");
+                let key = s(b, "key");
+                decision::update_key(variable, key.to_owned())?;
+                self.state.lock().await.provider_error = None;
+                Ok(json!({"ok":true}))
+            }
             "/api/gate/hold" => {
                 let sec = number(&b["holdSec"]).unwrap_or(20).clamp(5, 3600);
                 self.hold(s(b, "pane"), sec * 1000, yes(&b["permanent"])).await;
@@ -545,6 +572,9 @@ pub use decision::{decide, decision_wire, supports_images};
 pub use prompt::{codex_question, menu_options, same_prompt};
 
 impl Gate {
+    pub async fn attach_feed(&self, feed: Arc<crate::feed::Feed>) {
+        *self.feed.write().await = Some(feed);
+    }
     pub async fn desktop_allowed(&self, pane: &str) -> bool {
         pane.is_empty()
             || !self

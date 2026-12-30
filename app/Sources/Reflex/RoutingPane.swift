@@ -563,6 +563,27 @@ struct RoutingPane: View {
 
     private var permissionGuardSection: some View {
         Section {
+            if let providerErr = store.gateStatus?.providerError, !providerErr.isEmpty, s.gateMode != "off" {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Permission Guard provider offline (\(providerErr))")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Non-fast-path commands are escalating until \(currentProvider.name) reconnects.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Reconnect") {
+                        Daemon.shared.retryDecisionKeyIfNeeded(force: true)
+                        onboarding.test()
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.vertical, 4)
+            }
+
             HStack(spacing: 8) {
                 ForEach(GateModeInfo.allCases) { mode in
                     GateModeCard(mode: mode, selected: s.gateMode == mode.rawValue) {

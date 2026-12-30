@@ -275,6 +275,7 @@ wire! {
         autoDeferAwaySec: Option<i64>,
         sock: String,
         logPath: Option<String>,
+        providerError: Option<String>,
         counts: Option<GateLogCounts>,
         recent: Vec<GateEventInfo>,
     }

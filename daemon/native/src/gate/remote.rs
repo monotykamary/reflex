@@ -295,8 +295,21 @@ pub(super) fn start(weak: Weak<Gate>) {
                 .await
                 .unwrap_or_default();
             let mut want = HashSet::new();
+            let mut fleet = HashSet::new();
+            if let Ok(mut rd) = tokio::fs::read_dir(g.dir.join("boat/machines")).await {
+                while let Ok(Some(entry)) = rd.next_entry().await {
+                    if let Some(name) = entry.file_name().to_str() {
+                        if valid(name, "machine") {
+                            fleet.insert(name.to_owned());
+                        }
+                    }
+                }
+            }
             for entry in machines["machines"].as_array().into_iter().flatten() {
                 let m = s(entry, "name");
+                if valid(m, "machine") {
+                    fleet.insert(m.to_owned());
+                }
                 let input = BridgeInput {
                     owned: g.owner_record(m),
                     connected: entry["state"] == "connected",
@@ -331,7 +344,13 @@ pub(super) fn start(weak: Weak<Gate>) {
             }
             let mut active: Vec<String> = running.keys().cloned().collect();
             active.sort();
-            g.state.lock().await.bridges = active;
+            {
+                let mut st = g.state.lock().await;
+                st.bridges = active;
+                if !fleet.is_empty() {
+                    st.fleet = fleet;
+                }
+            }
             last = state;
         }
     });

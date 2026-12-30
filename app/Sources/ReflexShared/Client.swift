@@ -436,6 +436,15 @@ public struct ReflexAPIClient: Sendable {
         await post("/api/gate/veto", ["pane": pane])
     }
 
+    /// Push a refreshed decision-provider API key to reflexd without restarting
+    /// the daemon (e.g. after a background launch could not read Keychain).
+    @discardableResult
+    public func pushDecisionKey(variable: String, key: String) async -> Bool {
+        guard !variable.isEmpty, !key.isEmpty else { return false }
+        struct Ack: Decodable { let ok: Bool }
+        return (try? await post("/api/gate/key", ["variable": variable, "key": key], as: Ack.self))?.ok == true
+    }
+
     public func desktopControlRequest(
         machine: String,
         action: String,
