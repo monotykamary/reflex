@@ -749,7 +749,7 @@ final class ReflexiOSTests: XCTestCase {
         ).javascript()
         XCTAssertTrue(folding.contains("if(typeof window.__reflexNativePosture==='function')window.__reflexNativePosture(d);else window.dispatchEvent(new CustomEvent('reflex:native-posture',{detail:d}));"))
         XCTAssertFalse(folding.contains("window.__reflexNativePosture?.(d);window.dispatchEvent"), "Must never deliver posture twice")
-        XCTAssertFalse(folding.contains("window.__reflexNativePosture="), "Must invoke bridge function, never overwrite it")
+        XCTAssertFalse(folding.contains("window.__reflexNativePosture=d") || folding.contains("window.__reflexNativePosture = d"), "Must invoke bridge function, never overwrite it")
         XCTAssertTrue(folding.contains("posture:\"clamshell\""))
         XCTAssertTrue(folding.contains("hingeAngle:95.00"))
         XCTAssertTrue(folding.contains("transition:\"folding\""))
