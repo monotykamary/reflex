@@ -57,6 +57,10 @@ wire! {
         body: String,
         options: Vec<OptionInfo>,
         at: i64,
+        approvalNonce: Option<String>,
+        approveKey: Option<String>,
+        denyKey: Option<String>,
+        expiresAtMs: Option<i64>,
     }
     PendingInfo {
         id: i64,

@@ -3511,8 +3511,29 @@
   }
 
   function renderPeekSheet(askFocus = false) {
-    const existingInput = peekSheet.querySelector<HTMLInputElement>('input')
-    if (existingInput && peekOpen) peekDraft = existingInput.value
+    const existingInput = peekSheet.querySelector<HTMLInputElement>('#rx-peek-form input')
+    if (existingInput && peekOpen) {
+      peekDraft = existingInput.value
+      const beadSpan = peekSheet.querySelector<HTMLElement>('[data-rx-peek-bead]')
+      if (beadSpan) beadSpan.className = 'rx-bead ' + (agentState.blockedCount > 0 ? 'blocked' : agentState.status)
+      const statusText = peekSheet.querySelector<HTMLElement>('[data-rx-peek-status]')
+      if (statusText) {
+        statusText.textContent =
+          'Reflex Agents · ' +
+          (agentState.blockedCount > 0
+            ? `${agentState.blockedCount} waiting`
+            : agentState.workingCount > 0
+              ? `${agentState.workingCount} working`
+              : 'ready')
+      }
+      const titleEl = peekSheet.querySelector<HTMLElement>('[data-rx-peek-title]')
+      if (titleEl) titleEl.textContent = agentState.agentTitle
+      const bodyEl = peekSheet.querySelector<HTMLElement>('[data-rx-peek-body]')
+      if (bodyEl) bodyEl.textContent = agentState.question
+      const thinkLine = peekSheet.querySelector<HTMLElement>('.rx-thinking-line')
+      if (thinkLine) thinkLine.hidden = agentState.status !== 'working'
+      return
+    }
 
     peekSheet.replaceChildren()
     const header = document.createElement('div')
@@ -3528,8 +3549,10 @@
     statusWrap.style.font = '650 13px/1 var(--rx-rounded)'
 
     const beadSpan = document.createElement('span')
+    beadSpan.dataset.rxPeekBead = ''
     beadSpan.className = 'rx-bead ' + (agentState.blockedCount > 0 ? 'blocked' : agentState.status)
     const statusText = document.createElement('span')
+    statusText.dataset.rxPeekStatus = ''
     statusText.textContent =
       'Reflex Agents · ' +
       (agentState.blockedCount > 0
@@ -3548,18 +3571,19 @@
     header.append(statusWrap, closeBtn)
     peekSheet.appendChild(header)
 
-    if (agentState.status === 'working') {
-      const thinkLine = document.createElement('div')
-      thinkLine.className = 'rx-thinking-line'
-      thinkLine.setAttribute('aria-hidden', 'true')
-      peekSheet.appendChild(thinkLine)
-    }
+    const thinkLine = document.createElement('div')
+    thinkLine.className = 'rx-thinking-line'
+    thinkLine.setAttribute('aria-hidden', 'true')
+    thinkLine.hidden = agentState.status !== 'working'
+    peekSheet.appendChild(thinkLine)
 
     const card = document.createElement('div')
     card.className = 'rx-peek-card'
     const titleEl = document.createElement('b')
+    titleEl.dataset.rxPeekTitle = ''
     titleEl.textContent = agentState.agentTitle
     const bodyEl = document.createElement('p')
+    bodyEl.dataset.rxPeekBody = ''
     bodyEl.textContent = agentState.question
     card.append(titleEl, bodyEl)
     peekSheet.appendChild(card)

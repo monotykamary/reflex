@@ -60,6 +60,10 @@ export interface ItemInfo {
   body: string
   options: Array<OptionInfo>
   at: number
+  approvalNonce?: string | null
+  approveKey?: string | null
+  denyKey?: string | null
+  expiresAtMs?: number | null
 }
 
 export interface PendingInfo {
