@@ -458,6 +458,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   // Desktops (Voxl) state
   let desktops = []
+  let desktopsLoaded = false
   let desktopsLoading = false
   let desktopStats = {}
   let desktopSettings = null
@@ -1033,7 +1034,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (revision !== stateRevision) return
       authed = true
       state = applyIncomingState(next)
-      if (pendingDesktopOpen) openDesktopDeepLink(pendingDesktopOpen)
+      if (pendingDesktopOpen) openDesktopDeepLinkInternal(pendingDesktopOpen, true)
       offline = false
       const nextRev = next?.feed && typeof next.feed.rev === 'number' ? next.feed.rev : -1
       if (nextRev >= 0 && nextRev !== lastFeedRev) {
@@ -1766,6 +1767,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       }
       if (res.ok && Array.isArray(res.desktops)) {
         desktops = res.desktops
+        desktopsLoaded = true
         for (const d of desktops) {
           if (d.phase === 'running') {
             api(`/api/desktops/stats?machine=${encodeURIComponent(d.id)}`)
@@ -1785,6 +1787,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     renderAskControls()
     if (askPickerMode === 'machine' || (askAcTrigger && askAcTrigger.type === 'machine')) renderAskAutocomplete()
     if (activeTab === 'desktops') render()
+    if (desktopsLoaded && authed && pendingDesktopOpen) {
+      const nextPending = pendingDesktopOpen
+      pendingDesktopOpen = ''
+      openDesktopDeepLinkInternal(nextPending, true)
+    }
   }
 
   function openDesktopTab(tabWin, url) {
@@ -1832,13 +1839,19 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       }
       const id = res.machine || machine
       const path = `/desktop/${encodeURIComponent(id)}/`
-      if (host === 'desktops') openStream(path)
+      if (host === 'desktops') openStream(path, id)
       else openDesktopTab(tabWin, path)
     } catch (err) {
       if (tabWin && !tabWin.closed) tabWin.close()
       startingMachines.delete(machine)
       render()
       toast('Could not start stream: ' + (err.message || err), {bad: true})
+    } finally {
+      if (startingMachines.size === 0 && queuedDesktopOpen) {
+        const nextQueued = queuedDesktopOpen
+        queuedDesktopOpen = ''
+        openDesktopDeepLinkInternal(nextQueued, true)
+      }
     }
   }
 
@@ -4754,11 +4767,51 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   let streamFrame: HTMLIFrameElement | null = null
+  let activeStreamMachine = ''
+  let activeStreamLocked: boolean | null = null
   let lastNativePosture: Record<string, unknown> | null = null
+  let lastPostureSig = ''
+  let lastPostureAt = 0
+  let lastPostureRef: unknown = null
   let pendingDesktopOpen = ''
+  let queuedDesktopOpen = ''
 
-  function forwardNativePosture(detail: Record<string, unknown> | null | undefined) {
-    if (!detail || typeof detail !== 'object') return
+  function sanitizeNativePosture(raw: unknown): Record<string, unknown> | null {
+    if (!raw || typeof raw !== 'object') return null
+    const src = raw as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    if (src.posture !== undefined) {
+      if (src.posture === 'unfolded' || src.posture === 'landscape') out.posture = 'landscape'
+      else if (src.posture === 'portrait' || src.posture === 'clamshell' || src.posture === 'cover') out.posture = src.posture
+      else return null
+    }
+    if (src.transition !== undefined) {
+      if (src.transition === 'folding' || src.transition === 'settled') out.transition = src.transition
+      else return null
+    }
+    if (typeof src.aspect === 'number' && Number.isFinite(src.aspect) && src.aspect > 0) {
+      out.aspect = src.aspect
+    }
+    if (typeof src.hingeAngle === 'number' && Number.isFinite(src.hingeAngle) && src.hingeAngle >= 0 && src.hingeAngle <= 360) {
+      out.hingeAngle = src.hingeAngle
+    }
+    if (!('posture' in out) && !('transition' in out)) return null
+    return out
+  }
+
+  if (window.__reflexLastNativePosture) {
+    lastNativePosture = sanitizeNativePosture(window.__reflexLastNativePosture)
+  }
+
+  function forwardNativePosture(raw: Record<string, unknown> | null | undefined) {
+    const detail = sanitizeNativePosture(raw)
+    if (!detail) return
+    const now = performance.now()
+    const sig = `${detail.posture ?? ''}|${detail.transition ?? ''}|${detail.aspect ?? ''}|${detail.hingeAngle ?? ''}`
+    if ((raw === lastPostureRef || sig === lastPostureSig) && now - lastPostureAt < 100) return
+    lastPostureRef = raw
+    lastPostureSig = sig
+    lastPostureAt = now
     lastNativePosture = detail
     const targetWin = streamFrame?.contentWindow
     if (!targetWin) return
@@ -4767,33 +4820,71 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     } catch {}
   }
 
-  function openDesktopDeepLink(machineId: string) {
-    const id = typeof machineId === 'string' ? machineId.trim() : ''
-    if (!id) return
+  function decodeSingleDesktopSegment(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed.includes('/') || trimmed.includes('\\')) return null
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(trimmed)
+    } catch {
+      return null
+    }
+    const clean = decoded.trim()
+    if (!clean || clean === '.' || clean === '..' || clean.includes('/') || clean.includes('\\')) return null
+    return clean
+  }
+
+  function openDesktopDeepLinkInternal(
+    machineId: string,
+    alreadyDecoded = false,
+  ): {ok: boolean; queued?: boolean; error?: string} {
+    const id = alreadyDecoded ? machineId : decodeSingleDesktopSegment(machineId)
+    if (!id) return {ok: false, error: 'Invalid desktop id'}
     if (!authed) {
       pendingDesktopOpen = id
-      return
+      return {ok: true, queued: true}
+    }
+    if (startingMachines.size > 0) {
+      queuedDesktopOpen = id
+      return {ok: true, queued: true}
+    }
+    if (!desktopsLoaded) {
+      pendingDesktopOpen = id
+      if (!desktopsLoading) void refreshDesktops(true)
+      return {ok: true, queued: true}
+    }
+    const target = (desktops || []).find((d) => d && d.id === id)
+    if (!target) {
+      toast('Unknown desktop: ' + id, {bad: true})
+      return {ok: false, error: 'Unknown desktop'}
     }
     pendingDesktopOpen = ''
     if (!host) switchTab('desktops')
     if (streamFrame) {
-      const targetPath = `/desktop/${encodeURIComponent(id)}/`
+      const targetPath = `/desktop/${encodeURIComponent(target.id)}/`
       try {
         if (new URL(streamFrame.src, location.href).pathname === targetPath) {
           streamFrame.focus()
-          return
+          return {ok: true}
         }
       } catch {}
       closeStream()
     }
-    if (startingMachines.has(id)) return
-    void startDesktop(id)
+    // Preserve read-only mode so deep links never stop & force-restart a Watch desktop as writable.
+    const preserveReadOnly = Boolean(target.readOnly)
+    void startDesktop(target.id, {readOnly: preserveReadOnly})
+    return {ok: true}
+  }
+
+  function openDesktopDeepLink(machineId: string): {ok: boolean; queued?: boolean; error?: string} {
+    return openDesktopDeepLinkInternal(machineId, false)
   }
 
   window.__reflexOpenDesktop = openDesktopDeepLink
   window.__reflexNativePosture = detail => {
     if (!detail || typeof detail !== 'object') return
-    window.dispatchEvent(new CustomEvent('reflex:native-posture', {detail}))
+    forwardNativePosture(detail)
   }
   window.addEventListener('reflex:native-posture', ev => {
     const detail = (ev as CustomEvent<Record<string, unknown>>).detail
@@ -4813,11 +4904,33 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   function hostEvent(event: 'ready' | 'state' | 'exit' | 'created', pane?: string) {
     if (!host || exited) return
     if (event === 'exit' || event === 'created') exited = true
-    postHost({surface: host, event, streaming: !!streamFrame, terminal: !!openPane, ...(pane ? {pane} : {})})
+    const streamMeta =
+      host === 'desktops' && streamFrame
+        ? {
+            ...(activeStreamMachine ? {desktop: activeStreamMachine, machine: activeStreamMachine} : {}),
+            ...(activeStreamLocked !== null ? {locked: activeStreamLocked} : {}),
+          }
+        : {}
+    postHost({
+      surface: host,
+      event,
+      streaming: !!streamFrame,
+      terminal: !!openPane,
+      ...(pane ? {pane} : {}),
+      ...streamMeta,
+    })
   }
 
-  function openStream(path: string) {
+  function openStream(path: string, machineId?: string) {
     if (exited || streamFrame) return
+    const inferred =
+      machineId ||
+      (() => {
+        const m = path.match(/^\/desktop\/([^/]+)\//)
+        return m ? decodeSingleDesktopSegment(m[1]) || '' : ''
+      })()
+    activeStreamMachine = inferred
+    activeStreamLocked = null
     const frame = document.createElement('iframe')
     frame.id = 'desktopViewer'
     frame.title = 'Remote desktop'
@@ -4854,6 +4967,8 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   function closeStream() {
     streamFrame?.remove()
     streamFrame = null
+    activeStreamMachine = ''
+    activeStreamLocked = null
     $('shell').inert = false
     hostEvent('state')
     void refreshDesktops(true)
@@ -4894,12 +5009,66 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     hostEvent('exit')
   }
 
+  window.addEventListener('message', event => {
+    if (event.origin !== location.origin || !streamFrame || event.source !== streamFrame.contentWindow) return
+    const data = event.data
+    if (!data || typeof data !== 'object') return
+    if (data.type === 'reflex:close-stream') {
+      if (host) closeStream()
+      return
+    }
+    if (data.type === 'reflex:lock-state') {
+      const locked: boolean | null = typeof data.locked === 'boolean' ? data.locked : null
+      const desktopId =
+        (typeof data.machine === 'string' && data.machine) ||
+        (typeof data.desktop === 'string' && data.desktop) ||
+        activeStreamMachine
+      activeStreamLocked = locked
+      if (desktopId) activeStreamMachine = desktopId
+      window.webkit?.messageHandlers?.reflexNative?.postMessage({
+        type: 'lock-state',
+        machine: desktopId,
+        desktop: desktopId,
+        locked,
+      })
+      if (host) {
+        postHost({
+          surface: host,
+          event: 'state',
+          streaming: !!streamFrame,
+          terminal: !!openPane,
+          ...(desktopId ? {desktop: desktopId, machine: desktopId} : {}),
+          locked,
+        })
+      }
+      return
+    }
+    if (data.type === 'reflex:unlock-request') {
+      const desktopId =
+        (typeof data.machine === 'string' && data.machine) ||
+        (typeof data.desktop === 'string' && data.desktop) ||
+        activeStreamMachine
+      window.webkit?.messageHandlers?.reflexNative?.postMessage({
+        type: 'unlock-request',
+        machine: desktopId,
+        desktop: desktopId,
+      })
+      if (host) {
+        postHost({
+          type: 'unlock-request',
+          surface: host,
+          event: 'state',
+          streaming: !!streamFrame,
+          terminal: !!openPane,
+          ...(desktopId ? {desktop: desktopId, machine: desktopId} : {}),
+          locked: activeStreamLocked,
+        })
+      }
+    }
+  })
+
   if (host) {
     window.reflexHostBack = hostBack
-    window.addEventListener('message', event => {
-      if (event.origin === location.origin && streamFrame && event.source === streamFrame.contentWindow &&
-          event.data?.type === 'reflex:close-stream') closeStream()
-    })
     window.__reflexNativeKey = (...args) => streamFrame?.contentWindow?.__reflexNativeKey?.(...args)
     window.__reflexNativeFullscreen = (...args) => streamFrame?.contentWindow?.__reflexNativeFullscreen?.(...args)
   }
@@ -6945,15 +7114,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const h = location.hash
     if (host) {
       if (host === 'desktops' && h.startsWith('#desktop/')) {
-        let m: string
-        try {
-          m = decodeURIComponent(h.slice('#desktop/'.length))
-        } catch {
-          return
-        }
-        if (m) {
+        const rawSeg = h.slice('#desktop/'.length)
+        if (rawSeg) {
           history.replaceState(null, '', '#desktops')
-          openDesktopDeepLink(m)
+          openDesktopDeepLink(rawSeg)
         }
       }
       return
@@ -6977,16 +7141,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     } else if (h === '#desktops') {
       switchTab('desktops')
     } else if (h.startsWith('#desktop/')) {
-      let m: string
-      try {
-        m = decodeURIComponent(h.slice('#desktop/'.length))
-      } catch {
-        return
-      }
-      if (m) {
+      const rawSeg = h.slice('#desktop/'.length)
+      if (rawSeg) {
         history.replaceState(null, '', '#desktops')
-        switchTab('desktops')
-        void startDesktop(m)
+        openDesktopDeepLink(rawSeg)
       }
     }
   }
@@ -7065,7 +7223,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         void refreshDesktops(true)
       }
       handleHash()
-      if (pendingDesktopOpen) openDesktopDeepLink(pendingDesktopOpen)
+      if (pendingDesktopOpen) openDesktopDeepLinkInternal(pendingDesktopOpen, true)
     } else if (embedded) {
       hostEvent('exit')
       return

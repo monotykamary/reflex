@@ -7357,11 +7357,14 @@ html[data-reflex-host="palette"] #root { display: none; }
   border: 0.75px solid var(--key-rim); background: color-mix(in srgb, var(--key-bg) 70%, transparent);
   color: var(--key-ink); font: 500 12.5px/1 var(--sans); outline: none;
 }
-.rkbd-cmd-more {
+.rkbd-cmd-more,
+.rkbd-cmd-close {
   flex: none; width: 32px; height: 32px; border-radius: 9px;
   border: 0.75px solid var(--key-rim); background: var(--key-mod-bg);
   color: var(--key-ink); font: 700 14px/1 var(--sans); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
 }
+.rkbd-cmd-close svg { width: 15px; height: 15px; display: block; }
 .rkbd-cmd-tiles,
 .rkbd-command-grid {
   flex: 1;

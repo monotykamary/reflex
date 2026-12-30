@@ -612,6 +612,268 @@ try {
     console.log('Meniscus x Nimvo 1.14 overlay tests passed')
     await page.close()
   }
+
+  // Adversarial Review Regression Suite:
+  // XSS sanitization, 320px/375px/Abc zero-overlap budgeting, async Command Grid stale-focus rejection,
+  // honest stats popover, overflow app:<bundle> launch, Peek draft preservation + live /api/state tuck dot,
+  // seam downward tuck + >=40px tuck hit pad, unlock-request without blind pointer click, and Abc one-shot IME!
+  {
+    const page = await browser.newPage({viewport: {width: 375, height: 812}, isMobile: true, hasTouch: true})
+    page.setDefaultTimeout(4500)
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
+
+    const xssPayload = '<img src=x onerror="window.__xssFired=1">EvilApp'
+    const peekXssTitle = '<img src=x onerror="window.__xssFired=2">EvilAgent'
+    const peekXssBody = '<img src=x onerror="window.__xssFired=3">Question?'
+    let hostCtx = {ok: true, bundleId: 'com.apple.Safari', appName: xssPayload, locked: false, focusGen: 10, supported: true}
+    let statePayload = {
+      agents: [],
+      inbox: [{id: 'info-1', kind: 'ready', title: 'Done notice', body: 'Non-actionable'}],
+    }
+    let sendReplyOk = false
+    let actionReturnMalformed = false
+    const launchedBundles = []
+
+    await page.route('https://reflex.test/**', async (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (['/voxl-overlay.js', '/keyboard.js'].includes(path)) {
+        return route.fulfill({
+          body: await readFile(new URL('../../web' + path, import.meta.url)),
+          contentType: 'text/javascript',
+        })
+      }
+      if (path === '/desktop/mini/reflex-desktop-context') {
+        return route.fulfill({json: hostCtx})
+      }
+      if (path === '/desktop/mini/reflex-desktop-action') {
+        if (actionReturnMalformed) {
+          return route.fulfill({status: 200, contentType: 'text/plain', body: 'not-json'})
+        }
+        const body = JSON.parse(route.request().postData() || '{}')
+        return route.fulfill({json: {ok: true, action: body.action}})
+      }
+      if (path === '/api/desktops/apps') {
+        const body = JSON.parse(route.request().postData() || '{}')
+        if (body.bundle) {
+          launchedBundles.push(body.bundle)
+          return route.fulfill({json: {ok: true}})
+        }
+        return route.fulfill({
+          json: {
+            ok: true,
+            apps: [{id: 'com.apple.Notes', name: xssPayload, running: true}],
+          },
+        })
+      }
+      if (path === '/api/state') {
+        return route.fulfill({json: statePayload})
+      }
+      if (path === '/api/send') {
+        if (!sendReplyOk) {
+          return route.fulfill({status: 200, json: {ok: false, error: 'Agent busy'}})
+        }
+        return route.fulfill({status: 200, json: {ok: true}})
+      }
+      if (path !== '/desktop/mini/') return route.fulfill({json: {ok: true}})
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `
+          <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+          <style>html,body{overflow:hidden;height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;background:#090b10}
+          #surface{position:relative;width:100vw;aspect-ratio:1.6;background:#38435b}
+          #pad{position:fixed;inset:0}#tools,#kbd{position:fixed}#kbd{opacity:0;pointer-events:none}</style>
+          <div id="pad" hidden></div>
+          <div id="surface" tabindex="0"><canvas id="screen" style="width:100%;height:100%;position:absolute"></canvas><div id="pointer"></div></div>
+          <textarea id="kbd"></textarea>
+          <div id="tools" class="mic"><button id="kb-btn"></button><button id="mic-btn"></button><button id="tp-btn"></button></div>
+          <script>
+            window.__xssFired = 0
+            window.nativeMsgs = []
+            window.webkit = {messageHandlers: {reflexNative: {postMessage: m => window.nativeMsgs.push(m)}}}
+            window.surfaceKeys = []
+            window.surfaceClicks = []
+            window.imeTexts = []
+            surface.addEventListener('keydown', e => window.surfaceKeys.push({key: e.key, code: e.code, meta: e.metaKey}))
+            surface.addEventListener('pointerdown', e => { if (e.pointerId === -2) window.surfaceClicks.push('down') })
+            kbd.addEventListener('compositionend', e => window.imeTexts.push(e.data))
+          </script>
+          <script defer src="/voxl-overlay.js" data-reflex-desktop-controls></script>`,
+      })
+    })
+
+    await page.goto('https://reflex.test/desktop/mini/')
+    const toolbar = page.locator('#rx-toolbar')
+    await toolbar.waitFor()
+
+    // Helper: assert ZERO bounding-box overlap between visible toolbar buttons AND >=36px hit targets AND within viewport!
+    async function assertToolbarNoOverlap(label) {
+      const report = await page.evaluate(() => {
+        const tb = document.getElementById('rx-toolbar')
+        const vw = window.innerWidth
+        const tbRect = tb.getBoundingClientRect()
+        const btns = Array.from(tb.querySelectorAll('.rx-tb-btn')).filter((b) => {
+          const cs = getComputedStyle(b)
+          return !b.hidden && cs.display !== 'none' && cs.visibility !== 'hidden'
+        })
+        const rects = btns.map((b) => {
+          const r = b.getBoundingClientRect()
+          return {id: b.dataset.tb, left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height}
+        })
+        const overlaps = []
+        for (let i = 0; i < rects.length; i++) {
+          for (let j = i + 1; j < rects.length; j++) {
+            const a = rects[i]
+            const b = rects[j]
+            const xOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left)
+            const yOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+            if (xOverlap > 0.5 && yOverlap > 0.5) overlaps.push([a.id, b.id, xOverlap, yOverlap])
+          }
+        }
+        const tooSmall = rects.filter((r) => r.width < 35.5 || r.height < 35.5)
+        return {vw, tbLeft: tbRect.left, tbRight: tbRect.right, count: rects.length, overlaps, tooSmall}
+      })
+      assert.deepEqual(report.overlaps, [], `${label}: zero overlap (${JSON.stringify(report)})`)
+      assert.deepEqual(report.tooSmall, [], `${label}: all targets >=36px (${JSON.stringify(report)})`)
+      assert.ok(report.tbLeft >= -1 && report.tbRight <= report.vw + 1, `${label}: fits inside viewport (${JSON.stringify(report)})`)
+    }
+
+    // 1. 375px portrait normal & Abc mode: zero overlap, >=36px targets
+    await assertToolbarNoOverlap('375px normal')
+    await page.locator('#rx-toolbar [data-tb=abc]').tap()
+    await page.locator('#rx-toolbar [data-tb=abc-mod-meta]').waitFor()
+    await assertToolbarNoOverlap('375px Abc')
+
+    // 1b. Abc one-shot modifier applies ONLY to first char of IME insertion + fast separate keystroke is NOT eaten!
+    await page.locator('#rx-toolbar [data-tb=abc-mod-meta]').tap()
+    await page.evaluate(() => {
+      window.surfaceKeys.length = 0
+      window.imeTexts.length = 0
+      const kbd = document.getElementById('kbd')
+      kbd.dispatchEvent(new InputEvent('beforeinput', {inputType: 'insertText', data: 'abc', bubbles: true, cancelable: true}))
+      // Fast separate keystroke 10ms later with different char must NOT be suppressed
+      const e = new InputEvent('beforeinput', {inputType: 'insertText', data: 'z', bubbles: true, cancelable: true})
+      window.__fastZDefaultPrevented = !kbd.dispatchEvent(e)
+    })
+    assert.deepEqual(
+      await page.evaluate(() => window.surfaceKeys.filter((k) => k.code !== 'MetaLeft')),
+      [{key: 'a', code: 'KeyA', meta: true}],
+      'One-shot Cmd must apply ONLY to first char of multi-char IME insertion',
+    )
+    assert.deepEqual(await page.evaluate(() => window.imeTexts), ['bc'], 'Remaining IME chars pass normally without Cmd')
+    assert.equal(await page.evaluate(() => window.__fastZDefaultPrevented), false, 'Fast unrelated keystroke must not be swallowed')
+
+    // 2. 320px portrait normal & Abc mode: zero overlap, >=36px targets!
+    await page.setViewportSize({width: 320, height: 640})
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    await assertToolbarNoOverlap('320px Abc')
+    await page.locator('#rx-toolbar [data-tb=abc]').tap()
+    await assertToolbarNoOverlap('320px normal')
+
+    // 3. Stats popover NEVER shows fabricated 60 fps / LAN / 6.4 ms / Tailscale HTTPS
+    await page.evaluate(() => window.__reflexOverlayApi.openPopover('stats'))
+    const statsText = await page.locator('#rx-popover').innerText()
+    assert.doesNotMatch(statsText, /60 fps|6\.4 ms|LAN|Tailscale HTTPS|Same Wi-Fi/)
+    assert.match(statsText, /Unavailable/)
+
+    // 4. Lock popover Sleep subtitle accurately says "System sleep" & malformed HTTP 200 action returns false
+    await page.evaluate(() => window.__reflexOverlayApi.openPopover('lock'))
+    assert.match(await page.locator('#rx-popover').innerText(), /System sleep/)
+    actionReturnMalformed = true
+    assert.equal(await page.evaluate(() => window.__reflexOverlayApi.sendDesktopAction('lock', 10)), false)
+    actionReturnMalformed = false
+    await page.evaluate(() => window.__reflexOverlayApi.closePopovers())
+
+    // 5. XSS test: remote app name + Peek title/body with <img onerror=...> rendered via textContent (zero injected <img>!)
+    await page.evaluate(() => {
+      window.__reflexOverlayApi.togglePinnedBundle('com.apple.Notes')
+    })
+    await page.evaluate(() => window.__reflexOverlayApi.openPopover('overflow'))
+    assert.equal(await page.locator('#rx-popover img').count(), 0, 'Overflow menu must never inject <img> from remote app names')
+    assert.equal(await page.evaluate(() => window.__xssFired), 0)
+
+    // 5b. Clicking overflow app:<bundle> launches the real bundle!
+    await page.locator('#rx-popover button').filter({hasText: xssPayload}).tap()
+    await page.waitForFunction(() => true)
+    assert.deepEqual(launchedBundles, ['com.apple.Notes'], 'Overflow app:<bundle> must invoke shared launchPinnedApp')
+
+    // 6. Live /api/state background refresh: ignores non-actionable inbox, updates tuck dot WITHOUT opening Peek!
+    await page.setViewportSize({width: 960, height: 760})
+    // Downward seam tuck swipe on bottom-docked toolbar + >=40px tuck hit pad!
+    const seamBox = await toolbar.boundingBox()
+    await page.mouse.move(seamBox.x + seamBox.width / 2, seamBox.y + seamBox.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(seamBox.x + seamBox.width / 2, seamBox.y + seamBox.height / 2 + 40, {steps: 4})
+    await page.mouse.up()
+    await page.locator('#rx-tuck-tab').waitFor()
+    const tuckBox = await page.locator('#rx-tuck-tab').boundingBox()
+    assert.ok(tuckBox.width >= 40 && tuckBox.height >= 40, `Tuck tab hit target must be >=40px, got ${JSON.stringify(tuckBox)}`)
+    // Initially only non-actionable 'ready' item -> amber dot stays hidden
+    assert.equal(await page.locator('#rx-tuck-tab .rx-tuck-amber-dot').isVisible(), false)
+    // Now /api/state transitions to an actionable 'ask' with XSS payload -> background poll updates tuck dot WITHOUT opening Peek!
+    statePayload = {
+      agents: [{pane: 'core:1', status: 'blocked', title: peekXssTitle}],
+      inbox: [{id: 'ask-1', kind: 'ask', pane: 'core:1', title: peekXssTitle, body: peekXssBody}],
+    }
+    await page.waitForFunction(
+      () => {
+        const dot = document.querySelector('#rx-tuck-tab .rx-tuck-amber-dot')
+        return dot && !dot.hidden
+      },
+      {timeout: 7000},
+    )
+    assert.equal(await page.locator('#rx-peek-sheet.open').count(), 0, 'Tuck dot updated live without opening Peek')
+
+    // Unfurl & open Peek: verify zero XSS <img> injection + draft preserved on error + cleared with "Queued" on success!
+    await page.locator('#rx-tuck-tab').tap()
+    await toolbar.waitFor()
+    await page.locator('#rx-toolbar [data-tb=agent-bead]').tap()
+    await page.locator('#rx-peek-sheet.open').waitFor()
+    assert.equal(await page.locator('#rx-peek-sheet img').count(), 0, 'Peek sheet must never inject <img> from agent title/body')
+    assert.equal(await page.evaluate(() => window.__xssFired), 0)
+    const peekInput = page.locator('#rx-peek-form input')
+    await peekInput.fill('retryable draft')
+    sendReplyOk = false
+    await page.locator('#rx-peek-form button[type=submit]').click()
+    await page.waitForTimeout(150)
+    assert.equal(await peekInput.inputValue(), 'retryable draft', 'Draft MUST be preserved on send error')
+    assert.equal(await page.locator('#rx-peek-sheet.open').count(), 1, 'Peek stays open on send error')
+    sendReplyOk = true
+    await page.locator('#rx-peek-form button[type=submit]').click()
+    await page.locator('#rx-peek-sheet:not(.open)').waitFor({state: 'attached'})
+    assert.match(await page.locator('#rx-cam-toast').innerText(), /Queued/)
+
+    // 7. Async focus-change validation between Command Grid render and tap rejects stale command and closes grid!
+    await page.locator('#rx-toolbar [data-tb=front-app]').tap()
+    await page.locator('#rx-keydeck-host .rkbd-cmd-grid:not([hidden])').waitFor()
+    await page.evaluate(() => { window.surfaceKeys.length = 0 })
+    // Host focus changes on the Mac BEFORE user taps a Safari tile!
+    hostCtx = {ok: true, bundleId: 'com.apple.finder', appName: 'Finder', locked: false, focusGen: 11, supported: true}
+    await page.locator('#rx-keydeck-host .rkbd-cmd-tile').first().click()
+    await page.locator('#rx-keydeck-host .rkbd-cmd-grid[hidden]').waitFor({state: 'attached'})
+    assert.deepEqual(await page.evaluate(() => window.surfaceKeys), [], 'Stale Command Grid tap must NOT fire shortcut at wrong app')
+    assert.match(await page.locator('#rx-cam-toast').innerText(), /Focus changed/)
+
+    // 8. Unlock pill notifies native host with unlock-request and NEVER blindly clicks remote pointer coordinates!
+    hostCtx = {ok: true, bundleId: null, appName: null, locked: true, focusGen: 12, supported: true}
+    await page.evaluate(() => window.__reflexOverlayApi.pollDesktopContext(true))
+    await page.locator('#rx-unlock-pill.show').waitFor()
+    await page.evaluate(() => {
+      window.surfaceClicks.length = 0
+      window.nativeMsgs.length = 0
+    })
+    await page.locator('#rx-unlock-pill').tap()
+    assert.deepEqual(await page.evaluate(() => window.surfaceClicks), [], 'Unlock pill must NEVER blindly click remote pointer coordinates')
+    assert.equal(
+      await page.evaluate(() => window.nativeMsgs.some((m) => m && m.type === 'unlock-request')),
+      true,
+      'Unlock pill notifies native host with unlock-request',
+    )
+
+    assert.deepEqual(errors, [])
+    console.log('Adversarial review regression tests passed')
+    await page.close()
+  }
 } catch (err) {
   failed = true
   console.error(err)

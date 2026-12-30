@@ -58,6 +58,46 @@ function withDom<T>(width: number, fn: (win: Window) => T): T {
   }
 }
 
+async function withDomAsync<T>(width: number, fn: (win: Window) => Promise<T>): Promise<T> {
+  const win = new Window({url: 'https://reflex.test/', width, height: 844})
+  const prevDoc = globalThis.document
+  const prevWin = globalThis.window
+  const prevLS = globalThis.localStorage
+  const prevPE = globalThis.PointerEvent
+  const prevKE = globalThis.KeyboardEvent
+  const prevME = globalThis.MouseEvent
+  const prevWE = globalThis.WheelEvent
+  const prevCE = globalThis.CustomEvent
+  const prevNav = globalThis.navigator
+  Object.assign(globalThis, {
+    document: win.document,
+    window: win,
+    localStorage: win.localStorage,
+    PointerEvent: win.PointerEvent,
+    KeyboardEvent: win.KeyboardEvent,
+    MouseEvent: win.MouseEvent,
+    WheelEvent: win.WheelEvent,
+    CustomEvent: win.CustomEvent,
+    navigator: win.navigator,
+  })
+  try {
+    return await fn(win)
+  } finally {
+    Object.assign(globalThis, {
+      document: prevDoc,
+      window: prevWin,
+      localStorage: prevLS,
+      PointerEvent: prevPE,
+      KeyboardEvent: prevKE,
+      MouseEvent: prevME,
+      WheelEvent: prevWE,
+      CustomEvent: prevCE,
+      navigator: prevNav,
+    })
+    win.close()
+  }
+}
+
 test('Compact Portrait 5-row KeyDeck renders nested 3-layer shell, dual legends, and Symbol/Fn layer', () => {
   withDom(393, (win) => {
     const rawHost = win.document.createElement('div')
@@ -741,5 +781,189 @@ test('liveMirror streams incremental desktop dictation diffs and rolls back with
     expect(hwEvents.map((e) => `${e.type}:${e.code}`)).toEqual(['keydown:Enter', 'keyup:Enter'])
 
     ctrl.destroy()
+  })
+})
+
+test('Live Mirror discards buffer and stops recognition WITHOUT replaying backspaces or Return on focus change, lock, or setLiveMirror(false)', () => {
+  withDom(740, (win) => {
+    const rawHost = win.document.createElement('div')
+    win.document.body.appendChild(rawHost)
+    const host = asEl(rawHost)
+
+    let abortCalls = 0
+    class FakeSpeechRec {
+      continuous = false
+      interimResults = false
+      lang = 'en-US'
+      onresult: ((ev: {results: ArrayLike<{isFinal: boolean; 0: {transcript: string}}>}) => void) | null = null
+      onerror: ((ev: {error: string}) => void) | null = null
+      onend: (() => void) | null = null
+      start() {}
+      stop() {}
+      abort() {
+        abortCalls++
+      }
+    }
+    ;(win as unknown as {SpeechRecognition?: typeof FakeSpeechRec}).SpeechRecognition = FakeSpeechRec
+
+    const mirroredTexts: string[] = []
+    const hwEvents: {type: string; code: string}[] = []
+    const ctrl = create(host, {
+      variant: 'clamshell',
+      outputMode: 'desktop',
+      frontmostApp: 'com.apple.Safari',
+      targetLabel: 'Safari',
+      liveMirror: true,
+      onDesktopText: (text) => mirroredTexts.push(text),
+      onHardwareKey: (type, ev) => hwEvents.push({type, code: ev.code}),
+    })
+
+    // 1. Focus / context change aborts recognition and discards buffer with ZERO backspaces or Return
+    ctrl.startDictation()
+    ctrl.setDictationTranscript('draft in safari')
+    expect(mirroredTexts).toEqual(['draft in safari'])
+    hwEvents.length = 0
+    const abortsBeforeFocus = abortCalls
+
+    ctrl.setContext({bundleId: 'com.apple.finder', focusGen: 2, targetLabel: 'Finder'})
+    expect(abortCalls).toBeGreaterThan(abortsBeforeFocus)
+    expect(ctrl.getState().dictating).toBe(false)
+    expect(hwEvents).toEqual([])
+    ctrl.cancelDictation()
+    ctrl.commitDictation(true)
+    expect(hwEvents).toEqual([])
+
+    // 2. setLocked(true) aborts recognition and discards buffer with ZERO backspaces or Return
+    ctrl.startDictation()
+    ctrl.setDictationTranscript('secret note')
+    hwEvents.length = 0
+    const abortsBeforeLock = abortCalls
+
+    ctrl.setLocked(true)
+    expect(abortCalls).toBeGreaterThan(abortsBeforeLock)
+    expect(ctrl.getState().dictating).toBe(false)
+    expect(hwEvents).toEqual([])
+    ctrl.commitDictation(true)
+    expect(hwEvents).toEqual([])
+    ctrl.setLocked(false)
+
+    // 3. setLiveMirror(false) aborts recognition and discards buffer with ZERO backspaces or Return
+    ctrl.startDictation()
+    ctrl.setDictationTranscript('live text')
+    hwEvents.length = 0
+    const abortsBeforeOff = abortCalls
+
+    ctrl.setLiveMirror(false)
+    expect(abortCalls).toBeGreaterThan(abortsBeforeOff)
+    expect(ctrl.getState().dictating).toBe(false)
+    expect(hwEvents).toEqual([])
+    ctrl.cancelDictation()
+    ctrl.commitDictation(true)
+    expect(hwEvents).toEqual([])
+
+    ctrl.destroy()
+  })
+})
+
+test('Async Command Grid focus validation rejects stale bundle/focusGen and closes grid; setContext skips rebuild when unchanged; accessible close button and 7-locale dictation init work', async () => {
+  await withDomAsync(740, async (win) => {
+    const rawHost = win.document.createElement('div')
+    win.document.body.appendChild(rawHost)
+    const host = asEl(rawHost)
+
+    let asyncAllow = false
+    const seenExpected: Array<{bundleId: string | null; focusGen: number; preset: string}> = []
+    const hwEvents: {type: string; code: string}[] = []
+    const ctrl = create(host, {
+      variant: 'compact',
+      outputMode: 'desktop',
+      frontmostApp: 'com.apple.Safari',
+      dictationLang: 'ja-JP',
+      onValidateFocus: async (expected) => {
+        seenExpected.push(expected)
+        await Promise.resolve()
+        return asyncAllow
+      },
+      onHardwareKey: (type, ev) => hwEvents.push({type, code: ev.code}),
+    })
+
+    // Unified 7-locale init from dictationLang option
+    expect(ctrl.getState().dictationLanguage).toBe('日本語')
+    expect(ctrl.getState().dictationLanguageCode).toBe('ja-JP')
+    expect(ctrl.setDictationLanguage('de-DE')).toBe('Deutsch')
+
+    ctrl.setContext({bundleId: 'com.apple.Safari', focusGen: 7, targetLabel: 'Safari'})
+    ctrl.setCommandGridOpen(true)
+    expect(ctrl.isCommandGridOpen()).toBe(true)
+
+    // Accessible close button exists inside Command Grid
+    const closeBtn = asEl(host.querySelector('.rkbd-cmd-close'))
+    expect(closeBtn).toBeTruthy()
+    expect(closeBtn.getAttribute('aria-label')).toBe('Close app commands')
+    closeBtn.click()
+    expect(ctrl.isCommandGridOpen()).toBe(false)
+
+    // Reopen and verify setContext with unchanged bundle/preset/title skips DOM tile rebuild
+    ctrl.setCommandGridOpen(true)
+    const firstTileBefore = host.querySelector('.rkbd-cmd-tile')
+    ctrl.setContext({bundleId: 'com.apple.Safari', focusGen: 7, targetLabel: 'Safari'})
+    expect(host.querySelector('.rkbd-cmd-tile')).toBe(firstTileBefore)
+
+    // Async focus validation rejection closes stale Command Grid and blocks shortcut dispatch
+    asyncAllow = false
+    asEl(firstTileBefore).click()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(seenExpected.at(-1)).toEqual({bundleId: 'com.apple.Safari', focusGen: 7, preset: 'safari'})
+    expect(hwEvents).toEqual([])
+    expect(ctrl.isCommandGridOpen()).toBe(false)
+
+    // Async focus validation approval dispatches shortcut cleanly
+    ctrl.setCommandGridOpen(true)
+    asyncAllow = true
+    asEl(host.querySelector('.rkbd-cmd-tile')).click()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(hwEvents.length).toBeGreaterThan(0)
+
+    // Passing "" or null closes Command Grid cleanly
+    ctrl.setContext({bundleId: ''})
+    expect(ctrl.isCommandGridOpen()).toBe(false)
+
+    ctrl.destroy()
+  })
+})
+
+test('Viewport segments geometry distinguishes vertical-stack clamshell from horizontal-split landscape', () => {
+  withDom(500, (win) => {
+    // Side-by-side horizontal segments on a 500px window MUST NOT force clamshell
+    Object.defineProperty(win, 'visualViewport', {
+      configurable: true,
+      value: {
+        segments: [
+          {left: 0, top: 0, width: 250, height: 800},
+          {left: 250, top: 0, width: 250, height: 800},
+        ],
+      },
+    })
+    const rawHostA = win.document.createElement('div')
+    win.document.body.appendChild(rawHostA)
+    const ctrlA = create(asEl(rawHostA), {variant: 'auto'})
+    expect(ctrlA.getState().variant).toBe('compact')
+    ctrlA.destroy()
+
+    // Vertically stacked segments MUST detect clamshell
+    Object.defineProperty(win, 'visualViewport', {
+      configurable: true,
+      value: {
+        segments: [
+          {left: 0, top: 0, width: 500, height: 400},
+          {left: 0, top: 414, width: 500, height: 400},
+        ],
+      },
+    })
+    const rawHostB = win.document.createElement('div')
+    win.document.body.appendChild(rawHostB)
+    const ctrlB = create(asEl(rawHostB), {variant: 'auto'})
+    expect(ctrlB.getState().variant).toBe('clamshell')
+    ctrlB.destroy()
   })
 })

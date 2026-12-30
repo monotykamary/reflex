@@ -84,9 +84,14 @@ export interface Options {
   miniPad?: boolean
   liveMirror?: boolean
   targetLabel?: string
+  dictationLang?: string
   onCommandGridChange?: (open: boolean) => void
   onDictationStateChange?: (state: {active: boolean; text: string; language: string}) => void
-  onValidateFocus?: () => boolean
+  onValidateFocus?: (expected: {
+    bundleId: string | null
+    focusGen: number
+    preset: string
+  }) => boolean | Promise<boolean>
 }
 
 type Timer = ReturnType<typeof setTimeout>
@@ -134,10 +139,43 @@ const MOD_HW_MAP: Record<Modifier, {key: string; code: string}> = {
   function: {key: 'Fn', code: 'Fn'},
 }
 
+type SegmentRectLike = {top: number; left: number; width: number; height: number}
+
+function classifyViewportSegments(segs: unknown): 'vertical-stack' | 'horizontal-split' | null {
+  if (!Array.isArray(segs) || segs.length < 2) return null
+  const a = segs[0] as Partial<SegmentRectLike> | null | undefined
+  const b = segs[1] as Partial<SegmentRectLike> | null | undefined
+  if (
+    !a ||
+    !b ||
+    typeof a.top !== 'number' ||
+    typeof a.left !== 'number' ||
+    typeof a.width !== 'number' ||
+    typeof a.height !== 'number' ||
+    typeof b.top !== 'number' ||
+    typeof b.left !== 'number' ||
+    typeof b.width !== 'number' ||
+    typeof b.height !== 'number'
+  ) {
+    return null
+  }
+  const dy = Math.abs(a.top + a.height / 2 - (b.top + b.height / 2))
+  const dx = Math.abs(a.left + a.width / 2 - (b.left + b.width / 2))
+  if (dy > dx) return 'vertical-stack'
+  if (dx > dy) return 'horizontal-split'
+  return null
+}
+
 function detectAutoVariant(container: HTMLElement): KeyDeckVariant {
   if (typeof window !== 'undefined') {
-    const segs = (window as Window & {viewport?: {segments?: unknown[]}}).viewport?.segments
-    if (Array.isArray(segs) && segs.length >= 2) return 'clamshell'
+    const vvSegs = (window.visualViewport as (VisualViewport & {segments?: unknown[]}) | null)?.segments
+    const vpSegs = (window as Window & {viewport?: {segments?: unknown[]}}).viewport?.segments
+    const segKind = classifyViewportSegments(vvSegs) ?? classifyViewportSegments(vpSegs)
+    if (segKind === 'vertical-stack') return 'clamshell'
+    if (segKind === 'horizontal-split') {
+      const w = container.getBoundingClientRect?.().width || window.innerWidth || 390
+      return w >= CLAMSHELL_MIN_WIDTH ? 'clamshell' : 'compact'
+    }
     if (typeof window.matchMedia === 'function') {
       try {
         if (window.matchMedia('(vertical-viewport-segments: 2)').matches) return 'clamshell'
@@ -146,6 +184,18 @@ function detectAutoVariant(container: HTMLElement): KeyDeckVariant {
   }
   const w = container.getBoundingClientRect?.().width || (typeof window !== 'undefined' ? window.innerWidth : 390)
   return w >= CLAMSHELL_MIN_WIDTH ? 'clamshell' : 'compact'
+}
+
+function findDictationLangIndex(codeOrShort?: string): number {
+  if (!codeOrShort || typeof codeOrShort !== 'string') return 0
+  const needle = codeOrShort.trim().toLowerCase()
+  if (!needle) return 0
+  const exact = DICTATION_LANGUAGES.findIndex(
+    (l) => l.code.toLowerCase() === needle || l.short.toLowerCase() === needle || l.label.toLowerCase() === needle,
+  )
+  if (exact >= 0) return exact
+  const prefix = DICTATION_LANGUAGES.findIndex((l) => l.code.toLowerCase().startsWith(needle + '-'))
+  return prefix >= 0 ? prefix : 0
 }
 
 function loadCustomShortcuts(): ShortcutPreset[] {
@@ -218,7 +268,13 @@ export function create(container: HTMLElement, opts: Options = {}) {
   let variantPref: 'auto' | KeyDeckVariant = opts.variant || 'auto'
   let activeVariant: KeyDeckVariant = variantPref === 'auto' ? detectAutoVariant(container) : variantPref
   let activeLayer: KeyDeckLayer = 'primary'
-  let frontmostApp: string = opts.frontmostApp ? resolveAppPreset(opts.frontmostApp) : defaultFrontmostApp
+  const normalizeBundle = (v: string | null | undefined): string | null => {
+    if (typeof v !== 'string') return null
+    const t = v.trim()
+    return t ? t : null
+  }
+  let currentBundleId: string | null = normalizeBundle(opts.frontmostApp)
+  let frontmostApp: string = currentBundleId ? resolveAppPreset(currentBundleId) : defaultFrontmostApp
   let showCornerFlicks = opts.showCornerFlicks ?? outputMode === 'terminal'
   const baseShowAccessoryBar = opts.showAccessoryBar ?? true
   let externalToolbar = Boolean(opts.externalToolbar)
@@ -227,6 +283,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
   let miniPadEl: HTMLElement | null = null
   let liveMirrorEnabled = Boolean(opts.liveMirror)
   let mirroredText = ''
+  let mirrorOrigin: {bundleId: string | null; focusGen: number; targetLabel: string} | null = null
   let targetLabel = (opts.targetLabel || '').trim()
   let hostLocked = false
   let currentFocusGen = 0
@@ -240,10 +297,14 @@ export function create(container: HTMLElement, opts: Options = {}) {
   let macMicActive = false
   let dictationTranscript = ''
   let speechStatus = 'Listening…'
-  let dictationLangIdx = 0
+  let dictationLangIdx = findDictationLangIndex(opts.dictationLang)
   let dictationHistory: string[] = []
   let recognition: SpeechRecLike | null = null
-  let lastNotifiedDictation = {active: false, text: '', language: DICTATION_LANGUAGES[0].label as string}
+  let lastNotifiedDictation = {
+    active: false,
+    text: '',
+    language: DICTATION_LANGUAGES[dictationLangIdx].label as string,
+  }
 
   // Floating drawers / popovers
   let drawerOpen = false
@@ -401,11 +462,13 @@ export function create(container: HTMLElement, opts: Options = {}) {
     <div class="rkbd-cmd-bar">
       <input type="search" class="rkbd-cmd-search" placeholder="Find a command…" aria-label="Find a command" />
       <button type="button" class="rkbd-cmd-more" aria-label="New shortcut" title="Shortcut Builder">···</button>
+      <button type="button" class="rkbd-cmd-close" aria-label="Close app commands" title="Close commands">${ICONS.close}</button>
     </div>
     <div class="rkbd-cmd-tiles" role="grid"></div>
   `
   const cmdSearchInput = cmdGridEl.querySelector('.rkbd-cmd-search') as HTMLInputElement
   const cmdMoreBtn = cmdGridEl.querySelector('.rkbd-cmd-more') as HTMLButtonElement
+  const cmdCloseBtn = cmdGridEl.querySelector('.rkbd-cmd-close') as HTMLButtonElement
   const cmdTilesEl = cmdGridEl.querySelector('.rkbd-cmd-tiles') as HTMLElement
   keywellEl.appendChild(cmdGridEl)
 
@@ -551,8 +614,32 @@ export function create(container: HTMLElement, opts: Options = {}) {
     }
   }
 
+  const isMirrorOriginValid = (): boolean => {
+    if (!mirrorOrigin || hostLocked) return false
+    return (
+      mirrorOrigin.bundleId === currentBundleId &&
+      mirrorOrigin.focusGen === currentFocusGen &&
+      mirrorOrigin.targetLabel === targetLabel
+    )
+  }
+
+  const discardMirrorAndStopDictation = () => {
+    stopSpeechRecognizer()
+    mirroredText = ''
+    mirrorOrigin = null
+    if (dictating) {
+      dictating = false
+      dictationTranscript = ''
+      syncDictationUI()
+    }
+  }
+
   const syncLiveMirror = (nextText: string) => {
     if (!liveMirrorEnabled || outputMode !== 'desktop') return
+    if (!isMirrorOriginValid()) {
+      discardMirrorAndStopDictation()
+      return
+    }
     const prevChars = Array.from(mirroredText)
     const nextChars = Array.from(nextText)
     let common = 0
@@ -615,6 +702,17 @@ export function create(container: HTMLElement, opts: Options = {}) {
     notifyDictationState()
   }
 
+  const setDictationLanguage = (codeOrShort: string): string => {
+    dictationLangIdx = findDictationLangIndex(codeOrShort)
+    if (recognition) {
+      try {
+        recognition.lang = DICTATION_LANGUAGES[dictationLangIdx].code
+      } catch {}
+    }
+    syncDictationUI()
+    return DICTATION_LANGUAGES[dictationLangIdx].label
+  }
+
   const cycleDictationLanguage = (): string => {
     dictationLangIdx = (dictationLangIdx + 1) % DICTATION_LANGUAGES.length
     if (recognition) {
@@ -637,6 +735,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
     speechStatus = 'Listening…'
     dictating = true
     mirroredText = ''
+    mirrorOrigin = {bundleId: currentBundleId, focusGen: currentFocusGen, targetLabel}
     dictationTranscript = initialText
     buzz(8)
     if (initialText) syncLiveMirror(initialText)
@@ -704,12 +803,21 @@ export function create(container: HTMLElement, opts: Options = {}) {
     stopSpeechRecognizer()
     const committed = dictationTranscript.trim()
     if (liveMirrorEnabled && outputMode === 'desktop') {
+      if (!isMirrorOriginValid()) {
+        mirroredText = ''
+        mirrorOrigin = null
+        dictating = false
+        dictationTranscript = ''
+        syncDictationUI()
+        return ''
+      }
       syncLiveMirror(committed)
       mirroredText = ''
       if (committed && sendReturn) emitTextString('', true)
     } else if (committed) {
       emitTextString(committed, sendReturn)
     }
+    mirrorOrigin = null
     dictating = false
     dictationTranscript = ''
     if (committed && !hostLocked) {
@@ -724,10 +832,11 @@ export function create(container: HTMLElement, opts: Options = {}) {
     if (!dictating) return
     stopSpeechRecognizer()
     const partial = dictationTranscript.trim()
-    if (mirroredText.length > 0) {
+    if (mirroredText.length > 0 && liveMirrorEnabled && isMirrorOriginValid()) {
       sendDesktopBackspaces(Array.from(mirroredText).length)
-      mirroredText = ''
     }
+    mirroredText = ''
+    mirrorOrigin = null
     if (partial && !hostLocked) {
       dictationHistory = [partial, ...dictationHistory.filter((x) => x !== partial)].slice(0, 12)
     }
@@ -760,14 +869,61 @@ export function create(container: HTMLElement, opts: Options = {}) {
     }
   }
 
-  const canDispatchContextCommand = (): boolean => {
-    if (hostLocked) return false
-    if (opts.onValidateFocus && !opts.onValidateFocus()) return false
-    return true
+  const dispatchCommandGridShortcut = (
+    sc: ShortcutPreset,
+    expected: {bundleId: string | null; focusGen: number; preset: string},
+  ) => {
+    if (
+      hostLocked ||
+      expected.focusGen !== currentFocusGen ||
+      expected.bundleId !== currentBundleId ||
+      expected.preset !== frontmostApp
+    ) {
+      setCommandGridOpen(false)
+      return
+    }
+    if (!opts.onValidateFocus) {
+      fireShortcutPreset(sc)
+      return
+    }
+    let check: boolean | Promise<boolean>
+    try {
+      check = opts.onValidateFocus(expected)
+    } catch {
+      setCommandGridOpen(false)
+      return
+    }
+    if (check && typeof (check as Promise<boolean>).then === 'function') {
+      void (check as Promise<boolean>)
+        .then((ok) => {
+          if (
+            !ok ||
+            hostLocked ||
+            expected.focusGen !== currentFocusGen ||
+            expected.bundleId !== currentBundleId ||
+            expected.preset !== frontmostApp
+          ) {
+            setCommandGridOpen(false)
+            return
+          }
+          fireShortcutPreset(sc)
+        })
+        .catch(() => {
+          setCommandGridOpen(false)
+        })
+      return
+    }
+    if (!check) return
+    fireShortcutPreset(sc)
   }
 
   const renderCommandGridTiles = () => {
     const query = cmdSearchQuery.trim().toLowerCase()
+    const renderedContext = {
+      bundleId: currentBundleId,
+      focusGen: currentFocusGen,
+      preset: frontmostApp,
+    }
     const all = [...currentAppPreset().shortcuts, ...customShortcuts]
     const filtered = query
       ? all.filter(
@@ -795,8 +951,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
       tile.append(nameEl, chordEl)
       tile.addEventListener('click', (e) => {
         e.stopPropagation()
-        if (!canDispatchContextCommand()) return
-        fireShortcutPreset(sc)
+        dispatchCommandGridShortcut(sc, renderedContext)
       })
       cmdTilesEl.appendChild(tile)
     }
@@ -819,23 +974,35 @@ export function create(container: HTMLElement, opts: Options = {}) {
     cmdTilesEl.appendChild(addTile)
   }
 
+  const measureCommandGridFootprint = () => {
+    keywellEl.style.minHeight = ''
+    const wasOpen = container.classList.contains('cmd-grid-open')
+    if (wasOpen && miniPadEnabled && miniPadEl) {
+      container.classList.remove('cmd-grid-open')
+    }
+    const wellRect = keywellEl.getBoundingClientRect()
+    let measured = wellRect.height
+    if (miniPadEnabled && miniPadEl) {
+      const padRect = miniPadEl.getBoundingClientRect()
+      if (padRect.height > 0 && wellRect.height > 0) {
+        const padStyle = typeof getComputedStyle === 'function' ? getComputedStyle(miniPadEl) : null
+        const padMarginBottom = padStyle ? parseFloat(padStyle.marginBottom) || 0 : 0
+        measured = Math.max(measured, padRect.bottom + padMarginBottom - wellRect.top)
+      }
+    }
+    if (wasOpen && miniPadEnabled && miniPadEl) {
+      container.classList.add('cmd-grid-open')
+    }
+    if (measured > 0) {
+      keywellEl.style.minHeight = `${Math.round(measured)}px`
+    }
+  }
+
   const setCommandGridOpen = (open: boolean) => {
     const next = Boolean(open) && !hostLocked
     const changed = next !== commandGridOpen
     if (next && !commandGridOpen) {
-      const wellRect = keywellEl.getBoundingClientRect()
-      let measured = wellRect.height
-      if (miniPadEnabled && miniPadEl) {
-        const padRect = miniPadEl.getBoundingClientRect()
-        if (padRect.height > 0 && wellRect.height > 0) {
-          const padStyle = typeof getComputedStyle === 'function' ? getComputedStyle(miniPadEl) : null
-          const padMarginBottom = padStyle ? parseFloat(padStyle.marginBottom) || 0 : 0
-          measured = Math.max(measured, padRect.bottom + padMarginBottom - wellRect.top)
-        }
-      }
-      if (measured > 0) {
-        keywellEl.style.minHeight = `${Math.round(measured)}px`
-      }
+      measureCommandGridFootprint()
     } else if (!next) {
       keywellEl.style.minHeight = ''
     }
@@ -875,6 +1042,10 @@ export function create(container: HTMLElement, opts: Options = {}) {
   cmdMoreBtn.addEventListener('click', (e) => {
     e.stopPropagation()
     openShortcutBuilder()
+  })
+  cmdCloseBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    setCommandGridOpen(false)
   })
 
   // ---------- Accessory Strip, Drawers & Shortcut Builder ----------
@@ -966,7 +1137,14 @@ export function create(container: HTMLElement, opts: Options = {}) {
       const btn = document.createElement('button')
       btn.type = 'button'
       btn.className = 'rkbd-pop-item' + (item.active ? ' active' : '')
-      btn.innerHTML = `<span>${item.label}</span>${item.meta ? `<kbd>${item.meta}</kbd>` : ''}`
+      const lbl = document.createElement('span')
+      lbl.textContent = item.label
+      btn.appendChild(lbl)
+      if (item.meta) {
+        const kbdEl = document.createElement('kbd')
+        kbdEl.textContent = item.meta
+        btn.appendChild(kbdEl)
+      }
       btn.addEventListener('click', (e) => {
         e.stopPropagation()
         closePopovers()
@@ -1008,7 +1186,17 @@ export function create(container: HTMLElement, opts: Options = {}) {
       btn.type = 'button'
       btn.className = 'rkbd-pop-item' + (item.active ? ' mic-live' : '')
       btn.disabled = Boolean(item.disabled)
-      btn.innerHTML = `<div class="rkbd-pop-col"><b>${item.label}</b>${item.sub ? `<small>${item.sub}</small>` : ''}</div>`
+      const col = document.createElement('div')
+      col.className = 'rkbd-pop-col'
+      const titleEl = document.createElement('b')
+      titleEl.textContent = item.label
+      col.appendChild(titleEl)
+      if (item.sub) {
+        const subEl = document.createElement('small')
+        subEl.textContent = item.sub
+        col.appendChild(subEl)
+      }
+      btn.appendChild(col)
       btn.addEventListener('click', (e) => {
         e.stopPropagation()
         closePopovers()
@@ -2440,10 +2628,14 @@ export function create(container: HTMLElement, opts: Options = {}) {
   }
 
   const onWindowResize = () => {
-    keywellEl.style.minHeight = ''
     if (variantPref === 'auto') {
       const detected = detectAutoVariant(container)
       if (detected !== activeVariant) setVariant('auto')
+    }
+    if (commandGridOpen) {
+      measureCommandGridFootprint()
+    } else {
+      keywellEl.style.minHeight = ''
     }
   }
   if (typeof window !== 'undefined') {
@@ -2472,6 +2664,56 @@ export function create(container: HTMLElement, opts: Options = {}) {
   renderAccessoryBar()
   renderGrid()
 
+  const applyContextUpdate = (ctx: {
+    bundleId?: string | null
+    focusGen?: number
+    targetLabel?: string
+    title?: string
+  }) => {
+    const hasBundle = 'bundleId' in ctx
+    const nextBundle = hasBundle ? normalizeBundle(ctx.bundleId) : currentBundleId
+    const nextPreset = hasBundle
+      ? nextBundle
+        ? resolveAppPreset(nextBundle)
+        : defaultFrontmostApp
+      : frontmostApp
+    const nextFocusGen = typeof ctx.focusGen === 'number' ? ctx.focusGen : currentFocusGen
+    const hasTarget = typeof ctx.targetLabel === 'string' || typeof ctx.title === 'string'
+    const nextTarget = hasTarget ? ((ctx.targetLabel ?? ctx.title ?? '') as string).trim() : targetLabel
+
+    const bundleChanged = nextBundle !== currentBundleId
+    const presetChanged = nextPreset !== frontmostApp
+    const focusGenChanged = nextFocusGen !== currentFocusGen
+    const targetChanged = nextTarget !== targetLabel
+
+    if ((liveMirrorEnabled || mirroredText.length > 0) && (bundleChanged || focusGenChanged || targetChanged)) {
+      discardMirrorAndStopDictation()
+    }
+
+    currentBundleId = nextBundle
+    frontmostApp = nextPreset
+    currentFocusGen = nextFocusGen
+    if (hasTarget) {
+      targetLabel = nextTarget
+      syncDictationTargetUI()
+    }
+
+    if (hasBundle && nextBundle == null) {
+      setCommandGridOpen(false)
+      if (bundleChanged || presetChanged) {
+        renderAccessoryBar()
+        if (drawerOpen) renderDrawer()
+      }
+      return
+    }
+
+    const tileMetaChanged = bundleChanged || presetChanged || targetChanged
+    if (!tileMetaChanged) return
+    renderAccessoryBar()
+    if (drawerOpen) renderDrawer()
+    if (commandGridOpen) renderCommandGridTiles()
+  }
+
   return {
     setScale(scale: Scale) {
       container.dataset.scale = scale || 'normal'
@@ -2482,23 +2724,18 @@ export function create(container: HTMLElement, opts: Options = {}) {
     setVariant,
     setLayer,
     setFrontmostApp(appIdOrBundle: string | null, focusGen?: number) {
-      if (typeof focusGen === 'number') currentFocusGen = focusGen
-      if (appIdOrBundle == null) {
-        frontmostApp = defaultFrontmostApp
-        setCommandGridOpen(false)
-        renderAccessoryBar()
-        if (drawerOpen) renderDrawer()
-        return
-      }
-      frontmostApp = resolveAppPreset(appIdOrBundle)
-      renderAccessoryBar()
-      if (drawerOpen) renderDrawer()
-      if (commandGridOpen) renderCommandGridTiles()
+      applyContextUpdate({bundleId: appIdOrBundle, focusGen})
+    },
+    setContext(ctx: {bundleId?: string | null; focusGen?: number; targetLabel?: string; title?: string}) {
+      applyContextUpdate(ctx)
     },
     setLocked(locked: boolean) {
       hostLocked = Boolean(locked)
       container.dataset.locked = hostLocked ? '1' : '0'
       if (hostLocked) {
+        if (dictating || recognition || mirroredText.length > 0) {
+          discardMirrorAndStopDictation()
+        }
         setCommandGridOpen(false)
         closePopovers()
         if (drawerOpen) {
@@ -2528,15 +2765,29 @@ export function create(container: HTMLElement, opts: Options = {}) {
       return commandGridOpen
     },
     setTargetLabel(label: string) {
-      targetLabel = (label || '').trim()
+      const next = (label || '').trim()
+      if ((liveMirrorEnabled || mirroredText.length > 0) && next !== targetLabel) {
+        discardMirrorAndStopDictation()
+      }
+      targetLabel = next
       syncDictationTargetUI()
     },
     setLiveMirror(enabled: boolean) {
-      liveMirrorEnabled = Boolean(enabled)
+      const next = Boolean(enabled)
+      if (!next && (dictating || recognition || mirroredText.length > 0)) {
+        liveMirrorEnabled = false
+        discardMirrorAndStopDictation()
+        return
+      }
+      liveMirrorEnabled = next
       if (liveMirrorEnabled && dictating && dictationTranscript) {
+        if (!mirrorOrigin) {
+          mirrorOrigin = {bundleId: currentBundleId, focusGen: currentFocusGen, targetLabel}
+        }
         syncLiveMirror(dictationTranscript)
       }
     },
+    setDictationLanguage,
     cycleDictationLanguage,
     setMacMicActive(active: boolean) {
       const next = Boolean(active)
@@ -2555,6 +2806,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
         variant: activeVariant,
         layer: activeLayer,
         outputMode,
+        bundleId: currentBundleId,
         frontmostApp,
         focusGen: currentFocusGen,
         hostLocked,
@@ -2566,6 +2818,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
         dictating,
         dictationTranscript,
         dictationLanguage: DICTATION_LANGUAGES[dictationLangIdx].label,
+        dictationLanguageCode: DICTATION_LANGUAGES[dictationLangIdx].code,
         macMicActive,
         capsLockOn,
         modifiers: effectiveMods(),

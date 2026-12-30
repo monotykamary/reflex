@@ -976,9 +976,13 @@ export const CLAMSHELL_DESKTOP_ACTIONS: ShortcutPreset[] = [
 ]
 
 export const DICTATION_LANGUAGES = [
-  {code: 'en-US', label: 'English'},
-  {code: 'es-ES', label: 'Español'},
-  {code: 'ja-JP', label: '日本語'},
+  {code: 'en-US', short: 'US', label: 'English'},
+  {code: 'es-ES', short: 'ES', label: 'Español'},
+  {code: 'en-GB', short: 'UK', label: 'English (UK)'},
+  {code: 'fr-FR', short: 'FR', label: 'Français'},
+  {code: 'de-DE', short: 'DE', label: 'Deutsch'},
+  {code: 'ja-JP', short: 'JA', label: '日本語'},
+  {code: 'zh-CN', short: 'ZH', label: '中文'},
 ] as const
 
 export const SHORTCUT_BUILDER_TABS = {

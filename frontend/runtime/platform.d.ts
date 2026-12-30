@@ -20,6 +20,10 @@ type NativeSurfaceEvent = {event: 'haptic' | 'terminalFocus'} | {pane: string} |
   streaming: boolean
   terminal: boolean
   pane?: string
+  desktop?: string
+  machine?: string
+  locked?: boolean | null
+  type?: 'unlock-request'
 }
 interface Window {
   reflexPageVisible?: boolean
@@ -59,7 +63,8 @@ interface Window {
     mods: Partial<Record<'ctrl' | 'meta' | 'shift' | 'alt' | 'repeat', boolean>>,
   ) => void
   __reflexNativePosture?: (detail: Record<string, unknown>) => void
-  __reflexOpenDesktop?: (machineId: string) => void
+  __reflexLastNativePosture?: Record<string, unknown>
+  __reflexOpenDesktop?: (machineId: string) => {ok: boolean; queued?: boolean; error?: string}
   webkit?: {messageHandlers: {
     reflexNative?: {postMessage(data: unknown): void}
     reflexTerminal?: {postMessage(data: NativeSurfaceEvent): void}
@@ -72,6 +77,7 @@ interface Window {
       setVariant(variant: string): void
       setLayer(layer: string): void
       setFrontmostApp(appIdOrBundle: string | null, focusGen?: number): void
+      setContext(ctx: {bundleId?: string | null; focusGen?: number; targetLabel?: string; title?: string}): void
       setMacMicActive(active: boolean): void
       setLocked(locked: boolean): void
       setExternalToolbar(enabled: boolean): void
@@ -82,6 +88,7 @@ interface Window {
       isCommandGridOpen(): boolean
       setTargetLabel(label: string): void
       setLiveMirror(enabled: boolean): void
+      setDictationLanguage(codeOrShort: string): string
       cycleDictationLanguage(): string
       startDictation(initialText?: string): void
       setDictationTranscript(text: string): void
@@ -189,4 +196,7 @@ interface HTMLVideoElement {
 }
 interface HTMLMediaElement {
   _userPaused?: boolean
+}
+interface VisualViewport {
+  segments?: DOMRect[]
 }
