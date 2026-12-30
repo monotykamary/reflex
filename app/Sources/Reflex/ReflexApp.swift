@@ -1332,7 +1332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             p.onPaste = {
-                let imgs = Attachments.read(.general)
+                let imgs = Attachments.read(.general, stageFiles: true)
                 guard !imgs.isEmpty else { return false }
                 InboxModel.shared.pendingPasteImages = imgs
                 InboxModel.shared.pasteImagesTick += 1

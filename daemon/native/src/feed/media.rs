@@ -154,6 +154,7 @@ impl Feed {
                     .is_some_and(|d| file.starts_with(d.join("uploads")))
                 || path.starts_with("/private/tmp/")
                 || path.starts_with("/var/folders/")
+                || path.starts_with("/private/var/folders/")
                 || std::env::var_os("HOME")
                     .is_some_and(|h| file.starts_with(Path::new(&h).join("VCS"))));
         (referenced || workspace || local).then(|| (path.into(), mime))
@@ -297,5 +298,24 @@ async fn remote_digest_retry_requires_verified_path() -> Result<()> {
     let result = feed.copy_images(&[json!(image)], "box").await;
     tokio::time::timeout(Duration::from_secs(5), task).await??;
     assert!(result?[0].starts_with("/tmp/image-"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn staged_temp_image_is_allowed_for_remote_copy() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let feed = Feed::new(dir.path(), dir.path().join("core.sock").to_str().unwrap()).await?;
+    let staged_dir = std::env::temp_dir().join("reflex-media-test");
+    fs::create_dir_all(&staged_dir).await?;
+    let staged = staged_dir.join(format!("img-{:x}.png", rand::random::<u64>()));
+    fs::write(&staged, b"\x89PNG\r\n\x1a\n").await?;
+    let canonical = fs::canonicalize(&staged).await?;
+    let res = feed.media(canonical.to_str().unwrap(), "").await;
+    let _ = fs::remove_file(&staged).await;
+    assert!(
+        res.is_some(),
+        "expected canonical macOS temp path {} to be allowed",
+        canonical.display()
+    );
     Ok(())
 }

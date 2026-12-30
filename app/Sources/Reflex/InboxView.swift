@@ -730,6 +730,7 @@ private struct FeedReelCard: View, Equatable {
     @State private var draftTimes = DraftTimes()
     @State private var slideDrafts: [String: String] = [:]
     @State private var slideAttachments: [String: [Attachment]] = [:]
+    @State private var previewAttachment: Attachment?
     @State private var dropTargeted = false
     @State private var copyingImages = false
     @State private var sentBanner: String?
@@ -1038,19 +1039,30 @@ private struct FeedReelCard: View, Equatable {
             inbox.pendingPasteImages = []
             appendAttachments(imgs)
         }
-        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { _ in
-            let imgs = Attachments.read(NSPasteboard(name: .drag))
-            guard !imgs.isEmpty else { return false }
-            appendAttachments(imgs)
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
+            Attachments.readProviders(providers, stageFiles: true) { imgs in
+                guard !imgs.isEmpty else { return }
+                appendAttachments(imgs)
+            }
             return true
         }
         .overlay {
             if dropTargeted {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color(red: 0.25, green: 0.45, blue: 0.98), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .background(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .padding(6)
-                    .allowsHitTesting(false)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color(red: 0.25, green: 0.45, blue: 0.98), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                        .background(Color(red: 0.25, green: 0.45, blue: 0.98).opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .padding(6)
+                    Label("Drop to attach image", systemImage: "photo.badge.plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color(red: 0.16, green: 0.34, blue: 0.88).opacity(0.92), in: Capsule())
+                        .shadow(color: .black.opacity(0.24), radius: 12, y: 4)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
             }
         }
         .onDisappear { sentBannerTask?.cancel() }
@@ -1834,16 +1846,51 @@ private struct FeedReelCard: View, Equatable {
                 HStack(spacing: 6) {
                     ForEach(currentAttachments) { att in
                         ZStack(alignment: .topTrailing) {
-                            Image(nsImage: att.thumb)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 42, height: 42)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(onDark ? Color.white.opacity(0.28) : Color.primary.opacity(0.16), lineWidth: 0.8)
-                                )
                             Button {
+                                previewAttachment = att
+                            } label: {
+                                Image(nsImage: att.thumb)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 44, height: 44)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(onDark ? Color.white.opacity(0.32) : Color.primary.opacity(0.18), lineWidth: 0.85)
+                                    )
+                                    .shadow(color: .black.opacity(onDark ? 0.28 : 0.10), radius: 4, y: 1.5)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Preview image")
+                            .popover(
+                                isPresented: Binding(
+                                    get: { previewAttachment?.id == att.id },
+                                    set: { if !$0 { previewAttachment = nil } }
+                                ),
+                                arrowEdge: .top
+                            ) {
+                                VStack(spacing: 8) {
+                                    Image(nsImage: att.thumb)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(maxWidth: 320, maxHeight: 280)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    HStack(spacing: 8) {
+                                        Text("\(Int(att.thumb.size.width))×\(Int(att.thumb.size.height))")
+                                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                        Spacer(minLength: 0)
+                                        Button("Remove", role: .destructive) {
+                                            previewAttachment = nil
+                                            removeAttachment(att.id)
+                                        }
+                                        .controlSize(.small)
+                                    }
+                                }
+                                .padding(10)
+                            }
+                            Button {
+                                if previewAttachment?.id == att.id { previewAttachment = nil }
                                 removeAttachment(att.id)
                             } label: {
                                 Image(systemName: "xmark")
@@ -2011,10 +2058,18 @@ private struct FeedReelCard: View, Equatable {
         }
         beginComment()
         var list = slideAttachments[activeSlideKey] ?? []
+        let before = list.count
         list.append(contentsOf: imgs)
-        if list.count > 8 { list = Array(list.prefix(8)) }
+        let capped = list.count > 8
+        if capped { list = Array(list.prefix(8)) }
         withAnimation(Motion.micro) {
             slideAttachments[activeSlideKey] = list
+        }
+        if capped {
+            showBanner("Up to 8 images per comment")
+        } else if list.count > before {
+            let added = list.count - before
+            showBanner(added == 1 ? "Attached image" : "Attached \(added) images")
         }
         replyFocus.wrappedValue = post.id
     }
@@ -2035,7 +2090,7 @@ private struct FeedReelCard: View, Equatable {
         panel.canChooseFiles = true
         panel.prompt = "Attach"
         if panel.runModal() == .OK {
-            let found = panel.urls.compactMap(Attachments.file)
+            let found = panel.urls.compactMap(Attachments.stage)
             appendAttachments(found)
         }
     }
@@ -2065,7 +2120,7 @@ private struct FeedReelCard: View, Equatable {
         let shortName = activeShortName
         let multi = post.visualMedia.count > 1
 
-        let paths = attached.map(\.url.path)
+        let paths = attached.map { Attachments.stage($0.url)?.url.path ?? $0.url.path }
         let imgNote = paths.isEmpty ? "" : (paths.count == 1 ? " (+1 image)" : " (+\(paths.count) images)")
         if !paths.isEmpty { copyingImages = true }
         if resolveNow || !showComments { replyFocus.wrappedValue = nil }
@@ -2156,6 +2211,7 @@ private struct FeedReplyImageThumb: View {
     let path: String
     let machine: String
     @State private var image: CGImage?
+    @State private var showPreview = false
 
     private var mediaInfo: FeedMediaInfo {
         FeedMediaInfo(
@@ -2169,9 +2225,13 @@ private struct FeedReplyImageThumb: View {
 
     var body: some View {
         Button {
-            Task {
-                if let url = await MediaCache.shared.resolvePlayableURL(mediaInfo) {
-                    NSWorkspace.shared.open(url)
+            if image != nil {
+                showPreview = true
+            } else {
+                Task {
+                    if let url = await MediaCache.shared.resolvePlayableURL(mediaInfo) {
+                        NSWorkspace.shared.open(url)
+                    }
                 }
             }
         } label: {
@@ -2198,6 +2258,34 @@ private struct FeedReplyImageThumb: View {
             )
         }
         .buttonStyle(.plain)
+        .popover(isPresented: $showPreview, arrowEdge: .top) {
+            if let image {
+                VStack(spacing: 8) {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .allowedDynamicRange(.constrainedHigh)
+                        .scaledToFit()
+                        .frame(maxWidth: 360, maxHeight: 300)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    HStack {
+                        Text("\(image.width)×\(image.height)")
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        Button("Open in Preview") {
+                            showPreview = false
+                            Task {
+                                if let url = await MediaCache.shared.resolvePlayableURL(mediaInfo) {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                .padding(10)
+            }
+        }
         .help("Open \((path as NSString).lastPathComponent)")
         .task(id: "\(machine):\(path)") {
             if let hit = MediaCache.shared.cachedImage(for: mediaInfo.id) {

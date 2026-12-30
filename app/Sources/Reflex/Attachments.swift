@@ -38,24 +38,146 @@ enum Attachments {
         return f
     }
 
-    /// Images on the pasteboard: image files (copied in Finder) as they are,
-    /// image data (a screenshot, an image copied from a page) saved as PNG.
-    /// Plain text on the pasteboard wins: that paste is for the field.
-    static func read(_ pb: NSPasteboard) -> [Attachment] {
+    /// Images on the pasteboard: image files (copied in Finder) as they are (or
+    /// staged into Reflex's temp folder when `stageFiles` is true), and image data
+    /// (a screenshot or "Copy Image" from a browser/app) saved as PNG.
+    /// Real prose text on the pasteboard wins, while a bare URL/filename copied
+    /// alongside image data (e.g. Chrome/Safari "Copy Image") attaches the image.
+    static func read(_ pb: NSPasteboard, stageFiles: Bool = false) -> [Attachment] {
         let files = (pb.readObjects(forClasses: [NSURL.self], options: [
             .urlReadingFileURLsOnly: true,
             .urlReadingContentsConformToTypes: [UTType.image.identifier],
         ]) as? [URL]) ?? []
-        if !files.isEmpty { return files.compactMap(file) }
-        guard pb.string(forType: .string) == nil,
-              pb.canReadItem(withDataConformingToTypes: [UTType.image.identifier]),
-              let image = NSImage(pasteboard: pb) else { return [] }
+        if !files.isEmpty {
+            return files.compactMap { stageFiles ? stage($0) : file($0) }
+        }
+        guard hasDirectImageData(pb) else { return [] }
+        if let text = pb.string(forType: .string), !isIgnorableImageCompanionText(text, pb: pb) {
+            return []
+        }
+        guard let image = NSImage(pasteboard: pb) else { return [] }
         return save(image).map { [$0] } ?? []
+    }
+
+    private static func hasDirectImageData(_ pb: NSPasteboard) -> Bool {
+        let directTypes: [NSPasteboard.PasteboardType] = [
+            .png,
+            .tiff,
+            NSPasteboard.PasteboardType(UTType.jpeg.identifier),
+            NSPasteboard.PasteboardType(UTType.heic.identifier),
+            NSPasteboard.PasteboardType(UTType.gif.identifier),
+            NSPasteboard.PasteboardType(UTType.webP.identifier),
+        ]
+        if let items = pb.pasteboardItems {
+            for item in items {
+                if directTypes.contains(where: { item.types.contains($0) }) {
+                    return true
+                }
+            }
+        }
+        return pb.canReadItem(withDataConformingToTypes: [UTType.image.identifier])
+    }
+
+    /// Browsers and apps often attach a URL or filename as `.string` alongside
+    /// copied image pixels. Treat that companion string as ignorable so ⌘V
+    /// attaches the image instead of pasting a raw URL, while never hijacking
+    /// normal copied text.
+    private static func isIgnorableImageCompanionText(_ text: String, pb: NSPasteboard) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        if trimmed.contains("\n") || trimmed.contains("\r") { return false }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("file://") || lower.hasPrefix("data:image/") {
+            return !trimmed.contains(" ")
+        }
+        // Single image filename (e.g. copied from Quick Look / CleanShot / Preview)
+        let imageExts = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".avif", ".bmp", ".tiff", ".tif"]
+        if imageExts.contains(where: { lower.hasSuffix($0) }) && !pb.canReadItem(withDataConformingToTypes: [UTType.rtf.identifier]) {
+            return true
+        }
+        return false
     }
 
     static func file(_ url: URL) -> Attachment? {
         guard let image = NSImage(contentsOf: url) else { return nil }
         return Attachment(url: url, thumb: image)
+    }
+
+    /// Stage an image file into Reflex's private temp folder so it works
+    /// identically for local and remote Mac Feed replies (never failing
+    /// "image outside workspace") and converts exotic/oversized formats cleanly.
+    static func stage(_ url: URL) -> Attachment? {
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        let resolvedFolder = folder.resolvingSymlinksInPath().path
+        let resolvedFile = url.resolvingSymlinksInPath().path
+        if resolvedFile.hasPrefix(resolvedFolder + "/") {
+            return Attachment(url: url, thumb: image)
+        }
+        let ext = url.pathExtension.lowercased()
+        let directExts: Set<String> = ["png", "jpg", "jpeg", "webp", "gif"]
+        let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
+        if directExts.contains(ext), fileSize > 0, fileSize <= 10 * 1024 * 1024 {
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
+            let dest = folder.appendingPathComponent("image-\(stamp)-\(UUID().uuidString.prefix(4)).\(ext)")
+            if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
+                return Attachment(url: dest, thumb: image)
+            }
+        }
+        return save(image)
+    }
+
+    /// Read dragged images from both the synchronous drag pasteboard (Finder,
+    /// Desktop, CleanShot) and async `NSItemProvider`s (Chrome, Safari, Photos,
+    /// Preview, Slack).
+    @MainActor
+    static func readProviders(
+        _ providers: [NSItemProvider],
+        stageFiles: Bool = true,
+        completion: @escaping @MainActor ([Attachment]) -> Void
+    ) {
+        let sync = read(NSPasteboard(name: .drag), stageFiles: stageFiles)
+        if !sync.isEmpty {
+            completion(sync)
+            return
+        }
+        guard !providers.isEmpty else {
+            completion([])
+            return
+        }
+        Task.detached(priority: .userInitiated) {
+            var collected: [Attachment] = []
+            for provider in providers {
+                if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                    let loaded: URL? = await withCheckedContinuation { cont in
+                        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                            if let data = item as? Data, let u = URL(dataRepresentation: data, relativeTo: nil) {
+                                cont.resume(returning: u)
+                            } else if let u = item as? URL {
+                                cont.resume(returning: u)
+                            } else {
+                                cont.resume(returning: nil)
+                            }
+                        }
+                    }
+                    if let url = loaded, let att = stageFiles ? stage(url) : file(url) {
+                        collected.append(att)
+                        continue
+                    }
+                }
+                if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                    let loadedData: Data? = await withCheckedContinuation { cont in
+                        provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                            cont.resume(returning: data)
+                        }
+                    }
+                    if let data = loadedData, let img = NSImage(data: data), let att = save(img) {
+                        collected.append(att)
+                    }
+                }
+            }
+            let result = collected
+            await MainActor.run { completion(result) }
+        }
     }
 
     /// As PNG, at most 2048 px on the long side (plenty to read, kinder on
