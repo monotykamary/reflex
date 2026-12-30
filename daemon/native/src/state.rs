@@ -2,7 +2,8 @@ use super::*;
 use anyhow::{bail, ensure, Context};
 use axum::extract::ws::{Message, WebSocket};
 use gdp_wired_macros::gdp_fun;
-use std::time::Instant;
+use reflex_policies::{LockScreenApprovalPolicy, LockScreenApprovalPolicyInput};
+use std::{collections::VecDeque, time::Instant};
 
 gdp_fun! {
  pub fn Transition {
@@ -72,6 +73,7 @@ pub struct Model {
     pub folders: Vec<Value>,
     inbox: Vec<Value>,
     pending: Vec<Queued>,
+    resolved_approvals: VecDeque<u64>,
     dispatch: Arc<tokio::sync::Notify>,
     pub changed: Arc<tokio::sync::Notify>,
     receipts: Vec<Value>,
@@ -96,6 +98,15 @@ impl Model {
     fn id(&mut self) -> u64 {
         self.next += 1;
         self.next
+    }
+    fn record_resolved_approval(&mut self, item: u64) {
+        if self.resolved_approvals.contains(&item) {
+            return;
+        }
+        if self.resolved_approvals.len() >= 256 {
+            self.resolved_approvals.pop_front();
+        }
+        self.resolved_approvals.push_back(item);
     }
     pub fn post(&mut self, mut i: Value) -> u64 {
         let id = self.id();
@@ -229,6 +240,19 @@ impl Model {
         });
         due
     }
+}
+
+fn is_deny_label(label: &str) -> bool {
+    matches!(
+        label
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(',')
+            .to_lowercase()
+            .as_str(),
+        "no" | "reject" | "deny" | "cancel" | "decline"
+    )
 }
 
 fn public_dispatch(mut d: Value) -> Value {
@@ -549,21 +573,69 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
             Ok(json!({"ok":true,"cancelled":len!=s.pending.len()}))
         }
         "/api/answer" => {
-            let i = s
-                .inbox
-                .iter()
-                .find(|i| i["id"] == item)
-                .context("stale item")?;
-            ensure!(
-                !s.pending.iter().any(|d| d.data["item"] == item),
-                "already queued"
+            let inbox_item = s.inbox.iter().find(|i| i["id"] == item).cloned();
+            let opt = inbox_item.as_ref().and_then(|i| {
+                i["options"]
+                    .as_array()
+                    .and_then(|os| os.iter().find(|o| o["key"] == b["key"]))
+                    .cloned()
+            });
+            let already_queued = s.pending.iter().any(|d| d.data["item"] == item);
+            let already_resolved = already_queued
+                || s.resolved_approvals.contains(&item)
+                || b["alreadyResolved"] == true
+                || b["resolved"] == true;
+            let pending = inbox_item.is_some() && b["pending"] != false;
+            let is_lockscreen = matches!(
+                text(b, "source").to_ascii_lowercase().as_str(),
+                "lockscreen" | "lock_screen" | "notification"
             );
-            let opt = i["options"]
-                .as_array()
-                .and_then(|os| os.iter().find(|o| o["key"] == b["key"]))
-                .context("invalid choice")?;
-            let label = text(opt, "label").to_owned();
-            let pane = text(i, "pane").to_owned();
+            let authenticated = match b.get("authenticated") {
+                Some(v) => v.as_bool() == Some(true),
+                None => !is_lockscreen,
+            };
+            let expired = b["expired"] == true
+                || b["expiresAtMs"].as_u64().is_some_and(|exp| now() > exp)
+                || b["expiresAt"].as_u64().is_some_and(|exp| now() > exp);
+            let inferred_deny = opt
+                .as_ref()
+                .is_some_and(|o| is_deny_label(text(o, "label")));
+            let approve_intent = b
+                .get("approveIntent")
+                .and_then(Value::as_bool)
+                .unwrap_or(!inferred_deny);
+            let deny_intent = b
+                .get("denyIntent")
+                .and_then(Value::as_bool)
+                .unwrap_or(inferred_deny);
+
+            let decision = LockScreenApprovalPolicy::run(&LockScreenApprovalPolicyInput {
+                authenticated,
+                pending,
+                expired,
+                resolved: already_resolved,
+                approve_intent,
+                deny_intent,
+            });
+            if !(decision.approve || decision.deny) {
+                if !authenticated {
+                    bail!("approval requires authentication");
+                }
+                if expired {
+                    bail!("approval request expired");
+                }
+                if already_resolved {
+                    bail!("approval request already resolved");
+                }
+                if !pending {
+                    bail!("stale item");
+                }
+                bail!("invalid approval intent");
+            }
+            let i = inbox_item.context("stale item")?;
+            let opt = opt.context("invalid choice")?;
+            let label = text(&opt, "label").to_owned();
+            let pane = text(&i, "pane").to_owned();
             let mut action = opt["action"].clone();
             if action["type"] == "press" {
                 action["expectedQuestion"] = i["body"].clone();
@@ -572,17 +644,11 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
                 }
             }
             let d = s.enqueue(action, label.clone(), item, app.cfg.undo);
+            if decision.next_resolved {
+                s.record_resolved_approval(item);
+            }
             drop(s);
-            if matches!(
-                label
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .trim_end_matches(',')
-                    .to_lowercase()
-                    .as_str(),
-                "no" | "reject" | "deny" | "cancel" | "decline"
-            ) {
+            if decision.deny || is_deny_label(&label) {
                 app.gate.veto(&pane).await;
                 app.broker.revoke_pane(&pane).await
             }
@@ -771,5 +837,185 @@ mod tests {
         assert!(s.drain(None).is_empty());
         assert_eq!(s.inbox.len(), 1);
         assert_ne!(s.inbox[0]["id"], first["id"]);
+    }
+
+    async fn test_app() -> (tempfile::TempDir, Shared) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        let cfg = Config {
+            data: data.clone(),
+            web: data.clone(),
+            home: data.to_string_lossy().into_owned(),
+            core: data.join("core.sock").to_string_lossy().into_owned(),
+            sock: data.join("herdr.sock").to_string_lossy().into_owned(),
+            backend: "core".into(),
+            bind: "127.0.0.1".into(),
+            port: 0,
+            token: "test-token".into(),
+            show: false,
+            harness: "claude".into(),
+            undo: 0,
+        };
+        let gate = gate::Gate::new(&cfg.data, &cfg.core).await.unwrap();
+        let feed = feed::Feed::new(&cfg.data, &cfg.core).await.unwrap();
+        let alerts = feed::Alerts::new(&cfg.data, "test-hash");
+        let broker = cua::Broker::new(&cfg.data, gate.clone()).await.unwrap();
+        let app = Arc::new(App {
+            cfg,
+            relay: None,
+            broker,
+            feed,
+            gate,
+            state: Mutex::new(Model::default()),
+            snapshots: tokio::sync::watch::channel(String::new()).0,
+            alert_snapshots: tokio::sync::watch::channel(String::new()).0,
+            alerts,
+            phones: Default::default(),
+            auth: Default::default(),
+            desktop: Default::default(),
+        });
+        (dir, app)
+    }
+
+    async fn post_sample_ask(app: &Shared) -> u64 {
+        app.state.lock().await.post(json!({
+            "kind": "ask",
+            "pane": "t-lock",
+            "agent": "claude · repo",
+            "title": "needs you",
+            "body": "Run git status?",
+            "options": [
+                {"key": "1", "label": "Yes, run command", "action": {"type": "press", "pane": "t-lock", "key": "1"}},
+                {"key": "2", "label": "No, cancel", "action": {"type": "press", "pane": "t-lock", "key": "2"}}
+            ]
+        }))
+    }
+
+    #[tokio::test]
+    async fn answer_enforces_lock_screen_approval_policy() {
+        let (_dir, app) = test_app().await;
+        let item = post_sample_ask(&app).await;
+
+        // Unauthenticated lock-screen approval (omitting authenticated or setting false) is rejected.
+        let unauth_missing = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "key": "1", "source": "lockscreen"}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            unauth_missing.to_string().contains("authentication"),
+            "{unauth_missing}"
+        );
+        let unauth_false = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "key": "1", "source": "lockscreen", "authenticated": false}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            unauth_false.to_string().contains("authentication"),
+            "{unauth_false}"
+        );
+
+        // Expired request (explicit flag or past expiresAtMs) is rejected.
+        let expired_flag = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "key": "1", "source": "lockscreen", "authenticated": true, "expired": true}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            expired_flag.to_string().contains("expired"),
+            "{expired_flag}"
+        );
+        let expired_ts = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "key": "1", "source": "lockscreen", "authenticated": true, "expiresAtMs": 1}),
+        )
+        .await
+        .unwrap_err();
+        assert!(expired_ts.to_string().contains("expired"), "{expired_ts}");
+
+        // Conflicting approve + deny intent is rejected.
+        let conflict = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "key": "1", "source": "lockscreen", "authenticated": true, "approveIntent": true, "denyIntent": true}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            conflict.to_string().contains("invalid approval intent"),
+            "{conflict}"
+        );
+
+        // None of the rejected attempts should have enqueued or resolved the item.
+        assert!(app.state.lock().await.pending.is_empty());
+
+        // Valid authenticated lock-screen approval succeeds.
+        let approved = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "key": "1", "source": "lockscreen", "authenticated": true}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(approved["ok"], true);
+        assert_eq!(app.state.lock().await.pending.len(), 1);
+
+        // Duplicate submission while queued is rejected as already resolved.
+        let dup_queued = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "key": "1", "source": "lockscreen", "authenticated": true}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            dup_queued.to_string().contains("already resolved"),
+            "{dup_queued}"
+        );
+
+        // Even after draining removes the item from inbox and pending, replay stays rejected.
+        let drained = app.state.lock().await.drain(None);
+        assert_eq!(drained.len(), 1);
+        let dup_after_drain = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "key": "1", "source": "lockscreen", "authenticated": true}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            dup_after_drain.to_string().contains("already resolved"),
+            "{dup_after_drain}"
+        );
+
+        // Valid authenticated lock-screen denial succeeds and also enforces single resolution.
+        let item2 = post_sample_ask(&app).await;
+        let denied = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item2, "key": "2", "source": "lockscreen", "authenticated": true}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(denied["ok"], true);
+        let replay_denied = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item2, "key": "1", "source": "lockscreen", "authenticated": true}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            replay_denied.to_string().contains("already resolved"),
+            "{replay_denied}"
+        );
     }
 }

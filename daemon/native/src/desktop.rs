@@ -722,7 +722,7 @@ impl Manager {
             }
             "/api/desktops/control" => {
                 app.broker
-                    .control(id, text(b, "id"), text(b, "action"))
+                    .control(id, text(b, "id"), text(b, "action"), b)
                     .await
             }
             "/api/desktops/start" => match self

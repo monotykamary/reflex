@@ -3,10 +3,12 @@
 use crate::{gate::Gate, text};
 use anyhow::{bail, ensure, Context, Result};
 
-use reflex_policies::{Admission, AdmissionInput};
+use reflex_policies::{
+    Admission, AdmissionInput, LockScreenApprovalPolicy, LockScreenApprovalPolicyInput,
+};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     env, fs,
     os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
@@ -497,18 +499,43 @@ struct Sessions {
     read_only: HashSet<String>,
     stopped: HashMap<String, Owner>,
     expired: HashMap<String, Owner>,
+    expired_ids: VecDeque<String>,
+    resolved_ids: VecDeque<String>,
     diagnostics: HashSet<String>,
 }
 impl Sessions {
+    fn record_expired(&mut self, id: String) {
+        if self.expired_ids.iter().any(|x| x == &id) {
+            return;
+        }
+        if self.expired_ids.len() >= 256 {
+            self.expired_ids.pop_front();
+        }
+        self.expired_ids.push_back(id);
+    }
+    fn record_resolved(&mut self, id: String) {
+        if self.resolved_ids.iter().any(|x| x == &id) {
+            return;
+        }
+        if self.resolved_ids.len() >= 256 {
+            self.resolved_ids.pop_front();
+        }
+        self.resolved_ids.push_back(id);
+    }
     fn expire(&mut self) {
+        let mut newly_expired = Vec::new();
         self.current.retain(|machine, l| {
             if l.last.elapsed().as_secs() >= if l.state == "pending" { 120 } else { 300 } {
                 self.expired.insert(machine.clone(), l.owner.clone());
+                newly_expired.push(l.id.clone());
                 false
             } else {
                 true
             }
         });
+        for id in newly_expired {
+            self.record_expired(id);
+        }
     }
 }
 pub struct Broker {
@@ -592,18 +619,110 @@ impl Broker {
             .current
             .retain(|_, l| l.owner.pane != pane)
     }
-    pub async fn control(&self, machine: &str, id: &str, action: &str) -> Value {
+    pub async fn control(&self, machine: &str, id: &str, action: &str, meta: &Value) -> Value {
         let mut st = self.sessions.lock().await;
         st.expire();
         let read_only = st.read_only.contains(machine);
+        let is_lockscreen = matches!(
+            text(meta, "source").to_ascii_lowercase().as_str(),
+            "lockscreen" | "lock_screen" | "notification"
+        );
+        let has_policy_fields = is_lockscreen
+            || [
+                "authenticated",
+                "expired",
+                "expiresAtMs",
+                "expiresAt",
+                "pending",
+                "alreadyResolved",
+                "resolved",
+                "approveIntent",
+                "denyIntent",
+            ]
+            .iter()
+            .any(|k| meta.get(*k).is_some());
+        let current_state = st
+            .current
+            .get(machine)
+            .filter(|l| l.id == id)
+            .map(|l| l.state);
+        let lease_is_pending = current_state == Some("pending");
+        let is_approval_action = matches!(action, "approve" | "deny")
+            || (action == "stop" && (lease_is_pending || has_policy_fields))
+            || has_policy_fields;
+
+        let mut mark_resolved = false;
+        if is_approval_action {
+            let authenticated = match meta.get("authenticated") {
+                Some(v) => v.as_bool() == Some(true),
+                None => !is_lockscreen,
+            };
+            let expired = meta["expired"] == true
+                || meta["expiresAtMs"]
+                    .as_u64()
+                    .is_some_and(|exp| crate::now() > exp)
+                || meta["expiresAt"]
+                    .as_u64()
+                    .is_some_and(|exp| crate::now() > exp)
+                || st.expired_ids.iter().any(|x| x == id);
+            let resolved = st.resolved_ids.iter().any(|x| x == id)
+                || meta["alreadyResolved"] == true
+                || meta["resolved"] == true;
+            let pending = lease_is_pending && meta["pending"] != false;
+            let approve_intent = meta
+                .get("approveIntent")
+                .and_then(Value::as_bool)
+                .unwrap_or(action == "approve");
+            let deny_intent = meta
+                .get("denyIntent")
+                .and_then(Value::as_bool)
+                .unwrap_or(matches!(action, "deny" | "stop"));
+            let decision = LockScreenApprovalPolicy::run(&LockScreenApprovalPolicyInput {
+                authenticated,
+                pending,
+                expired,
+                resolved,
+                approve_intent,
+                deny_intent,
+            });
+            let permitted = match action {
+                "approve" => decision.approve,
+                "deny" | "stop" => decision.deny,
+                _ => decision.approve || decision.deny,
+            };
+            if !permitted {
+                if !authenticated {
+                    return fail("Authentication required for approval");
+                }
+                if expired {
+                    return fail("Expired desktop request");
+                }
+                if resolved {
+                    return fail("Approval request already resolved");
+                }
+                if !pending {
+                    return fail(if current_state.is_some() {
+                        "Desktop state changed"
+                    } else {
+                        "Expired desktop request"
+                    });
+                }
+                return fail("Invalid approval intent");
+            }
+            mark_resolved = decision.next_resolved;
+        }
+
         let Some(l) = st.current.get_mut(machine).filter(|l| l.id == id) else {
             return fail("Expired desktop request");
         };
         let owner = l.owner.clone();
         match (action, l.state) {
-            ("stop", _) => {
+            ("stop", _) | ("deny", "pending") => {
                 st.stopped.insert(machine.into(), owner.clone());
                 st.current.remove(machine);
+                if mark_resolved {
+                    st.record_resolved(id.to_owned());
+                }
             }
             ("pause", "active") => l.pause(),
             ("approve", "pending") | ("resume", "paused") => {
@@ -614,7 +733,10 @@ impl Broker {
                 l.state = "active";
                 l.stop = watch::channel(false).0;
                 l.last = Instant::now();
-                l.marker(false)
+                l.marker(false);
+                if mark_resolved {
+                    st.record_resolved(id.to_owned());
+                }
             }
             _ => return fail("Desktop state changed"),
         }
@@ -623,7 +745,7 @@ impl Broker {
                 &owner.pane,
                 machine,
                 action,
-                if matches!(action, "stop" | "pause") {
+                if matches!(action, "stop" | "deny" | "pause") {
                     "defer"
                 } else {
                     "approve"
@@ -977,5 +1099,162 @@ mod tests {
             peer.await?
         })
         .await?
+    }
+
+    async fn test_broker_with_pending_lease(
+        machine: &str,
+        lease_id: &str,
+    ) -> Result<(tempfile::TempDir, Arc<Broker>)> {
+        let dir = tempfile::tempdir()?;
+        let data = dir.path().to_path_buf();
+        let core = data.join("core.sock").to_string_lossy().into_owned();
+        let gate = Gate::new(&data, &core).await?;
+        let broker = Broker::new(&data, gate).await?;
+        {
+            let mut st = broker.sessions.lock().await;
+            st.current.insert(
+                machine.to_owned(),
+                Lease {
+                    id: lease_id.to_owned(),
+                    owner: Owner {
+                        origin: "foreign-lane".into(),
+                        pane: "p-lock".into(),
+                        name: "agent".into(),
+                    },
+                    target: "local".into(),
+                    access: Access::default(),
+                    state: "pending",
+                    last: Instant::now(),
+                    tool: "request".into(),
+                    busy: false,
+                    window: None,
+                    driver: None,
+                    stop: watch::channel(false).0,
+                },
+            );
+        }
+        Ok((dir, broker))
+    }
+
+    #[tokio::test]
+    async fn desktop_control_enforces_lock_screen_approval_policy() -> Result<()> {
+        let (_dir, broker) = test_broker_with_pending_lease("this-mac", "lease-1").await?;
+
+        // Unauthenticated lock-screen approval fails closed and keeps the lease pending.
+        let unauth_missing = broker
+            .control(
+                "this-mac",
+                "lease-1",
+                "approve",
+                &json!({"source": "lockscreen"}),
+            )
+            .await;
+        assert_eq!(unauth_missing["ok"], false);
+        assert!(
+            text(&unauth_missing, "error").contains("Authentication"),
+            "{unauth_missing}"
+        );
+        let unauth_false = broker
+            .control(
+                "this-mac",
+                "lease-1",
+                "approve",
+                &json!({"source": "lockscreen", "authenticated": false}),
+            )
+            .await;
+        assert_eq!(unauth_false["ok"], false);
+        assert_eq!(broker.status("this-mac").await["state"], "pending");
+
+        // Expired request fails closed and keeps the lease pending.
+        let expired_flag = broker
+            .control(
+                "this-mac",
+                "lease-1",
+                "approve",
+                &json!({"source": "lockscreen", "authenticated": true, "expired": true}),
+            )
+            .await;
+        assert_eq!(expired_flag["ok"], false);
+        assert!(
+            text(&expired_flag, "error").contains("Expired"),
+            "{expired_flag}"
+        );
+        let expired_ts = broker
+            .control(
+                "this-mac",
+                "lease-1",
+                "approve",
+                &json!({"source": "lockscreen", "authenticated": true, "expiresAtMs": 1}),
+            )
+            .await;
+        assert_eq!(expired_ts["ok"], false);
+        assert_eq!(broker.status("this-mac").await["state"], "pending");
+
+        // Valid authenticated approval transitions pending -> active.
+        let approved = broker
+            .control(
+                "this-mac",
+                "lease-1",
+                "approve",
+                &json!({"source": "lockscreen", "authenticated": true}),
+            )
+            .await;
+        assert_eq!(approved["ok"], true, "{approved}");
+        assert_eq!(approved["result"]["state"], "active");
+
+        // Duplicate approval on the same lease is rejected as already resolved.
+        let dup = broker
+            .control(
+                "this-mac",
+                "lease-1",
+                "approve",
+                &json!({"source": "lockscreen", "authenticated": true}),
+            )
+            .await;
+        assert_eq!(dup["ok"], false);
+        assert!(
+            text(&dup, "error").contains("already resolved"),
+            "{dup}"
+        );
+
+        // Normal session supervision (pause/resume/stop) on the active lease still works.
+        let paused = broker
+            .control("this-mac", "lease-1", "pause", &json!({}))
+            .await;
+        assert_eq!(paused["ok"], true, "{paused}");
+        assert_eq!(paused["result"]["state"], "paused");
+        let resumed = broker
+            .control("this-mac", "lease-1", "resume", &json!({}))
+            .await;
+        assert_eq!(resumed["ok"], true, "{resumed}");
+        assert_eq!(resumed["result"]["state"], "active");
+
+        // Valid authenticated denial removes a pending lease and rejects replay.
+        let (_dir2, broker2) = test_broker_with_pending_lease("this-mac", "lease-2").await?;
+        let denied = broker2
+            .control(
+                "this-mac",
+                "lease-2",
+                "deny",
+                &json!({"source": "lockscreen", "authenticated": true}),
+            )
+            .await;
+        assert_eq!(denied["ok"], true, "{denied}");
+        assert!(broker2.status("this-mac").await.is_null());
+
+        let replay = broker2
+            .control(
+                "this-mac",
+                "lease-2",
+                "approve",
+                &json!({"source": "lockscreen", "authenticated": true}),
+            )
+            .await;
+        assert_eq!(replay["ok"], false);
+        assert!(
+            text(&replay, "error").contains("already resolved"),
+            "{replay}"
+        );
+        Ok(())
     }
 }
