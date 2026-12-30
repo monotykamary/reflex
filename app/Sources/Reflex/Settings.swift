@@ -138,6 +138,12 @@ final class Settings: ObservableObject {
     @Published var gateMode: String { didSet { d.set(gateMode, forKey: "gateMode") } }
     /// Presence mode for Guided Defer: "auto" (idle >= 10m), "on" (Overnight/Away), or "off" (Always active).
     @Published var gateAway: String { didSet { d.set(gateAway, forKey: "gateAway") } }
+    /// Auto-defer unanswered permission prompts: "always" (default), "away", or "off".
+    @Published var gateAutoDefer: String { didSet { d.set(gateAutoDefer, forKey: "gateAutoDefer") } }
+    /// Auto-defer timeout when present (seconds, default 240 = 4 min).
+    @Published var gateAutoDeferSec: Int { didSet { d.set(gateAutoDeferSec, forKey: "gateAutoDeferSec") } }
+    /// Auto-defer timeout when away (seconds, default 90s).
+    @Published var gateAutoDeferAwaySec: Int { didSet { d.set(gateAutoDeferAwaySec, forKey: "gateAutoDeferAwaySec") } }
     /// Undo window before firing TUI auto-approvals in ms (0, 500, 1000, 2000, 3000, 5000).
     @Published var parentPermissionGraceSec: Int { didSet { d.set(parentPermissionGraceSec, forKey: "parentPermissionGraceSec") } }
     @Published var gateUndoMs: Int { didSet { d.set(gateUndoMs, forKey: "gateUndoMs") } }
@@ -190,6 +196,9 @@ final class Settings: ObservableObject {
         defaultMachine = d.string(forKey: "defaultMachine") ?? ""
         gateMode = d.string(forKey: "gateMode") ?? "off"
         gateAway = d.string(forKey: "gateAway") ?? "auto"
+        gateAutoDefer = d.string(forKey: "gateAutoDefer") ?? "always"
+        gateAutoDeferSec = d.object(forKey: "gateAutoDeferSec") as? Int ?? 240
+        gateAutoDeferAwaySec = d.object(forKey: "gateAutoDeferAwaySec") as? Int ?? 90
         parentPermissionGraceSec = d.object(forKey: "parentPermissionGraceSec") as? Int ?? 60
         gateUndoMs = d.object(forKey: "gateUndoMs") as? Int ?? 0
         gateShadow = d.bool(forKey: "gateShadow")

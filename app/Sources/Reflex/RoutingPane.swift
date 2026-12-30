@@ -594,6 +594,16 @@ struct RoutingPane: View {
                 }
                 .onChange(of: s.gateAway) { Task { await store.syncGateConfig() } }
 
+                Picker(selection: $s.gateAutoDefer) {
+                    Text("Always (4m · 90s away)").tag("always")
+                    Text("Away only (90s)").tag("away")
+                    Text("Off").tag("off")
+                } label: {
+                    RowLabel("Auto-defer unanswered",
+                             "Cancel unanswered permission prompts after a timeout and steer the agent to continue with safe work. Questions and trust prompts always wait for you.")
+                }
+                .onChange(of: s.gateAutoDefer) { Task { await store.syncGateConfig() } }
+
                 Picker(selection: $s.gateUndoMs) {
                     Text("Instant (0 s)").tag(0)
                     Text("0.5 s").tag(500)

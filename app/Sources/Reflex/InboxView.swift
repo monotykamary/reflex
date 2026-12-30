@@ -2228,6 +2228,8 @@ private struct LivePromptReelCard: View {
     @State private var screenPrompt: ScreenPrompt?
     @State private var expanded = false
     @State private var codeHeight: CGFloat = 0
+    @State private var hoveringCard = false
+    @State private var heldLocally = false
 
     private var ask: AskDetail? {
         guard item.kind != "route", !item.options.isEmpty else { return nil }
@@ -2288,6 +2290,9 @@ private struct LivePromptReelCard: View {
                                     .foregroundStyle(.secondary)
                             }
                             Circle().fill(Tone.blocked).frame(width: 6, height: 6)
+                            if pending == nil, (agent?.deferAt != nil || agent?.deferPaused == true || heldLocally) {
+                                deferCountdownPill
+                            }
                         }
 
                         Text(headerTitle)
@@ -2444,8 +2449,17 @@ private struct LivePromptReelCard: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .clipped()
+        .onHover { hoveringCard = $0 }
+        .task(id: hoveringCard) {
+            guard hoveringCard, !heldLocally, agent?.deferAt != nil else { return }
+            while hoveringCard && !heldLocally && !Task.isCancelled {
+                await Client.local.holdGate(pane: item.pane, holdSec: 15, permanent: false)
+                try? await Task.sleep(for: .seconds(8))
+            }
+        }
         .animation(Motion.swap, value: ask)
         .task(id: item) {
+            heldLocally = false
             guard asks.ask(for: item) == nil else { return }
             let parsed = await Blocking.run { [item] in ScreenPrompt(item) }
             guard !Task.isCancelled else { return }
@@ -2455,6 +2469,41 @@ private struct LivePromptReelCard: View {
             await asks.load(item, agent: agent)
         }
         .onChange(of: item.pane) { expanded = false }
+    }
+
+    @ViewBuilder
+    private var deferCountdownPill: some View {
+        let permanentlyHeld = heldLocally || (agent?.deferPaused == true && agent?.deferAt == nil)
+        if permanentlyHeld {
+            Text("Holding")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+        } else if let deferAt = agent?.deferAt {
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                let remaining = max(0, Int((Double(deferAt) / 1000.0 - ctx.date.timeIntervalSince1970).rounded(.up)))
+                let mins = remaining / 60
+                let secs = remaining % 60
+                let stamp = String(format: "%d:%02d", mins, secs)
+                let paused = agent?.deferPaused == true || hoveringCard
+                HStack(spacing: 5) {
+                    Text(paused ? "Paused · \(stamp)" : "Auto-defer \(stamp)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Button("Keep waiting") {
+                        heldLocally = true
+                        Task { await Client.local.holdGate(pane: item.pane, permanent: true) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                }
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+            }
+        }
     }
 
     private func codeBlock(_ code: String, note: String?) -> some View {

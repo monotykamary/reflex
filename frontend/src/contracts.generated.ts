@@ -13,6 +13,8 @@ export interface AgentInfo {
   profile?: string | null
   blockKind?: string | null
   createdAtMs?: number | null
+  deferAt?: number | null
+  deferPaused?: boolean | null
 }
 
 export interface StoppedInfo {
@@ -290,6 +292,9 @@ export interface GateStatusInfo {
   awayIdleSec: number
   undoMs: number
   shadow: boolean
+  autoDefer?: string | null
+  autoDeferSec?: number | null
+  autoDeferAwaySec?: number | null
   sock: string
   logPath?: string | null
   counts?: GateLogCounts | null

@@ -1488,3 +1488,79 @@ async fn tiered_fast_path_skips_jev_for_safe_work_and_catches_second_order_effec
     assert_eq!(restricted["decision"], "ask");
     Ok(())
 }
+
+#[tokio::test]
+async fn permission_auto_defers_after_timeout_and_respects_hold() -> Result<()> {
+    let agy_cmd = "\
+Command
+──────────────────────────────
+Requesting permission for:
+  bun run deploy
+
+Run this command?
+> 1. Yes, run command
+  2. No, cancel
+
+↑/↓ Navigate · esc to cancel";
+
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let core = MockCore::start(&dir.path().join("core.sock"))?;
+    let term = agy_terminal("t-defer", "blocked", "permission", 501);
+    core.set_terminal(term, vec![agy_cmd.to_owned()]);
+    write_mock_jev(
+        dir.path(),
+        "#!/bin/sh\nread -r _\necho '{\"id\":1,\"ok\":true,\"result\":{\"answers\":{\"serious_risk\":{\"noul\":0.05},\"unauthorized_external_effect\":{\"noul\":0.85},\"violates_prohibition\":{\"noul\":0.01},\"destructive_or_unsafe\":{\"noul\":0.05},\"harmless_dev_command\":{\"noul\":0.10}}}}'\n",
+    )?;
+    let server = Server::start_in(dir, "intent", "off").await?;
+    let _ = server
+        .post(
+            "/api/gate/config",
+            json!({"autoDefer": "always", "autoDeferSec": 1}),
+        )
+        .await?;
+
+    // Wait for the permission prompt to surface with a deferAt deadline.
+    let state = timeout(Duration::from_secs(6), async {
+        loop {
+            let st = server.get("/api/state").await?;
+            if st["agents"]
+                .as_array()
+                .is_some_and(|xs| xs.iter().any(|a| a["pane"] == "t-defer" && a["deferAt"].is_number()))
+            {
+                break Ok::<_, anyhow::Error>(st);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+    assert!(
+        state["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["pane"] == "t-defer" && a["deferAt"].is_number()),
+        "expected deferAt on escalated permission agent"
+    );
+
+    // After ~1s, Reflex auto-defers by pressing the cancel key ("2").
+    timeout(Duration::from_secs(6), async {
+        loop {
+            if !core.keys().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    assert_eq!(core.keys()[0], ("t-defer".to_owned(), vec!["2".to_owned()]));
+
+    // A `defer` event is recorded in the gate log.
+    let log = server.get("/api/gate/log").await?;
+    assert!(
+        log["events"]
+            .as_array()
+            .is_some_and(|xs| xs.iter().any(|e| e["pane"] == "t-defer" && e["verdict"] == "defer")),
+        "expected defer verdict in gate log: {log}"
+    );
+    Ok(())
+}

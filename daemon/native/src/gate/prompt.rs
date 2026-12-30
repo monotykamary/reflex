@@ -665,18 +665,26 @@ impl Gate {
             let session = s(agent, "session").to_string();
             if agent["status"] == "idle" {
                 let p = state.pane(&pane);
-                if let Some((owner, when)) = p.steer.take() {
+                if let Some((owner, when, kind)) = p.steer.take() {
+                    let window = match kind {
+                        SteerKind::Blocked => 15_000,
+                        SteerKind::Deferred => 30_000,
+                    };
                     if p.guard.finish_steer()
                         && session == owner
                         && !p.guard.vetoed()
-                        && at.saturating_sub(when) < 15000
+                        && at.saturating_sub(when) < window
                         && s(&config, "mode") != "off"
                         && !yes(&config["shadow"])
                     {
                         let core = self.core.clone();
                         let target = pane.clone();
+                        let text = match kind {
+                            SteerKind::Blocked => "Blocked by Reflex safety policy while the user is away. Do not retry this action. Use a safe alternative or summarize what needs manual review.",
+                            SteerKind::Deferred => "Timed out waiting for the user to approve this permission prompt, so Reflex auto-deferred it. Do not retry this exact command — continue with safe remaining work, take a safe alternative if possible, and summarize what still needs manual approval.",
+                        };
                         tokio::spawn(async move {
-                            let _=rpc(&core,"terminal.send",json!({"terminal":target,"text":"Blocked by Reflex safety policy while the user is away. Do not retry this action. Use a safe alternative or summarize what needs manual review."})).await;
+                            let _ = rpc(&core, "terminal.send", json!({"terminal":target,"text":text})).await;
                         });
                     }
                 }
@@ -876,11 +884,90 @@ impl Gate {
                 eligible.then_some(Evidence::Local),
                 Instant::now(),
             );
+            let mut defer_action: Option<(Value, Prompt, u64, Value)> = None;
             if visible {
                 agent["blockKind"] = json!("permission");
+                let (under_cap, repeated) = p.guard.limits(&prompt.command);
+                if !passive
+                    && self.owns(&pane)
+                    && !prompt.reject.is_empty()
+                    && p.review.as_ref() == Some(&prompt.id)
+                    && p.sent.as_ref().is_none_or(|(id, _)| id != &prompt.id)
+                    && under_cap
+                    && !repeated
+                {
+                    if let Some(timeout_ms) = auto_defer_ms(&config) {
+                        let mut since = match &p.defer_since {
+                            Some((id, when)) if id == &prompt.id => *when,
+                            _ => {
+                                p.defer_since = Some((prompt.id.clone(), at));
+                                at
+                            }
+                        };
+                        let last_tick = match &p.defer_last_tick {
+                            Some((id, when)) if id == &prompt.id => *when,
+                            _ => at,
+                        };
+                        p.defer_last_tick = Some((prompt.id.clone(), at));
+                        let hold_until = p
+                            .defer_hold
+                            .as_ref()
+                            .filter(|(id, _)| id == &prompt.id)
+                            .map(|(_, until)| *until);
+                        if hold_until == Some(u64::MAX) {
+                            agent["deferPaused"] = json!(true);
+                        } else if hold_until.is_some_and(|until| at < until) {
+                            since = since.saturating_add(at.saturating_sub(last_tick));
+                            p.defer_since = Some((prompt.id.clone(), since));
+                            agent["deferPaused"] = json!(true);
+                            agent["deferAt"] = json!(since.saturating_add(timeout_ms));
+                        } else {
+                            let defer_at = since.saturating_add(timeout_ms);
+                            if at < defer_at {
+                                agent["deferAt"] = json!(defer_at);
+                            } else if p.guard.reject(&prompt.command, true) {
+                                p.sent = Some((prompt.id.clone(), at));
+                                p.defer_since = None;
+                                p.defer_hold = None;
+                                p.defer_last_tick = None;
+                                p.card = None;
+                                let epoch = p.epoch;
+                                let event = json!({
+                                    "at": at,
+                                    "pane": pane,
+                                    "session": session,
+                                    "cwd": s(agent, "cwd"),
+                                    "harness": s(agent, "kind"),
+                                    "profile": s(agent, "profile"),
+                                    "source": "tui",
+                                    "verdict": "defer",
+                                    "rawVerdict": "defer",
+                                    "shadow": false,
+                                    "away": away(&config),
+                                    "command": prompt.command,
+                                    "reason": "timed out waiting for user (auto-deferred)",
+                                });
+                                defer_action = Some((agent.clone(), prompt.clone(), epoch, event));
+                                agent["status"] = json!("working");
+                                agent["screen"] = json!("");
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((frame, job, epoch, event)) = defer_action {
+                state.children.decision(&pane, "defer", at);
+                if let Err(e) = self.record(&mut state, event).await {
+                    eprintln!("gate: defer audit failed: {e}");
+                }
+                let gate = self.clone();
+                tokio::spawn(async move {
+                    gate.deliver_defer(frame, job, epoch).await;
+                });
+                continue;
             }
             if visible && redraw && matched_ask {
-                p.audited = Some(prompt.id.clone());
+                state.pane(&pane).audited = Some(prompt.id.clone());
             } else if visible {
                 self.audit_permission(
                     &mut state,
@@ -1109,7 +1196,61 @@ impl Gate {
             let mut state = self.state.lock().await;
             let p = state.pane(pane);
             if p.epoch == epoch && p.guard.state().pending && !p.guard.vetoed() {
-                p.steer = Some((s(&frame, "session").to_owned(), now()))
+                p.steer = Some((s(&frame, "session").to_owned(), now(), SteerKind::Blocked))
+            }
+        }
+    }
+
+    async fn deliver_defer(&self, frame: Value, prompt: Prompt, epoch: u64) {
+        let pane = s(&frame, "pane");
+        let live = rpc(&self.core, "terminal.get", json!({"terminal":pane})).await;
+        let screen = rpc(
+            &self.core,
+            "terminal.read",
+            json!({"terminal":pane,"lines":0}),
+        )
+        .await;
+        let live_screen = screen.as_ref().ok().map(|v| s(v, "text"));
+        let live_ok = live.is_ok_and(|v| {
+            v["state"] != "finished"
+                && (v["status"]["state"] == "blocked"
+                    || (s(&frame, "kind") == "agy"
+                        && live_screen.is_some_and(|text| agy::focused_permission(text, pane))))
+        });
+        let screen_ok = live_screen.is_some_and(|text| {
+            text == s(&frame, "screen")
+                || same_prompt(s(&frame, "screen"), text, pane)
+                || (s(&frame, "kind") == "agy"
+                    && prompt.active_prompt.as_deref().is_some_and(|expected| {
+                        agy::parse(text, pane).is_some_and(|live_menu| {
+                            live_menu.active_prompt == expected && live_menu.focused
+                        })
+                    }))
+        });
+        let send_ok = if live_ok && screen_ok && !prompt.reject.is_empty() {
+            rpc(
+                &self.core,
+                "terminal.keys",
+                json!({"terminal":pane,"keys":[prompt.reject]}),
+            )
+            .await
+            .is_ok()
+        } else {
+            false
+        };
+        let mut state = self.state.lock().await;
+        let p = state.pane(pane);
+        if p.epoch != epoch {
+            return;
+        }
+        if send_ok && p.guard.state().pending && !p.guard.vetoed() {
+            p.steer = Some((s(&frame, "session").to_owned(), now(), SteerKind::Deferred));
+        } else {
+            if p.steer.is_none() {
+                p.guard.finish_steer();
+            }
+            if live_ok && screen_ok {
+                p.review = Some(prompt.id);
             }
         }
     }

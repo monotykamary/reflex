@@ -309,12 +309,23 @@ public struct ReflexAPIClient: Sendable {
         undoMs: Int,
         parentPermissionGraceSec: Int,
         shadow: Bool,
-        idleSec: Int? = nil
+        idleSec: Int? = nil,
+        autoDefer: String? = nil,
+        autoDeferSec: Int? = nil,
+        autoDeferAwaySec: Int? = nil
     ) async -> GateStatusInfo? {
         var body: [String: Any] = ["mode": mode, "away": away, "undoMs": undoMs, "shadow": shadow]
         body["parentPermissionGraceSec"] = parentPermissionGraceSec
         if let idleSec { body["idleSec"] = max(0, idleSec) }
+        if let autoDefer { body["autoDefer"] = autoDefer }
+        if let autoDeferSec { body["autoDeferSec"] = max(1, autoDeferSec) }
+        if let autoDeferAwaySec { body["autoDeferAwaySec"] = max(1, autoDeferAwaySec) }
         return try? await post("/api/gate/config", body, as: GateStatusInfo.self)
+    }
+
+    public func holdGate(pane: String, holdSec: Int = 20, permanent: Bool = false) async {
+        guard !pane.isEmpty else { return }
+        await post("/api/gate/hold", ["pane": pane, "holdSec": holdSec, "permanent": permanent])
     }
 
     public func gateVeto(_ pane: String) async {

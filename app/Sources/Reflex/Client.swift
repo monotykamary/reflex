@@ -215,8 +215,17 @@ final class Store: ObservableObject {
         // `herdr`: whether your agents can be reached (herdr-core, or herdr).
         // Without herdr-core installed, sessions start in herdr: keep it up.
         if Settings.shared.usesCore && CoreServer.installed { CoreServer.ensure() } else { HerdrServer.ensure(reachable: next.herdr) }
-        // Acknowledge passive notices for the focused session.
-        if let pane = watching() { seen(pane) }
+        // Acknowledge passive notices for the focused session, and keep an active
+        // permission prompt's auto-defer timer paused while the user is focused there.
+        if let pane = watching() {
+            seen(pane)
+            if next.agents.first(where: { $0.pane == pane })?.deferAt != nil,
+               Store.hidIdleSeconds() < 30,
+               Date().timeIntervalSince(lastDeferHold[pane] ?? .distantPast) >= 8 {
+                lastDeferHold[pane] = Date()
+                Task { await Client.local.holdGate(pane: pane, holdSec: 15, permanent: false) }
+            }
+        }
         if !connected { connected = true }
     }
 
@@ -686,9 +695,14 @@ final class Store: ObservableObject {
             undoMs: s.gateUndoMs,
             parentPermissionGraceSec: s.parentPermissionGraceSec,
             shadow: s.gateShadow,
-            idleSec: idleSec
+            idleSec: idleSec,
+            autoDefer: s.gateAutoDefer,
+            autoDeferSec: s.gateAutoDeferSec,
+            autoDeferAwaySec: s.gateAutoDeferAwaySec
         ) {
             if gateStatus != st { gateStatus = st }
         }
     }
+
+    private var lastDeferHold: [String: Date] = [:]
 }

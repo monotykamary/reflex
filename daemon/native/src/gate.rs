@@ -55,7 +55,7 @@ fn ask(reason: &str) -> Value {
     json!({"ok":true,"verdict":"ask","rawVerdict":"ask","decision":"ask","reason":reason,"summary":reason})
 }
 fn config() -> Value {
-    let mut c = json!({"mode":"off","away":"auto","awayIdleSec":600,"idleSec":0,"shadow":false,"undoMs":0,"overnightDesign":false});
+    let mut c = json!({"mode":"off","away":"auto","awayIdleSec":600,"idleSec":0,"shadow":false,"undoMs":0,"overnightDesign":false,"autoDefer":"always","autoDeferSec":240,"autoDeferAwaySec":90});
     c["parentPermissionGraceSec"] = json!(env::var("REFLEX_PARENT_PERMISSION_GRACE_SEC")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
@@ -67,6 +67,9 @@ fn config() -> Value {
         ("shadow", "SHADOW"),
         ("undoMs", "UNDO_MS"),
         ("overnightDesign", "OVERNIGHT_DESIGN"),
+        ("autoDefer", "AUTO_DEFER"),
+        ("autoDeferSec", "AUTO_DEFER_SEC"),
+        ("autoDeferAwaySec", "AUTO_DEFER_AWAY_SEC"),
     ] {
         if let Ok(v) = env::var(format!("REFLEX_GATE_{name}")) {
             configure(&mut c, &json!({(key):v}));
@@ -81,6 +84,9 @@ fn configure(c: &mut Value, b: &Value) {
     if matches!(s(b, "away"), "auto" | "on" | "off") {
         c["away"] = b["away"].clone()
     }
+    if matches!(s(b, "autoDefer"), "always" | "away" | "off") {
+        c["autoDefer"] = b["autoDefer"].clone()
+    }
     for k in ["shadow", "overnightDesign"] {
         if !b[k].is_null() {
             c[k] = json!(yes(&b[k]))
@@ -91,6 +97,8 @@ fn configure(c: &mut Value, b: &Value) {
         ("parentPermissionGraceSec", 0, u32::MAX as u64),
         ("awayIdleSec", 30, u32::MAX as u64),
         ("undoMs", 0, 10000),
+        ("autoDeferSec", 1, 3600),
+        ("autoDeferAwaySec", 1, 3600),
     ] {
         if let Some(n) = number(&b[k]) {
             c[k] = json!(n.clamp(min, max))
@@ -103,6 +111,28 @@ fn away(c: &Value) -> bool {
         "auto" => number(&c["idleSec"]) >= number(&c["awayIdleSec"]),
         _ => false,
     }
+}
+fn auto_defer_ms(c: &Value) -> Option<u64> {
+    if s(c, "mode") == "off" || yes(&c["shadow"]) {
+        return None;
+    }
+    match s(c, "autoDefer") {
+        "off" => None,
+        "away" => away(c).then(|| number(&c["autoDeferAwaySec"]).unwrap_or(90) * 1000),
+        _ => {
+            let sec = if away(c) {
+                number(&c["autoDeferAwaySec"]).unwrap_or(90)
+            } else {
+                number(&c["autoDeferSec"]).unwrap_or(240)
+            };
+            Some(sec * 1000)
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SteerKind {
+    Blocked,
+    Deferred,
 }
 struct Retry {
     key: String,
@@ -122,10 +152,13 @@ struct Pane {
     review: Option<String>,
     card: Option<presentation::Card>,
     audited: Option<String>,
-    steer: Option<(String, u64)>,
+    steer: Option<(String, u64, SteerKind)>,
     sent: Option<(String, u64)>,
     evaluating: Option<String>,
     first_seen: Option<(String, u64)>,
+    defer_since: Option<(String, u64)>,
+    defer_hold: Option<(String, u64)>,
+    defer_last_tick: Option<(String, u64)>,
     retries: VecDeque<Retry>,
 }
 impl Pane {
@@ -369,11 +402,45 @@ impl Gate {
         p.running = 0;
         p.decisions.clear();
         p.evaluating = None;
+        p.defer_since = None;
+        p.defer_hold = None;
+        p.defer_last_tick = None;
+    }
+    pub async fn hold(&self, pane: &str, hold_ms: u64, permanent: bool) {
+        if pane.is_empty() {
+            return;
+        }
+        let mut state = self.state.lock().await;
+        let p = state.pane(pane);
+        let prompt_id = p
+            .review
+            .clone()
+            .or_else(|| p.defer_since.as_ref().map(|(id, _)| id.clone()))
+            .or_else(|| p.card.as_ref().map(|c| c.id().to_owned()));
+        if let Some(id) = prompt_id {
+            let until = if permanent {
+                u64::MAX
+            } else {
+                now().saturating_add(hold_ms)
+            };
+            let existing = p
+                .defer_hold
+                .as_ref()
+                .filter(|(eid, _)| eid == &id)
+                .map(|(_, u)| *u)
+                .unwrap_or(0);
+            p.defer_hold = Some((id, existing.max(until)));
+        }
     }
     pub async fn api(&self, path: &str, b: &Value) -> Result<Value> {
         match path {
             "/api/gate/veto" => {
                 self.veto(s(b, "pane")).await;
+                Ok(json!({"ok":true}))
+            }
+            "/api/gate/hold" => {
+                let sec = number(&b["holdSec"]).unwrap_or(20).clamp(5, 3600);
+                self.hold(s(b, "pane"), sec * 1000, yes(&b["permanent"])).await;
                 Ok(json!({"ok":true}))
             }
             "/api/gate/status" | "/api/gate/log" | "/api/gate/config" => {

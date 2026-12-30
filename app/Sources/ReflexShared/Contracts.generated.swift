@@ -13,6 +13,8 @@ public struct AgentInfo: Codable, Hashable, Sendable {
     public var profile: String?
     public var blockKind: String?
     public var createdAtMs: Int?
+    public var deferAt: Int?
+    public var deferPaused: Bool?
 
     public init(
         pane: String,
@@ -26,7 +28,9 @@ public struct AgentInfo: Codable, Hashable, Sendable {
         parent: String? = nil,
         profile: String? = nil,
         blockKind: String? = nil,
-        createdAtMs: Int? = nil
+        createdAtMs: Int? = nil,
+        deferAt: Int? = nil,
+        deferPaused: Bool? = nil
     ) {
         self.pane = pane
         self.name = name
@@ -40,6 +44,8 @@ public struct AgentInfo: Codable, Hashable, Sendable {
         self.profile = profile
         self.blockKind = blockKind
         self.createdAtMs = createdAtMs
+        self.deferAt = deferAt
+        self.deferPaused = deferPaused
     }
 }
 
@@ -802,6 +808,9 @@ public struct GateStatusInfo: Codable, Hashable, Sendable {
     public var awayIdleSec: Int
     public var undoMs: Int
     public var shadow: Bool
+    public var autoDefer: String?
+    public var autoDeferSec: Int?
+    public var autoDeferAwaySec: Int?
     public var sock: String
     public var logPath: String?
     public var counts: GateLogCounts?
@@ -816,6 +825,9 @@ public struct GateStatusInfo: Codable, Hashable, Sendable {
         awayIdleSec: Int,
         undoMs: Int,
         shadow: Bool,
+        autoDefer: String? = nil,
+        autoDeferSec: Int? = nil,
+        autoDeferAwaySec: Int? = nil,
         sock: String,
         logPath: String? = nil,
         counts: GateLogCounts? = nil,
@@ -829,6 +841,9 @@ public struct GateStatusInfo: Codable, Hashable, Sendable {
         self.awayIdleSec = awayIdleSec
         self.undoMs = undoMs
         self.shadow = shadow
+        self.autoDefer = autoDefer
+        self.autoDeferSec = autoDeferSec
+        self.autoDeferAwaySec = autoDeferAwaySec
         self.sock = sock
         self.logPath = logPath
         self.counts = counts

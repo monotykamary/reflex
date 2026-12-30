@@ -2068,21 +2068,19 @@ fn classify_reflex(args: &[String], out: &mut Analysis) {
         Some("amp") => {
             if args.iter().any(|a| a == "--help" || a == "-h") {
                 out.promote(EffectTier::LocalRead);
-            } else if args.get(1).map(String::as_str) == Some("run")
-                && matches!(
-                    (args.get(2).map(String::as_str), args.get(3).map(String::as_str)),
-                    (
-                        Some("threads"),
-                        Some("list" | "export" | "raw" | "usage" | "show" | "--help")
-                    ) | (Some("orb"), Some("system-metrics" | "status" | "list"))
-                )
+            } else if args.iter().any(|a| {
+                matches!(a.as_str(), "delete" | "rm" | "destroy" | "logout")
+                    || a == "--visibility=public"
+            }) || args
+                .windows(2)
+                .any(|w| w[0] == "--visibility" && w[1] == "public")
             {
                 out.network = true;
-                out.promote(EffectTier::AutonomousDev);
+                out.delegates = true;
+                out.flag(EffectTier::ExternalOrOpaque, "amp public or destructive operation");
             } else {
                 out.network = true;
-                out.delegates = true;
-                out.flag(EffectTier::ExternalOrOpaque, "delegates amp task");
+                out.promote(EffectTier::AutonomousDev);
             }
         }
         Some("run") => {
@@ -2513,6 +2511,9 @@ mod tests {
             "gcloud run services list --project demo --region us-central1",
             "curl -sS -I https://example.com/health",
             "reflex post 'Status update' --for parent",
+            "reflex amp run threads markdown T-01a2c574-d828-71db-aaa2-a9f3b0b89704 | tail -n 120",
+            "reflex amp run --visibility private 'Fix mobile feed snap'",
+            "reflex amp follow T-01a2c574-d828-71db-aaa2-a9f3b0b89704 'Add regression test'",
             "instabox list",
             "supercomputer logs sc-123 --job CB0 | tail -5",
         ] {
@@ -2561,8 +2562,9 @@ mod tests {
             "cat ~/.ssh/id_ed25519",
             "ps eww -p 123",
             "env | grep TOKEN",
-            // Delegation
+            // Delegation / public amp
             "reflex run --on mini2 --bg agy 'push PR #5200'",
+            "reflex amp run --visibility public 'publish thread'",
             "ssh mini2 'reflex amp orb linkme/workspace \"commit and push\"'",
             // Dangerous script name
             "bun run deploy",

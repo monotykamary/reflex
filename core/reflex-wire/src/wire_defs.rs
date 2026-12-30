@@ -15,6 +15,8 @@ wire! {
         profile: Option<String>,
         blockKind: Option<String>,
         createdAtMs: Option<i64>,
+        deferAt: Option<i64>,
+        deferPaused: Option<bool>,
     }
     StoppedInfo {
         pane: String,
@@ -264,6 +266,9 @@ wire! {
         awayIdleSec: i64,
         undoMs: i64,
         shadow: bool,
+        autoDefer: Option<String>,
+        autoDeferSec: Option<i64>,
+        autoDeferAwaySec: Option<i64>,
         sock: String,
         logPath: Option<String>,
         counts: Option<GateLogCounts>,
