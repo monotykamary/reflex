@@ -390,6 +390,73 @@ pub(super) fn parse(screen: &str, pane: &str) -> Option<Menu> {
             reject = last_key.to_owned();
             (body, !complete)
         }
+        (
+            "Allow access to this file?" | "Allow access to this directory?",
+            "Yes, allow access",
+            "No, deny access",
+        ) if middle_always => {
+            let (start, found_rule) = find_block_start(&raw_lines, head_raw_idx);
+            block_start = start;
+            let rule_width = found_rule
+                .map(|r| raw_lines[r].trim().chars().count())
+                .unwrap_or(80);
+            let body_start = found_rule.map_or(start + 1, |r| r + 1);
+            let mut read_lines: Vec<&str> = Vec::new();
+            let mut collecting_read = false;
+            let mut has_write = false;
+            for &raw in &raw_lines[body_start..head_raw_idx] {
+                let t = raw.trim();
+                if t.is_empty() {
+                    collecting_read = false;
+                    continue;
+                }
+                if let Some(r) = t.strip_prefix("Reason:") {
+                    collecting_read = false;
+                    let r = r.trim();
+                    if !r.is_empty() {
+                        reason = r.to_owned();
+                    }
+                    continue;
+                }
+                if t.starts_with("Write:") || t.starts_with("Edit:") || t.starts_with("Delete:") {
+                    collecting_read = false;
+                    has_write = true;
+                    continue;
+                }
+                if let Some(rest) = t
+                    .strip_prefix("Read:")
+                    .or_else(|| t.strip_prefix("List:"))
+                    .or_else(|| t.strip_prefix("Search:"))
+                    .or_else(|| t.strip_prefix("Glob:"))
+                    .or_else(|| t.strip_prefix("Grep:"))
+                {
+                    collecting_read = true;
+                    read_lines.clear();
+                    let rest = rest.trim();
+                    if !rest.is_empty() {
+                        read_lines.push(rest);
+                    }
+                    continue;
+                }
+                if collecting_read {
+                    read_lines.push(t);
+                }
+            }
+            if !has_write && !read_lines.is_empty() {
+                let path = reconstruct_command(&read_lines, rule_width);
+                let is_clipped = path.is_empty() || command_clipped(&path) || path.contains('…');
+                tool = "read_file";
+                edit = true;
+                choices = true;
+                reject = last_key.to_owned();
+                (format!("read_file {path}"), is_clipped)
+            } else {
+                let cmd = reconstruct_command(&raw_lines[body_start..head_raw_idx], rule_width);
+                tool = "permission";
+                let is_clipped = command_clipped(&cmd);
+                (cmd, is_clipped)
+            }
+        }
         _ if head.ends_with('?')
             && first.starts_with("Yes,")
             && !first.to_ascii_lowercase().contains("always")
@@ -868,6 +935,45 @@ esc to cancel";
         assert_eq!(a.tool, "permission");
         assert!(!a.run && !a.edit && !a.choices && a.reject.is_empty());
         assert!(focused_permission(access, "p1"));
+
+        // Outside-workspace AGY File access `Read:` prompt with explicit one-time Yes/No
+        // parses as concrete `read_file` so Permission Guard can evaluate safe /tmp or ovnfs reads.
+        let file_read = "\
+File access
+────────────────────────────────────────────────────────────
+Read: /private/tmp/pr4876_playbooks.ts
+Reason: outside workspace
+
+Allow access to this file?
+> 1. Yes, allow access
+  2. Yes, and always allow non-workspace access
+  3. No, deny access
+
+↑/↓ Navigate
+esc to cancel";
+        let fr = parse(file_read, "p1").unwrap();
+        assert_eq!(fr.tool, "read_file");
+        assert_eq!(fr.command, "read_file /private/tmp/pr4876_playbooks.ts");
+        assert_eq!(fr.reason, "outside workspace");
+        assert!(fr.edit && fr.choices && fr.focused && !fr.clipped && fr.reject == "3");
+
+        // Outside-workspace `Write:` file access stays non-concrete (manual review).
+        let file_write = "\
+File access
+────────────────────────────────────────────────────────────
+Write: /etc/hosts
+Reason: outside workspace
+
+Allow access to this file?
+> 1. Yes, allow access
+  2. Yes, and always allow non-workspace access
+  3. No, deny access
+
+↑/↓ Navigate
+esc to cancel";
+        let fw = parse(file_write, "p1").unwrap();
+        assert_eq!(fw.tool, "permission");
+        assert!(!fw.edit && !fw.choices && fw.reject.is_empty());
 
         // Normal output mentioning a command without AGY footer does not trigger focused_permission.
         let prose = "\
