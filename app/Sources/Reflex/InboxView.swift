@@ -124,7 +124,11 @@ struct InboxView: View {
         store.state.inbox.filter(\.isLivePrompt).sorted { $0.at > $1.at }
     }
 
-    private func updateEntries(opening: Bool = false) {
+    private var isCommenting: Bool {
+        replyFocusedPostId != nil || model.commentsOpenPostId != nil
+    }
+
+    private func updateEntries(opening: Bool = false, forceReconcile: Bool = false) {
         guard model.shown else { return }
         let old = opening ? [] : entries.map(\.id)
         let oldPostIds = opening ? [] : entries.compactMap(\.post).map(\.id)
@@ -139,9 +143,9 @@ struct InboxView: View {
         let promptEntries = liveAsks.map(FeedEntry.prompt)
         let postEntries = orderedPosts.map(FeedEntry.post)
         let combined = promptEntries + postEntries
-        entries = combined
 
         if opening {
+            entries = combined
             if let req = model.requestedPromptId,
                combined.contains(where: { $0.id == "prompt:\(req)" }) {
                 activeReelId = "prompt:\(req)"
@@ -152,14 +156,38 @@ struct InboxView: View {
             return
         }
 
+        // While actively commenting (focused reply box or open comments sheet),
+        // update existing cards in place without prepending/removing items above
+        // the active reel so NSScrollView and the text editor never jump.
+        if isCommenting && !forceReconcile && !entries.isEmpty {
+            let latestPrompts = Dictionary(liveAsks.map { ("prompt:\($0.id)", $0) }, uniquingKeysWith: { _, new in new })
+            let latestPosts = Dictionary(orderedPosts.map { ("post:\($0.id)", $0) }, uniquingKeysWith: { _, new in new })
+            entries = entries.map { entry in
+                switch entry {
+                case .prompt(let item):
+                    return .prompt(latestPrompts[entry.id] ?? item)
+                case .post(let post):
+                    return .post(latestPosts[entry.id] ?? post)
+                }
+            }
+            let unseenIds = Set(fresh.map { "post:\($0.id)" })
+            let overflowIds = Set(older.map { "post:\($0.id)" })
+            arrivals.refresh(previous: old, current: combined.map(\.id), active: activeReelId,
+                             unseen: unseenIds, overflow: overflowIds)
+            model.requestedPromptId = nil
+            return
+        }
+
+        entries = combined
         if combined.isEmpty { model.hudHidden = false }
 
-        // If Reflex explicitly surfaced a new prompt and the user isn't actively
-        // typing a reply or inspecting comments, jump straight to that prompt.
+        // Only auto-focus a newly arrived prompt when the user is not already
+        // reading or commenting on a post. Otherwise the header's "↑ Needs you"
+        // pill alerts them without yanking them away from their current post.
         if let req = model.requestedPromptId {
             let target = "prompt:\(req)"
             if combined.contains(where: { $0.id == target }) {
-                if replyFocusedPostId == nil && model.commentsOpenPostId == nil && !model.videoFullScreen {
+                if currentReel == nil && !isCommenting && !model.videoFullScreen {
                     activeReelId = target
                 }
                 model.requestedPromptId = nil
@@ -291,6 +319,16 @@ struct InboxView: View {
                 guard req != nil, model.shown else { return }
                 updateEntries(opening: false)
             }
+            .onChange(of: replyFocusedPostId) { old, new in
+                if old != nil && new == nil && model.commentsOpenPostId == nil && model.shown {
+                    updateEntries(opening: false)
+                }
+            }
+            .onChange(of: model.commentsOpenPostId) { old, new in
+                if old != nil && new == nil && replyFocusedPostId == nil && model.shown {
+                    updateEntries(opening: false)
+                }
+            }
         }
     }
 
@@ -360,6 +398,11 @@ struct InboxView: View {
 
     private func scrollToTop() {
         arrivals = ReelArrivals()
+        if isCommenting {
+            replyFocusedPostId = nil
+            model.commentsOpenPostId = nil
+        }
+        updateEntries(opening: false, forceReconcile: true)
         activeReelId = entries.first?.id
     }
 
@@ -370,15 +413,22 @@ struct InboxView: View {
             if !hideChrome, currentPrompt == nil, let prompt = liveAsks.first {
                 ReelNotice("↑ Needs you · \(liveAsks.count)") {
                     replyFocusedPostId = nil
+                    model.commentsOpenPostId = nil
+                    updateEntries(opening: false, forceReconcile: true)
                     withAnimation(Motion.pick(Motion.spring, reduce: reduce)) {
                         activeReelId = "prompt:\(prompt.id)"
                     }
                 }
             }
-            if !hideChrome, currentIndex > 0, currentPrompt == nil {
-                if let entry = entries.first(where: { arrivals.posts.contains($0.id) }) {
+            if !hideChrome, currentIndex > 0 || !arrivals.posts.isEmpty, currentPrompt == nil {
+                if let entryId = arrivals.posts.first {
                     let count = arrivals.posts.count
-                    ReelNotice(count == 1 ? "↑ New post" : "↑ \(count) new posts") { activeReelId = entry.id }
+                    ReelNotice(count == 1 ? "↑ New post" : "↑ \(count) new posts") {
+                        replyFocusedPostId = nil
+                        model.commentsOpenPostId = nil
+                        updateEntries(opening: false, forceReconcile: true)
+                        activeReelId = entries.first(where: { arrivals.posts.contains($0.id) })?.id ?? entryId
+                    }
                 }
             }
             Spacer(minLength: 4)

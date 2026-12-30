@@ -163,6 +163,13 @@ public struct ReelPager<Item: Identifiable, Page: View>: View {
             if position != next.id { position = next.id }
             if old?.id == next.id {
                 proxy?.scrollTo(next.id, anchor: .top)
+                if old?.index != next.index {
+                    DispatchQueue.main.async {
+                        if !scrolling, target == next, visiblePages != next.index...next.index {
+                            proxy?.scrollTo(next.id, anchor: .top)
+                        }
+                    }
+                }
             }
         }
         .frame(width: width, height: height)

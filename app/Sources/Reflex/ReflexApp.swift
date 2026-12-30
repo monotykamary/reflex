@@ -1341,9 +1341,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             inbox = p
         }
         if InboxModel.shared.shown {
-            if focusPromptId != nil, let w = inbox, !InboxModel.shared.videoFullScreen {
+            if focusPromptId != nil, let w = inbox, !InboxModel.shared.videoFullScreen, !w.isKeyWindow {
                 w.orderFrontRegardless()
-                w.makeKey()
             }
             return
         }

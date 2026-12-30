@@ -922,13 +922,147 @@ fn path_in_safe_local_root(raw: &str, cwd: &str) -> bool {
     false
 }
 
-fn is_dangerous_python_or_js(code: &str) -> Option<&'static str> {
+fn is_safe_python_stdlib(module: &str) -> bool {
+    let top = module.split('.').next().unwrap_or("");
+    if module == "urllib.parse" {
+        return true;
+    }
+    matches!(
+        top,
+        "__future__"
+            | "argparse"
+            | "array"
+            | "ast"
+            | "base64"
+            | "binascii"
+            | "bisect"
+            | "bz2"
+            | "calendar"
+            | "cmath"
+            | "collections"
+            | "configparser"
+            | "contextlib"
+            | "copy"
+            | "csv"
+            | "dataclasses"
+            | "datetime"
+            | "decimal"
+            | "difflib"
+            | "enum"
+            | "errno"
+            | "fnmatch"
+            | "fractions"
+            | "functools"
+            | "glob"
+            | "gzip"
+            | "hashlib"
+            | "heapq"
+            | "hmac"
+            | "html"
+            | "inspect"
+            | "io"
+            | "ipaddress"
+            | "itertools"
+            | "json"
+            | "keyword"
+            | "linecache"
+            | "locale"
+            | "logging"
+            | "lzma"
+            | "math"
+            | "mimetypes"
+            | "numbers"
+            | "operator"
+            | "os"
+            | "pathlib"
+            | "pprint"
+            | "queue"
+            | "random"
+            | "re"
+            | "shlex"
+            | "shutil"
+            | "signal"
+            | "stat"
+            | "statistics"
+            | "string"
+            | "struct"
+            | "sys"
+            | "tarfile"
+            | "tempfile"
+            | "textwrap"
+            | "time"
+            | "tomllib"
+            | "traceback"
+            | "types"
+            | "typing"
+            | "unicodedata"
+            | "uuid"
+            | "warnings"
+            | "xml"
+            | "zipfile"
+            | "zlib"
+            | "zoneinfo"
+    )
+}
+
+fn has_non_stdlib_python_import(code: &str) -> bool {
+    static SYS_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\bsys\.path\s*(?:\.(?:insert|append|extend)|=|\+=)").unwrap()
+    });
+    static FROM_IMPORT_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:^|[;\n])\s*from\s+(\.+[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\b").unwrap());
+    static IMPORT_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:^|[;\n])\s*import\s+([^\n;#]+)").unwrap());
+
+    if SYS_PATH_RE.is_match(code) {
+        return true;
+    }
+    for cap in FROM_IMPORT_RE.captures_iter(code) {
+        let m = cap[1].trim();
+        if m.starts_with('.') || !is_safe_python_stdlib(m) {
+            return true;
+        }
+    }
+    for cap in IMPORT_RE.captures_iter(code) {
+        for part in cap[1].split(',') {
+            let m = part.split_whitespace().next().unwrap_or("");
+            if !m.is_empty() && !is_safe_python_stdlib(m) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn has_external_js_import(code: &str) -> bool {
+    static JS_IMPORT_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?:\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)|\bfrom\s+['"]([^'"]+)['"]|\bimport\s+['"]([^'"]+)['"])"#).unwrap()
+    });
+    for cap in JS_IMPORT_RE.captures_iter(code) {
+        let m = cap
+            .get(1)
+            .or_else(|| cap.get(2))
+            .or_else(|| cap.get(3))
+            .map(|x| x.as_str())
+            .unwrap_or("");
+        let stripped = m.strip_prefix("node:").unwrap_or(m);
+        if !matches!(
+            stripped,
+            "assert" | "buffer" | "crypto" | "fs" | "os" | "path" | "querystring" | "url" | "util" | "zlib"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_dangerous_python_or_js(code: &str, is_python: bool) -> Option<&'static str> {
     static SUBPROC_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\b(?:subprocess|ctypes|importlib|__import__|pty|child_process|Bun\.spawn)\b|\bos\.(?:system|popen|exec\w*|spawn\w*)\b|\b(?:eval|exec|compile)\s*\(")
             .unwrap()
     });
     static NET_RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(?:urllib|requests|http\.client|httpx|aiohttp|socket|ftplib|smtplib|xmlrpc|WebSocket)\b|\bfetch\s*\(|\bnet\.connect\b")
+        Regex::new(r"(?i)\b(?:urllib\.request|urllib\.urlopen|requests|http\.client|httpx|aiohttp|socket|ftplib|smtplib|xmlrpc|WebSocket)\b|\bfetch\s*\(|\bnet\.connect\b")
             .unwrap()
     });
     static DESTRUCTIVE_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -950,6 +1084,12 @@ fn is_dangerous_python_or_js(code: &str) -> Option<&'static str> {
     }
     if DESTRUCTIVE_RE.is_match(code) {
         return Some("inline script deletes files or mutates DB");
+    }
+    if is_python && has_non_stdlib_python_import(code) {
+        return Some("inline python imports non-stdlib module or modifies sys.path");
+    }
+    if !is_python && has_external_js_import(code) {
+        return Some("inline js imports external or local module");
     }
     None
 }
@@ -1293,14 +1433,11 @@ fn classify_simple(
                 }
             }
             // Inline `-c` / `-e` code
-            let flag = if matches!(prog, "python" | "python3") {
-                "-c"
-            } else {
-                "-e"
-            };
+            let is_python = matches!(prog, "python" | "python3");
+            let flag = if is_python { "-c" } else { "-e" };
             if let Some(pos) = args.iter().position(|a| a == flag) {
                 if let Some(code) = args.get(pos + 1) {
-                    if let Some(reason) = is_dangerous_python_or_js(code) {
+                    if let Some(reason) = is_dangerous_python_or_js(code, is_python) {
                         if reason.contains("network") {
                             out.network = true;
                         }
@@ -1324,7 +1461,7 @@ fn classify_simple(
             {
                 let mut any_write = false;
                 for (_, body) in &cmd.heredocs {
-                    if let Some(reason) = is_dangerous_python_or_js(body) {
+                    if let Some(reason) = is_dangerous_python_or_js(body, is_python) {
                         if reason.contains("network") {
                             out.network = true;
                         }
@@ -1431,7 +1568,8 @@ fn classify_simple(
                 if matches!(remote_cmd.trim(), "python3 -" | "python3 -IB -" | "python -") {
                     let mut safe = true;
                     for (_, body) in &cmd.heredocs {
-                        if is_dangerous_python_or_js(body).is_some() || is_inline_write_script(body)
+                        if is_dangerous_python_or_js(body, true).is_some()
+                            || is_inline_write_script(body)
                         {
                             safe = false;
                             break;
@@ -2020,6 +2158,290 @@ pub(super) fn analyze_tool(tool: &str, command: &str, cwd: &str, is_shell: bool)
     out
 }
 
+/// Parse-aware scrubber for hard guardrails (`decision::guard`).
+/// Uses the recursive shell parser to unwrap `sh -c`/`bash -c`/`ssh`, keep all
+/// command substitutions (`$(...)` / backticks) and pipe chains intact, drop
+/// inert prose arguments (e.g., `git commit -m`, `reflex amp follow/run`,
+/// `reflex post`, `gh pr comment`) and inert heredocs, and separate unrelated
+/// simple commands onto distinct lines so regexes never match across command
+/// boundaries. Returns `None` when the shell syntax is opaque/unterminated so
+/// the caller fails closed to raw text scanning.
+pub(super) fn scrub_for_guard(command: &str) -> Option<String> {
+    let mut out = Vec::new();
+    if scrub_for_guard_inner(command, 0, &mut out) {
+        Some(out.join("\n"))
+    } else {
+        None
+    }
+}
+
+fn guard_python_exec_re() -> &'static Regex {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\b(?:subprocess|shutil|ctypes|importlib|__import__|getattr|setattr|sqlite3|psycopg|pymysql|sqlalchemy|pymongo|redis)\b|\bos\.(?:system|popen|exec\w*|spawn\w*|remove|unlink|rmdir|removedirs)\b|\bpty\.|\b(?:eval|exec|compile)\s*\(|\.(?:execute|executemany|executescript|drop|deleteMany)\s*\("#)
+            .unwrap()
+    });
+    &RE
+}
+
+fn guard_git_subcommand<'a>(args: &'a [String]) -> Option<&'a str> {
+    let mut i = 0usize;
+    while i < args.len() {
+        if matches!(args[i].as_str(), "-C" | "-c" | "--git-dir" | "--work-tree") {
+            i += 2;
+        } else if args[i].starts_with('-') {
+            i += 1;
+        } else {
+            return Some(args[i].as_str());
+        }
+    }
+    None
+}
+
+fn guard_unwrap_words<'a>(words: &'a [Word]) -> Option<(String, Vec<String>)> {
+    let mut i = 0usize;
+    while i < words.len() {
+        let w = words[i].text.as_str();
+        if matches!(w, "env" | "command" | "time" | "nohup" | "sudo") {
+            i += 1;
+            while i < words.len() && words[i].text.starts_with('-') {
+                i += 1;
+            }
+            continue;
+        }
+        if split_assignment(w).is_some() {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    if i >= words.len() {
+        return None;
+    }
+    let prog = words[i]
+        .text
+        .rsplit('/')
+        .next()
+        .unwrap_or(words[i].text.as_str())
+        .to_owned();
+    let args = words[i + 1..].iter().map(|w| w.text.clone()).collect();
+    Some((prog, args))
+}
+
+fn later_cmd_executes(cmds: &[SimpleCmd], target: Option<&str>) -> bool {
+    let base = target.and_then(|t| t.rsplit('/').next()).filter(|s| !s.is_empty());
+    for c in cmds {
+        let Some((prog, args)) = guard_unwrap_words(&c.words) else {
+            continue;
+        };
+        let is_exec_prog = matches!(
+            prog.as_str(),
+            "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "source" | "." | "eval"
+                | "python" | "python3" | "node" | "bun" | "ruby" | "perl"
+                | "psql" | "mysql" | "sqlite3" | "chmod"
+        ) || c
+            .words
+            .first()
+            .is_some_and(|w| w.text.starts_with("./") || w.text.starts_with('/'));
+        if !is_exec_prog {
+            continue;
+        }
+        match target {
+            None => return true,
+            Some(t) => {
+                let matches_target = c.words.iter().any(|w| {
+                    w.text == t
+                        || w.text.contains(t)
+                        || base.is_some_and(|b| w.text == b || w.text.ends_with(&format!("/{b}")))
+                }) || args.iter().any(|a| {
+                    a == t
+                        || a.contains(t)
+                        || base.is_some_and(|b| a == b || a.ends_with(&format!("/{b}")))
+                });
+                if matches_target {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn scrub_for_guard_inner(command: &str, depth: usize, out: &mut Vec<String>) -> bool {
+    if depth > 4 {
+        return false;
+    }
+    let parsed = parse_shell(command);
+    if parsed.opaque {
+        return false;
+    }
+    let mut pending_pipe = false;
+    let push_cmd = |line: String, piped_in: bool, out: &mut Vec<String>, pending_pipe: &mut bool| {
+        if line.is_empty() {
+            return;
+        }
+        if (*pending_pipe || piped_in) && !out.is_empty() {
+            let last = out.last_mut().unwrap();
+            last.push_str(" | ");
+            last.push_str(&line);
+        } else {
+            out.push(line);
+        }
+        *pending_pipe = false;
+    };
+
+    for (idx, cmd) in parsed.commands.iter().enumerate() {
+        // Always scan every command substitution inside words (even on prose/grep commands).
+        for w in &cmd.words {
+            for s in &w.substs {
+                if !scrub_for_guard_inner(s, depth + 1, out) {
+                    out.push(s.clone());
+                }
+            }
+        }
+
+        let Some((prog, args)) = guard_unwrap_words(&cmd.words) else {
+            for (_, body) in &cmd.heredocs {
+                out.push(body.clone());
+            }
+            pending_pipe = cmd.piped_out;
+            continue;
+        };
+
+        // Nested shell `-c <code>`
+        if matches!(prog.as_str(), "sh" | "bash" | "zsh" | "dash" | "ksh") {
+            if let Some(pos) = args.iter().position(|a| a == "-c" || a == "-lc" || a == "-ec") {
+                if let Some(code) = args.get(pos + 1) {
+                    if !scrub_for_guard_inner(code, depth + 1, out) {
+                        out.push(code.clone());
+                    }
+                    for (_, body) in &cmd.heredocs {
+                        out.push(body.clone());
+                    }
+                    pending_pipe = cmd.piped_out;
+                    continue;
+                }
+            }
+        }
+
+        // `ssh [flags] host remote_cmd...`
+        if prog == "ssh" {
+            let mut rest = args.as_slice();
+            let mut host_seen = false;
+            let mut remote_parts = Vec::new();
+            while let Some((a, tail)) = rest.split_first() {
+                if !host_seen {
+                    if matches!(
+                        a.as_str(),
+                        "-o" | "-i" | "-p" | "-F" | "-l" | "-J" | "-L" | "-R" | "-D" | "-W" | "-b"
+                            | "-c" | "-E" | "-I" | "-m" | "-O" | "-Q" | "-S" | "-w"
+                    ) {
+                        rest = tail.get(1..).unwrap_or(&[]);
+                        continue;
+                    }
+                    if a.starts_with('-') {
+                        rest = tail;
+                        continue;
+                    }
+                    host_seen = true;
+                    rest = tail;
+                } else {
+                    remote_parts.push(a.as_str());
+                    rest = tail;
+                }
+            }
+            if !remote_parts.is_empty() && cmd.heredocs.is_empty() {
+                let remote_cmd = remote_parts.join(" ");
+                if !scrub_for_guard_inner(&remote_cmd, depth + 1, out) {
+                    out.push(remote_cmd);
+                }
+                pending_pipe = cmd.piped_out;
+                continue;
+            }
+        }
+
+        // Read-only search commands (substs already emitted above).
+        if matches!(prog.as_str(), "grep" | "egrep" | "fgrep" | "rg") {
+            pending_pipe = cmd.piped_out;
+            continue;
+        }
+
+        // Prose / prompt commands whose message arguments should not trigger shell regexes.
+        let is_prose_cmd = (prog == "git"
+            && matches!(guard_git_subcommand(&args), Some("commit" | "tag" | "notes")))
+            || (prog == "reflex"
+                && matches!(
+                    (args.first().map(String::as_str), args.get(1).map(String::as_str)),
+                    (Some("post"), _)
+                        | (Some("run"), _)
+                        | (Some("feed"), Some("reply" | "post"))
+                        | (Some("amp"), Some("run" | "follow" | "orb"))
+                ))
+            || (prog == "gh"
+                && matches!(args.first().map(String::as_str), Some("pr" | "issue"))
+                && matches!(args.get(1).map(String::as_str), Some("comment" | "create" | "edit")));
+        if is_prose_cmd {
+            let head = match (prog.as_str(), args.first().map(String::as_str)) {
+                ("git", _) => format!("git {}", guard_git_subcommand(&args).unwrap_or("")),
+                (p, Some(sub)) => format!("{p} {sub}"),
+                (p, None) => p.to_owned(),
+            };
+            push_cmd(head, cmd.piped_in, out, &mut pending_pipe);
+            for (quoted, body) in &cmd.heredocs {
+                let no_unquoted_subst =
+                    *quoted || (!body.contains("$(") && !body.contains('`'));
+                let is_prompt_heredoc = prog == "reflex" && !cmd.piped_out && no_unquoted_subst;
+                if !is_prompt_heredoc {
+                    out.push(body.clone());
+                }
+            }
+            pending_pipe = cmd.piped_out;
+            continue;
+        }
+
+        // Reconstruct executable command line (preserving pipe linkage for exfil checks).
+        let mut tokens: Vec<&str> = cmd.words.iter().map(|w| w.text.as_str()).collect();
+        for r in &cmd.redirs {
+            if !r.is_heredoc {
+                tokens.push(r.target.as_str());
+            }
+        }
+        push_cmd(tokens.join(" "), cmd.piped_in, out, &mut pending_pipe);
+
+        // Handle heredocs on `cat`/`tee` (inert file writes) and `python`/`python3` (inert text edits).
+        if !cmd.heredocs.is_empty() {
+            let later = &parsed.commands[idx + 1..];
+            for (quoted, body) in &cmd.heredocs {
+                let no_unquoted_subst =
+                    *quoted || (!body.contains("$(") && !body.contains('`'));
+                let inert = !cmd.piped_out
+                    && no_unquoted_subst
+                    && if matches!(prog.as_str(), "cat" | "tee") {
+                        let target = if prog == "cat" {
+                            cmd.redirs
+                                .iter()
+                                .find(|r| r.is_write && !r.is_heredoc)
+                                .map(|r| r.target.as_str())
+                        } else {
+                            args.iter()
+                                .find(|a| !a.starts_with('-'))
+                                .map(String::as_str)
+                        };
+                        target.is_some_and(|t| !later_cmd_executes(later, Some(t)))
+                    } else if matches!(prog.as_str(), "python" | "python3") {
+                        !guard_python_exec_re().is_match(body) && !later_cmd_executes(later, None)
+                    } else {
+                        false
+                    };
+                if !inert {
+                    out.push(body.clone());
+                }
+            }
+        }
+        pending_pipe = cmd.piped_out;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2103,10 +2525,12 @@ mod tests {
             // SSH remote mutation
             "ssh mini2 'launchctl bootout gui/501/local.svc'",
             "ssh mini2 'rm -rf /tmp/foo && ditto a b'",
-            // Inline python with subprocess or network or secrets
+            // Inline python with subprocess, network, secrets, or custom/local modules
             "python3 -c 'import subprocess; subprocess.run([\"git\",\"push\",\"origin\",\"main\"])'",
             "python3 -c 'import urllib.request; urllib.request.urlopen(\"https://example.com\")'",
             "python3 -c 'open(\".env\").read()'",
+            "python3 -c \"import sys; sys.path.insert(0, '/tmp/ops'); import verify_and_send as vs; vs.upload()\"",
+            "python3 -c 'from post_four_guys import post_roam; post_roam()'",
             // Command substitution hiding a force-push / destructive mutation
             "echo $(git push --force origin main)",
             // Secret reads
