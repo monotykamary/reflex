@@ -60,11 +60,43 @@ enum DesktopPresentation: Equatable {
     }
 }
 
+/// Formats the `reflex:native-posture` CustomEvent script dispatched into live WKWebViews
+/// without triggering any reload.
+public struct NativePostureBridgePayload: Equatable, Sendable {
+    public let posture: String
+    public let aspect: Double
+    public let hingeAngle: Double?
+    public let transition: String
+
+    public init(posture: DevicePosture, aspect: CGFloat, hingeAngle: Double?, transition: String) {
+        self.posture = posture.rawValue
+        self.aspect = (Double(aspect) * 1000.0).rounded() / 1000.0
+        self.hingeAngle = hingeAngle
+        self.transition = transition
+    }
+
+    public func javascript() -> String {
+        let postureJSON = Self.jsonString(posture)
+        let transitionJSON = Self.jsonString(transition)
+        let angleLiteral: String = hingeAngle.map { String(format: "%.2f", $0) } ?? "null"
+        let detail = "{posture:\(postureJSON),aspect:\(aspect),hingeAngle:\(angleLiteral),transition:\(transitionJSON)}"
+        return "window.__reflexNativePosture=\(detail);window.dispatchEvent(new CustomEvent('reflex:native-posture',{detail:\(detail)}));"
+    }
+
+    private static func jsonString(_ value: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [value]),
+              let raw = String(data: data, encoding: .utf8),
+              raw.count >= 2 else { return "\"\"" }
+        return String(raw.dropFirst().dropLast())
+    }
+}
+
 /// Live surfaces share the paired Mac’s website data and a session-only cookie.
 struct PairedWebScreen: View {
     let route: PairedRoute
     @ObservedObject var store: ReflexMobileStore
     @ObservedObject var keyDeck: KeyDeckState
+    var postureEngine: DuoPostureEngine? = nil
     var terminalSelection: Int? = nil
     var split = false
     var onExit: () -> Void
@@ -103,6 +135,7 @@ struct PairedWebScreen: View {
                 PairedWebView(url: url, route: route, dataStore: store.webDataStore,
                               token: store.serverToken, classic: classic, scheme: scheme,
                               foreground: isEnabled && phase == .active,
+                              postureEngine: postureEngine,
                               terminalSelection: terminalSelection,
                               onExit: onExit, onPane: onPane, onPresentation: onPresentation) {
                     failed = true
@@ -198,6 +231,7 @@ private struct PairedWebView: UIViewRepresentable {
     let classic: Bool
     let scheme: ColorScheme
     let foreground: Bool
+    let postureEngine: DuoPostureEngine?
     let terminalSelection: Int?
     let onExit: () -> Void
     let onPane: (String) -> Void
@@ -306,6 +340,9 @@ private struct PairedWebView: UIViewRepresentable {
         private var stopped = false
         private var keyboardSubscription: AnyCancellable?
         private var paletteDismissal: AnyCancellable?
+        private var postureGeometrySubscription: AnyCancellable?
+        private var postureSettledSubscription: AnyCancellable?
+        private var lastDispatchedPosture: NativePostureBridgePayload?
         var retainedWeb: WKWebView?
 
         func webView(in view: UIView) -> WKWebView? {
@@ -409,7 +446,56 @@ private struct PairedWebView: UIViewRepresentable {
             }
         }
 
+        private func dispatchPosture(_ payload: NativePostureBridgePayload, into web: WKWebView, force: Bool = false) {
+            guard !stopped, paired(web.url) else { return }
+            if !force && lastDispatchedPosture == payload { return }
+            lastDispatchedPosture = payload
+            web.evaluateJavaScript(payload.javascript(), completionHandler: nil)
+        }
+
+        private func syncCurrentPosture(_ web: WKWebView, force: Bool = false) {
+            guard let engine = parent.postureEngine else { return }
+            let geo = engine.geometry
+            let target = engine.settledDisplayTarget
+            let payload = NativePostureBridgePayload(
+                posture: target?.posture ?? geo.posture,
+                aspect: target?.aspect ?? geo.targetDisplayAspectRatio,
+                hingeAngle: geo.hingeAngleDegrees,
+                transition: target != nil ? "settled" : "folding"
+            )
+            dispatchPosture(payload, into: web, force: force)
+        }
+
         func start(_ web: WKWebView) {
+            if let engine = parent.postureEngine {
+                postureGeometrySubscription = engine.$geometry
+                    .dropFirst()
+                    .removeDuplicates { lhs, rhs in
+                        lhs.posture == rhs.posture && lhs.hingeAngleDegrees == rhs.hingeAngleDegrees
+                    }
+                    .sink { [weak self, weak web] geo in
+                        guard let self, let web else { return }
+                        let payload = NativePostureBridgePayload(
+                            posture: geo.posture,
+                            aspect: geo.targetDisplayAspectRatio,
+                            hingeAngle: geo.hingeAngleDegrees,
+                            transition: "folding"
+                        )
+                        self.dispatchPosture(payload, into: web)
+                    }
+                postureSettledSubscription = engine.$settledDisplayTarget
+                    .compactMap { $0 }
+                    .sink { [weak self, weak web, weak engine] target in
+                        guard let self, let web, let engine else { return }
+                        let payload = NativePostureBridgePayload(
+                            posture: target.posture,
+                            aspect: target.aspect,
+                            hingeAngle: engine.geometry.hingeAngleDegrees,
+                            transition: "settled"
+                        )
+                        self.dispatchPosture(payload, into: web)
+                    }
+            }
             if parent.route == .palette {
                 // iPadOS may consume Escape before the web editor sees keydown.
                 // Use the palette's own back action so nested states unwind first.
@@ -479,6 +565,8 @@ private struct PairedWebView: UIViewRepresentable {
             stopped = true
             keyboardSubscription?.cancel()
             paletteDismissal?.cancel()
+            postureGeometrySubscription?.cancel()
+            postureSettledSubscription?.cancel()
             timeout?.cancel()
         }
 
@@ -547,6 +635,7 @@ private struct PairedWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             syncKeyboard(webView, attached: HardwareKeyboardPresence.shared.attached)
+            syncCurrentPosture(webView, force: true)
             if parent.classic { timeout?.cancel() }
         }
 
@@ -606,7 +695,10 @@ private struct PairedWebView: UIViewRepresentable {
                 reveal(message.webView)
                 (message.webView as? FeedWebView)?.showingTerminal = payload["terminal"] as? Bool == true
                 if payload["event"] as? String == "ready", let web = message.webView,
-                   parent.route == .feed || parent.route == .desktops { syncPageVisibility(web) }
+                   parent.route == .feed || parent.route == .desktops {
+                    syncPageVisibility(web)
+                    syncCurrentPosture(web, force: true)
+                }
                 if parent.route == .feed, !feedReady, let web = message.webView {
                     feedReady = true
                     focusFeed(web)

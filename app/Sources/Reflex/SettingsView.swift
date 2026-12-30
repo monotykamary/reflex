@@ -1797,6 +1797,12 @@ private struct PhonePane: View {
                              : "Allows Reflex's native desktop viewer to stream your microphone into another Mac.") {
                     Button("Allow…") { Onboarding.shared.requestMicrophone() }
                 }
+                Toggle(isOn: $s.watchMacPermissions) {
+                    RowLabel(
+                        "Watch macOS permission dialogs",
+                        "Opt-in view-only \"Show Me\" notice in Feed when macOS displays a system permission prompt while streaming or running agents."
+                    )
+                }
             }
             .onAppear { Onboarding.shared.refresh() }
             StreamQualitySection()

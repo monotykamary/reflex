@@ -1,5 +1,6 @@
 import ReflexShared
 import GameController
+import LocalAuthentication
 import UIKit
 import XCTest
 @testable import Reflex
@@ -644,5 +645,254 @@ final class ReflexiOSTests: XCTestCase {
             FeedMediaSanitizer.safeBasename("/Users/example/Projects/demo/si-jit-12.png"),
             "si-jit-12.png"
         )
+    }
+
+    // MARK: - Meniscus × Nimvo 1.14: Paired Keyup, Lock Truthfulness, Posture Bridge, Notifications & Widget Snapshot
+
+    @MainActor
+    func testTriggerMissionControlSendsPairedKeydownAndKeyup() {
+        let state = RemoteDesktopState(desktop: DemoFixtures.desktops[0], isDemoMode: false)
+        var evaluated: [String] = []
+        state.jsEvaluator = { evaluated.append($0) }
+
+        state.triggerMissionControl()
+
+        XCTAssertEqual(evaluated.count, 2, "Mission Control must emit paired keydown and keyup")
+        XCTAssertTrue(evaluated[0].contains("'keydown'") && evaluated[0].contains("'ArrowUp'") && evaluated[0].contains("ctrl:true"))
+        XCTAssertTrue(evaluated[1].contains("'keyup'") && evaluated[1].contains("'ArrowUp'") && evaluated[1].contains("ctrl:true"))
+    }
+
+    @MainActor
+    func testBiometricUnlockTruthfulnessInLiveAndDemoModes() async {
+        struct StubBiometrics: BiometricAuthEvaluating {
+            let canEval: Bool
+            let evalSuccess: Bool
+            func canEvaluatePolicy(_ policy: LAPolicy, error: NSErrorPointer) -> Bool {
+                if !canEval, let error {
+                    error.pointee = NSError(domain: "LAError", code: -6, userInfo: [NSLocalizedDescriptionKey: "Biometry not enrolled"])
+                }
+                return canEval
+            }
+            func evaluatePolicy(_ policy: LAPolicy, localizedReason: String, reply: @escaping (Bool, Error?) -> Void) {
+                reply(evalSuccess, evalSuccess ? nil : NSError(domain: "LAError", code: -2, userInfo: [NSLocalizedDescriptionKey: "Canceled"]))
+            }
+        }
+
+        // 1. Live mode + unavailable biometrics MUST NOT silently clear macScreenLocked
+        let liveUnavailable = RemoteDesktopState(desktop: DemoFixtures.desktops[0], isDemoMode: false)
+        liveUnavailable.macScreenLocked = true
+        liveUnavailable.biometricEvaluator = StubBiometrics(canEval: false, evalSuccess: false)
+        let unavailableOutcome = await withCheckedContinuation { cont in
+            liveUnavailable.authenticateBiometricUnlockResult { cont.resume(returning: $0) }
+        }
+        if case .unavailable = unavailableOutcome {} else {
+            XCTFail("Expected .unavailable in live mode, got \(unavailableOutcome)")
+        }
+        XCTAssertTrue(liveUnavailable.macScreenLocked, "Live mode must NEVER silently unlock when biometrics fail")
+        XCTAssertNotNil(liveUnavailable.biometricUnlockError)
+        liveUnavailable.beginPasswordUnlock()
+        XCTAssertTrue(liveUnavailable.showKeyboard || liveUnavailable.hardwareKeyboardAttached)
+
+        // 2. Live mode + biometric success MUST wait for host confirmation before clearing macScreenLocked
+        let liveAwaiting = RemoteDesktopState(desktop: DemoFixtures.desktops[0], isDemoMode: false)
+        liveAwaiting.macScreenLocked = true
+        liveAwaiting.biometricEvaluator = StubBiometrics(canEval: true, evalSuccess: true)
+        var requestedHostUnlock = false
+        liveAwaiting.onHostUnlockRequest = { requestedHostUnlock = true }
+        let awaitingOutcome = await withCheckedContinuation { cont in
+            liveAwaiting.authenticateBiometricUnlockResult { cont.resume(returning: $0) }
+        }
+        XCTAssertEqual(awaitingOutcome, .awaitingHostConfirmation)
+        XCTAssertTrue(requestedHostUnlock)
+        XCTAssertTrue(liveAwaiting.macScreenLocked, "Live mode must keep macScreenLocked true until host confirms unlock")
+        XCTAssertTrue(liveAwaiting.unlockAwaitingHostConfirmation)
+
+        // Host confirmation clears lock cleanly
+        liveAwaiting.confirmHostUnlock()
+        XCTAssertFalse(liveAwaiting.macScreenLocked)
+        XCTAssertFalse(liveAwaiting.unlockAwaitingHostConfirmation)
+
+        // 3. Explicit demo mode allows local fallback when biometrics unavailable
+        let demoState = RemoteDesktopState(desktop: DemoFixtures.desktops[0], isDemoMode: true)
+        demoState.macScreenLocked = true
+        demoState.biometricEvaluator = StubBiometrics(canEval: false, evalSuccess: false)
+        let demoOutcome = await withCheckedContinuation { cont in
+            demoState.authenticateBiometricUnlockResult { cont.resume(returning: $0) }
+        }
+        XCTAssertEqual(demoOutcome, .unlockedDemo)
+        XCTAssertFalse(demoState.macScreenLocked)
+    }
+
+    func testNativePostureBridgeCustomEventScript() {
+        let folding = NativePostureBridgePayload(
+            posture: .clamshell,
+            aspect: 1.9234,
+            hingeAngle: 95.0,
+            transition: "folding"
+        ).javascript()
+        XCTAssertTrue(folding.contains("reflex:native-posture"))
+        XCTAssertTrue(folding.contains("posture:\"clamshell\""))
+        XCTAssertTrue(folding.contains("hingeAngle:95.00"))
+        XCTAssertTrue(folding.contains("transition:\"folding\""))
+
+        let settled = NativePostureBridgePayload(
+            posture: .unfoldedFlat,
+            aspect: 1.5,
+            hingeAngle: nil,
+            transition: "settled"
+        ).javascript()
+        XCTAssertTrue(settled.contains("posture:\"unfolded\""))
+        XCTAssertTrue(settled.contains("hingeAngle:null"))
+        XCTAssertTrue(settled.contains("transition:\"settled\""))
+    }
+
+    func testNotificationCategoryDeepLinksDeduplicationAndHostConfirmedActions() async throws {
+        // 1. Category registration shape
+        let category = ReflexApprovalActionHandler.makeApprovalCategory()
+        XCTAssertEqual(category.identifier, "REFLEX_APPROVAL")
+        XCTAssertEqual(category.actions.map(\.identifier), ["SHOW_ME", "DENY", "APPROVE"])
+        XCTAssertEqual(category.actions[0].options, [.foreground])
+        XCTAssertEqual(category.actions[1].options, [.destructive, .authenticationRequired])
+        XCTAssertEqual(category.actions[2].options, [.authenticationRequired])
+
+        // 2. Deep-link parsing
+        let approvalURL = try XCTUnwrap(URL(string: "reflex://approval/42?pane=core:pane-1&machine=studio&mode=show"))
+        XCTAssertEqual(
+            ReflexDeepLink.parse(approvalURL),
+            .approval(id: "42", pane: "core:pane-1", machine: "studio", mode: "show")
+        )
+        let desktopURL = try XCTUnwrap(URL(string: "reflex://desktop/mac-studio"))
+        XCTAssertEqual(ReflexDeepLink.parse(desktopURL), .desktop(id: "mac-studio"))
+        XCTAssertNil(ReflexDeepLink.parse(try XCTUnwrap(URL(string: "https://example.com/desktop/mac"))))
+
+        // 3. Deduplication by item ID + revision
+        var dedup = NotificationDeduplicator()
+        XCTAssertTrue(dedup.shouldNotify(key: "inbox:42", revision: "rev1"))
+        XCTAssertFalse(dedup.shouldNotify(key: "inbox:42", revision: "rev1"))
+        XCTAssertTrue(dedup.shouldNotify(key: "inbox:42", revision: "rev2"))
+        let pruned = dedup.prune(keeping: [])
+        XCTAssertEqual(pruned, ["inbox:42"])
+        XCTAssertTrue(dedup.shouldNotify(key: "inbox:42", revision: "rev2"))
+
+        // 4. Authenticated APPROVE / DENY / SHOW_ME with expiry & host confirmation truthfulness
+        final class MockDispatcher: ReflexApprovalDaemonDispatching, @unchecked Sendable {
+            var answerResult = true
+            var controlResult = true
+            var lastAnswer: (Int, String, String)?
+            var lastControl: (String, String, String)?
+            func answerInbox(item: Int, pane: String, key: String) async -> Bool {
+                lastAnswer = (item, pane, key)
+                return answerResult
+            }
+            func controlDesktop(machine: String, id: String, action: String) async -> Bool {
+                lastControl = (machine, id, action)
+                return controlResult
+            }
+        }
+
+        let item = ItemInfo(
+            id: 42,
+            kind: "ask",
+            pane: "studio/pane-9",
+            agent: "Claude",
+            title: "Run tests?",
+            body: "Allow running swift test?",
+            options: [
+                OptionInfo(key: "1", label: "Approve", action: ActionInfo(type: "press", pane: "studio/pane-9", key: "1")),
+                OptionInfo(key: "2", label: "Deny", action: ActionInfo(type: "press", pane: "studio/pane-9", key: "2")),
+            ],
+            at: 100_000
+        )
+        let payload = try XCTUnwrap(ReflexApprovalNotificationPayload.from(item: item, defaultTTLMs: 5_000))
+
+        // SHOW_ME routes deep link
+        let showRes = await ReflexApprovalActionHandler.execute(
+            actionIdentifier: ReflexNotificationIdentifiers.actionShowMe,
+            payload: payload,
+            dispatcher: nil
+        )
+        XCTAssertEqual(showRes, .openedDeepLink(.approval(id: "42", pane: "studio/pane-9", machine: "studio", mode: "show")))
+
+        // Expired APPROVE is rejected before dispatch
+        let dispatcher = MockDispatcher()
+        let expiredRes = await ReflexApprovalActionHandler.execute(
+            actionIdentifier: ReflexNotificationIdentifiers.actionApprove,
+            payload: payload,
+            dispatcher: dispatcher,
+            nowMs: 200_000
+        )
+        XCTAssertEqual(expiredRes, .expired(requestId: "42"))
+        XCTAssertNil(dispatcher.lastAnswer, "Expired approval must never dispatch to daemon")
+
+        // Valid APPROVE checks host confirmation
+        let approvedRes = await ReflexApprovalActionHandler.execute(
+            actionIdentifier: ReflexNotificationIdentifiers.actionApprove,
+            payload: payload,
+            dispatcher: dispatcher,
+            nowMs: 101_000
+        )
+        XCTAssertEqual(approvedRes, .confirmed(action: "APPROVE", requestId: "42"))
+        XCTAssertEqual(dispatcher.lastAnswer?.0, 42)
+        XCTAssertEqual(dispatcher.lastAnswer?.2, "1")
+
+        // Failed DENY NEVER silently succeeds
+        dispatcher.answerResult = false
+        let failedDeny = await ReflexApprovalActionHandler.execute(
+            actionIdentifier: ReflexNotificationIdentifiers.actionDeny,
+            payload: payload,
+            dispatcher: dispatcher,
+            nowMs: 101_000
+        )
+        if case .failed(let action, _) = failedDeny {
+            XCTAssertEqual(action, "DENY")
+        } else {
+            XCTFail("Expected .failed when host does not confirm denial, got \(failedDeny)")
+        }
+    }
+
+    func testWidgetSnapshotEncodingDecodingAndLiveMachineCounts() throws {
+        let suite = "ai.reflex.tests.widget.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let now = Date(timeIntervalSince1970: 1_767_122_400)
+        let desktop = DesktopInfo(
+            cua: nil,
+            id: "this-mac",
+            name: "Mac Studio",
+            local: true,
+            online: true,
+            host: "mac-studio.ts.net",
+            os: "macos",
+            model: "Mac Studio",
+            phase: "live",
+            viewers: 1
+        )
+        let agents: [AgentInfo] = [
+            AgentInfo(pane: "core:pane-1", name: "claude", kind: "claude", status: "working", cwd: "/tmp", title: "Work", seq: 1, session: "s1", parent: nil, profile: nil, blockKind: nil),
+            AgentInfo(pane: "core:pane-2", name: "codex", kind: "codex", status: "blocked", cwd: "/tmp", title: "Ask", seq: 2, session: "s2", parent: nil, profile: nil, blockKind: "ask"),
+        ]
+
+        let snapshot = ReflexWidgetSnapshotStore.buildSnapshot(
+            desktops: [desktop],
+            agents: agents,
+            lockedDesktopIDs: ["this-mac"],
+            now: now
+        )
+        XCTAssertEqual(snapshot.machines.count, 1)
+        XCTAssertEqual(snapshot.machines[0].id, "this-mac")
+        XCTAssertEqual(snapshot.machines[0].name, "Mac Studio")
+        XCTAssertTrue(snapshot.machines[0].online)
+        XCTAssertTrue(snapshot.machines[0].live)
+        XCTAssertTrue(snapshot.machines[0].locked)
+        XCTAssertEqual(snapshot.machines[0].workingAgents, 1)
+        XCTAssertEqual(snapshot.machines[0].blockedAgents, 1)
+
+        XCTAssertTrue(ReflexWidgetSnapshotStore.save(snapshot, defaults: defaults))
+        let loaded = try XCTUnwrap(ReflexWidgetSnapshotStore.load(defaults: defaults))
+        XCTAssertEqual(loaded, snapshot)
+
+        ReflexWidgetSnapshotStore.clear(defaults: defaults)
+        XCTAssertNil(ReflexWidgetSnapshotStore.load(defaults: defaults))
     }
 }

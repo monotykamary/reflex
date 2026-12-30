@@ -1,8 +1,9 @@
-# Reflex Mobile UX & Visual Specification: Meniscus × Nimvo
+# Reflex Mobile UX & Visual Specification: Meniscus × Nimvo (v1.14)
 
-> The platform-specific rendering proposals below describe the original design. See the [mobile workspace](../mobile/README.md) for current ownership. Both apps load the web terminal, KeyDeck and streaming controls from the paired Mac.
+> **Version:** `1.14` (Meniscus × Nimvo 1.14 shipped architecture).
+> See the [mobile workspace](../mobile/README.md) for current ownership. Both native apps load the live web terminal, KeyDeck, and streaming controls from the paired Mac while bridging native hardware posture, lock-screen approvals, WidgetKit quick-connect, and host-confirmed unlock state.
 > **Design Lineage:** Unifies Reflex's **Meniscus** visual language ([docs/design.md](design.md), [Design.swift](../app/Sources/Reflex/Design.swift)) with the tactile, playful mobile remote-Mac ergonomics pioneered by **Nimvo** (`nimvo.cwb.sh`).
-> **Scope:** Playful Mac virtual keyboard (`KeyDeck`), Live Dictation & Frontmost-App Action Strip, Floating 3-Capsule Liquid Glass Bottom Hotbar, Top-Right Status HUD, Trackpad / Screen-as-Trackpad / Touch Gesture Choreography, Foldable 3-Posture Transitions (iPhone Duo & Android Foldables), and Web PWA Alignment.
+> **Scope:** Unified Slim Toolbar & Independent Input Modes, Playful Mac Virtual Keyboard (`KeyDeck`), Live Focus + Command Grid, Host-Confirmed Lock Pill, Actionable Lock-Screen Approvals & WidgetKit Quick-Connect, Opt-In macOS TCC Observer, Foldable 5-Posture Zero-Reload Bridge (`reflex:native-posture`), and `gdp-wired` Formally Proven Laws.
 
 ---
 
@@ -453,13 +454,10 @@ Anchored top-right (`top: max(8pt, safeAreaTop)`, `right: max(10pt, safeAreaRigh
    - When active (`Always` or approved): compresses to slim top pill `[ 🟠 Your Mac hears this phone · Turn off ]` and turns the hotbar/deck Mic button **solid orange `#FF8A2B`**.
    - Auto-stops `1.5s` after the Mac app stops listening, or immediately on app background / phone lock / incoming call / starting on-device dictation (dictation always takes priority!).
    - If a Mac app records from a *different* mic while Reflex Mic is ready, shows quiet hint banner: `[ Zoom is using another mic · Select Reflex Microphone in app ]`.
-3. **Biometric Unlock Card (`screen-as-trackpad-v1.mp4`, `unlock-face-id-v1.mp4`):**
-   - When the remote Mac reports screen-locked state, slides a frosted Liquid Glass card over the lower third (`width: min(320pt, 88%)`, `radius: 24pt`):
-     - Lock icon + **`Unlock your Mac`**
-     - Sub-pill: `💻 Mac Studio · Locked · Same Wi-Fi`
-     - Primary button: **`Continue with Face ID`** / **`Continue with Touch ID`** / **`Unlock with Biometrics`** (credentials stored strictly in device-only Keychain / Android Keystore — never synced to cloud, never stored on Mac, decrypted only after biometric prompt per unlock, typed + Return at lock screen).
-     - Secondary link: `Type password` (raises KeyDeck).
-   - Also supports **`Fill in password`** action for macOS System Settings / `sudo` prompts: authenticates via biometrics and types password **without pressing Return**.
+3. **Host-Confirmed Minimal Lock Pill (`TopUnlockPill`, v1.14):**
+   - Replaces the legacy bulky lower-third default card with a sleek top-center dark pill (`🔒 Unlock`, height `32pt`, anchored cleanly beneath the safe area / Dynamic Island) so the remote Mac lock screen remains completely unobstructed.
+   - Tapping opens a compact biometric unlock sheet (`Continue with Face ID` / `Touch ID` + explicit `Type password` fallback that immediately raises KeyDeck).
+   - **Live-Mode Truthfulness:** In live mode (`isDemoMode == false`), Reflex **never** silently clears `macScreenLocked` when `LocalAuthentication` is unavailable or fails, and never fabricates unlock success locally after Face ID—`macScreenLocked` remains `true` (`Confirming unlock…`) until the remote host confirms unlock, with `Type password` always one tap away. Local demo fallback is strictly gated on explicit `isDemoMode == true`.
 
 ---
 
@@ -581,3 +579,45 @@ Before marking any platform implementation complete, verify every item below:
   - [ ] Folded cover (right-edge machined scroll wheel + big blue mic), 90° clamshell (`14pt` crease dead zone, top display + bottom 6-row keyboard/trackpad), and 7.6" flat unfolded postures transition smoothly (`Motion.spring`, `250ms` debounced virtual-display resize) without dropping the stream or losing active modifiers/dictation.
   - [ ] Meniscus `Bead` inside the hotbar reflects live agent status (working blue / blocked amber) and opens a floating Ask/Peek overlay without disconnecting the desktop stream.
   - [ ] Reduced-motion mode disables movement/blur/breathing while preserving opacity and key-press feedback.
+
+---
+
+## 9. Meniscus × Nimvo 1.14 Architecture & Formal Laws
+
+### 9.1 Unified Slim Toolbar, Independent Input Modes & Live Focus + Command Grid
+
+- **Unified Slim Toolbar:** Collapses the desktop chrome into a single low-profile glass toolbar / 3-capsule dock (`44pt` target height) that dims cleanly during active pointer streams and collapses to a single floating grabber pill.
+- **Independent Input Modes:** Pointer mode (`Trackpad`, `Screen as Trackpad`, `Direct Touch`), virtual keyboard visibility (`KeyDeck`), and overlay vs. split layout are tracked as orthogonal state variables—switching pointer mode never tears down an active stream, and hardware keyboard attachment suppresses virtual KeyDeck automatically while keeping manual override available.
+- **Live Focus + Command Grid:** Combines live agent supervision (breathing Meniscus Agent Bead + floating Peek/Ask sheet + Command Palette via double-Option / `⌘K`) directly alongside the active desktop or terminal viewport without disconnecting the session.
+- **Zero-Reload Native Posture Bridge (`reflex:native-posture`):** On iOS/iPadOS/iPhone Duo, `PairedWebScreen` observes `DuoPostureEngine.$geometry` (`transition: "folding"`) and `DuoPostureEngine.$settledDisplayTarget` (`transition: "settled"` after the `250ms` debounce) and evaluates:
+  ```js
+  window.dispatchEvent(new CustomEvent('reflex:native-posture', {
+    detail: { posture, aspect, hingeAngle, transition }
+  }));
+  ```
+  directly inside the live `WKWebView` without changing the document URL or reloading the WebView.
+
+### 9.2 Actionable Lock-Screen Approvals, WidgetKit Quick-Connect & macOS TCC Observer
+
+- **Actionable Lock-Screen Notifications (`REFLEX_APPROVAL`):**
+  - Registers `UNNotificationCategory` `"REFLEX_APPROVAL"` with three real actions:
+    1. `SHOW_ME` (`.foreground`, `"Show Me"`): deep-links directly into the exact agent pane (`reflex://approval/<id>?pane=<pane>&machine=<machine>&mode=show`) or desktop stream (`reflex://desktop/<id>`).
+    2. `DENY` (`.destructive`, `.authenticationRequired`, `"Deny"`): dispatches an authenticated denial to `/api/answer` or `/api/desktops/control` (`action: "stop"`), verifying host confirmation before reporting success (never silently succeeding on stale/offline failures).
+    3. `APPROVE` (`.authenticationRequired`, `"Approve"`): checks request expiry prior to dispatch and sends an authenticated approval to `/api/answer` or `/api/desktops/control` (`action: "approve"`), surfacing explicit error feedback if expired or unconfirmed.
+  - Local `UNNotificationRequest`s are scheduled when `ReflexMobileStore` observes new pending Permission Guard / CUA / blocking agent prompts while the app is not foreground-focused on that item, deduplicated by `(itemKey, revision)`.
+- **WidgetKit Quick-Connect (`ReflexWidget` + App Group `group.ai.reflex.mobile`):**
+  - `ReflexMobileStore` persists live `ReflexWidgetSnapshot` payloads (`id`, `name`, `online`, `live`, `locked`, `workingAgents`, `blockedAgents`, `updatedAt`) to `UserDefaults(suiteName: "group.ai.reflex.mobile")` (safely falling back to `.standard` when unprovisioned locally) and clears them on `unpair()`.
+  - Small & Medium Meniscus glass widgets render real persisted machines only (zero hardcoded fake machines in live timelines), deep-linking straight to `reflex://desktop/<id>` with **no Sleep or Shutdown buttons** on the Home Screen.
+- **Opt-In macOS TCC / Permission Dialog Observer (`TCCObserver`):**
+  - Strictly opt-in (`Settings.watchMacPermissions`, default `false`). When enabled and a local supervised agent or desktop stream is active, inspects on-screen WindowServer metadata (`CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)`) for `UserNotificationCenter`, `CoreServicesUIAgent`, and `SecurityAgent`.
+  - Deduplicates by `kCGWindowNumber`, reads only non-sensitive owner/title metadata, and posts a strictly view-only `"Show Me"` question via `POST /api/feed/post` linking to `reflex://desktop/this-mac`. Reflex **never** spoofs clicks or keystrokes on macOS security dialogs.
+
+### 9.3 `gdp-wired` Formally Proven Laws
+
+All critical state machines across the Reflex core and mobile bridges are governed by kernel-checked `gdp-wired` invariants:
+- **Modifier Transition Law (`KeyboardModifiers`):** One-shot modifiers (`⌃ ⌥ ⌘ ⇧ fn`) clear atomically after emitting a single non-modifier chord, while locked modifiers survive `consumeOneShots()`.
+- **Paired Hardware Key Dispatch Invariant:** Desktop shortcut helpers (including `triggerMissionControl()` `Ctrl+ArrowUp`) always emit paired `keydown` + `keyup` events—zero dangling held keys.
+- **350ms Drag-Lock Law (`drag_lock_requires_350ms`):** Drag-lock cannot engage for holds `< 350ms`, preventing accidental sticky drags during normal taps.
+- **Terminal Ownership Law (`TerminalOwnership`):** Observing a Mac-owned terminal blocks silent viewport resizes until explicit takeover (`Fit to phone`), preventing PTY layout thrash.
+- **Feed Merge & Routing Laws (`Merge`, `FeedRoute`):** Stale peers cannot reopen closed posts; peer closures converge deterministically; direct human mentions route urgently.
+- **Host-Confirmed Lock & Approval Truthfulness:** Neither remote unlock nor lock-screen approval/denial may fabricate local success without explicit host confirmation (except explicit `isDemoMode` unlock previews).

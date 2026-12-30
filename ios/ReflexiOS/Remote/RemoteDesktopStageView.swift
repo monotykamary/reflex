@@ -95,24 +95,19 @@ public struct RemoteDesktopStageView: View {
                     .padding(.trailing, 10)
                 }
 
-                // Top-Center Floating Notification Banners (Drag-Lock / Mac Mic / Toast)
-                VStack {
+                // Top-Center Floating Notification Banners & Minimal Top-Center Unlock Pill
+                VStack(spacing: 8) {
+                    if remote.macScreenLocked {
+                        TopUnlockPill(remote: remote) {
+                            remote.showUnlockSheet = true
+                        }
+                        .transition(.surface(reduce: reduce))
+                    }
                     RemoteTopBannerOverlay(remote: remote, speech: speech)
-                        .padding(.top, 30)
                     Spacer()
                 }
-
-                // Biometric Unlock Card over lower third when remote Mac is locked
-                if remote.macScreenLocked {
-                    VStack {
-                        Spacer()
-                        BiometricUnlockCard(remote: remote) {
-                            remote.showKeyboard = true
-                        }
-                        .padding(.bottom, posture.showsThreeCapsuleHotbar ? 84 : 28)
-                    }
-                    .transition(.surface(reduce: reduce))
-                }
+                .padding(.top, 10)
+                .animation(Motion.pick(Motion.enter, reduce: reduce), value: remote.macScreenLocked)
             }
             .onChange(of: remote.microphoneLive) { _, live in
                 speech.macMicState = live ? .live : .off
@@ -143,6 +138,9 @@ public struct RemoteDesktopStageView: View {
             .statusBarHidden(portraitFullscreen)
             .persistentSystemOverlays(portraitFullscreen ? .hidden : .automatic)
             .onChange(of: posture) { _, _ in portraitFullscreen = false }
+            .onChange(of: store.isDemoMode, initial: true) { _, demo in
+                remote.isDemoMode = demo
+            }
             .onChange(of: store.activeDesktopURL, initial: true) { _, nextURL in
                 remote.streamURL = nextURL
             }
@@ -163,9 +161,20 @@ public struct RemoteDesktopStageView: View {
                 }
             }
         }
-        .disabled(showPeekSheet || scenePhase != .active)
+        .disabled(showPeekSheet || remote.showUnlockSheet || scenePhase != .active)
         .sheet(isPresented: $showPeekSheet) {
             FloatingAgentPeekSheet(store: store)
+        }
+        .sheet(isPresented: $remote.showUnlockSheet) {
+            VStack {
+                BiometricUnlockCard(remote: remote) {
+                    remote.showUnlockSheet = false
+                    remote.showKeyboard = true
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .presentationDetents([.height(340), .medium])
+            .presentationBackground(.clear)
         }
     }
 

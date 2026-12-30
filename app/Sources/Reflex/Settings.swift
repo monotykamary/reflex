@@ -151,6 +151,8 @@ final class Settings: ObservableObject {
     @Published var gateShadow: Bool { didSet { d.set(gateShadow, forKey: "gateShadow") } }
     /// Non-destructive optimistic local echo for remote Macs and cloud sandboxes.
     @Published var optimisticTyping: Bool { didSet { d.set(optimisticTyping, forKey: "optimisticTyping") } }
+    /// Opt-in, view-only macOS TCC / system permission dialog observer (default off).
+    @Published var watchMacPermissions: Bool { didSet { d.set(watchMacPermissions, forKey: "watchMacPermissions") } }
 
     private init() {
         roots = d.string(forKey: "roots") ?? (NSHomeDirectory() + "/VCS")
@@ -203,6 +205,7 @@ final class Settings: ObservableObject {
         gateUndoMs = d.object(forKey: "gateUndoMs") as? Int ?? 0
         gateShadow = d.bool(forKey: "gateShadow")
         optimisticTyping = d.object(forKey: "optimisticTyping") as? Bool ?? true
+        watchMacPermissions = d.bool(forKey: "watchMacPermissions")
         Settings.writeFolders(extraFolders)
         writeProjectSettings()
     }

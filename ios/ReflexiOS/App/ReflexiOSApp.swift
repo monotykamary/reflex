@@ -70,9 +70,10 @@ public struct ReflexiOSApp: App {
 
         let postureEngine = DuoPostureEngine(initialOverride: initialPosture)
         let desktop = store.desktops.first ?? DemoFixtures.desktops[0]
-        let remote = RemoteDesktopState(desktop: desktop)
+        let remote = RemoteDesktopState(desktop: desktop, isDemoMode: demo)
         let keyDeck = KeyDeckState()
         let speech = KeyDeckSpeechEngine(demoMode: demo)
+        ReflexNotificationManager.shared.configure(store: store)
 
         var openTerminal = args.contains("--open-terminal")
         // Parse --demo-screen=... or --screen=...
@@ -210,6 +211,9 @@ public struct ReflexiOSApp: App {
                 initialOpenTerminal: initialOpenTerminal
             )
             .preferredColorScheme(store.appearanceMode.preferredColorScheme)
+            .onOpenURL { url in
+                _ = store.handleDeepLinkURL(url)
+            }
             .alert("Voice typing", isPresented: Binding(
                 get: { speech.speechError != nil },
                 set: { if !$0 { speech.speechError = nil } }

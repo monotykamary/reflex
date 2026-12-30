@@ -98,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         EventLog.start()
         StallWatch.shared.start()
         DaemonWatch.shared.start()
+        TCCObserver.shared.start()
         BoatLifetime.shared.start()
         Boat.updateInstalled()
         hotkey = DoubleOption { [weak self] in
@@ -181,6 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // quits and relaunches it) and holds its pane from the next one.
         for t in terminals.values { t.detach() }
         command.saveForRestart()
+        TCCObserver.shared.stop()
         Machines.shared.stop()
         AppLink.shared.stop()
         Daemon.shared.stop()

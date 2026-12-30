@@ -60,10 +60,35 @@ public enum RemotePointerCurve {
     }
 }
 
+public enum BiometricUnlockOutcome: Equatable, Sendable {
+    case unlockedDemo
+    case awaitingHostConfirmation
+    case unavailable(String)
+    case failed(String)
+}
+
+public protocol BiometricAuthEvaluating {
+    func canEvaluatePolicy(_ policy: LAPolicy, error: NSErrorPointer) -> Bool
+    func evaluatePolicy(_ policy: LAPolicy, localizedReason: String, reply: @escaping (Bool, Error?) -> Void)
+}
+
+public struct SystemBiometricAuthEvaluator: BiometricAuthEvaluating {
+    public init() {}
+
+    public func canEvaluatePolicy(_ policy: LAPolicy, error: NSErrorPointer) -> Bool {
+        LAContext().canEvaluatePolicy(policy, error: error)
+    }
+
+    public func evaluatePolicy(_ policy: LAPolicy, localizedReason: String, reply: @escaping (Bool, Error?) -> Void) {
+        LAContext().evaluatePolicy(policy, localizedReason: localizedReason, reply: reply)
+    }
+}
+
 @MainActor
 public final class RemoteDesktopState: ObservableObject {
     @Published public var desktop: DesktopInfo
     @Published public var streamURL: URL?
+    @Published public var isDemoMode: Bool
     @Published public var pointerMode: PointerMode = .dedicatedTrackpad
     @Published public var trackingSpeed: Double = 1.0
     @Published public var naturalScroll: Bool = true
@@ -91,6 +116,9 @@ public final class RemoteDesktopState: ObservableObject {
     @Published public var frontCameraLens: Bool = true
     @Published public var macSleeping: Bool = false
     @Published public var macScreenLocked: Bool = false
+    @Published public var unlockAwaitingHostConfirmation: Bool = false
+    @Published public var biometricUnlockError: String? = nil
+    @Published public var showUnlockSheet: Bool = false
     @Published public var showStatsPopover: Bool = false
     @Published public var showDisplayMenu: Bool = false
     @Published public var showControlsMenu: Bool = false
@@ -117,13 +145,18 @@ public final class RemoteDesktopState: ObservableObject {
 
     /// Hook called by UI to forward JS into live WKWebView when connected to a real voxl stream.
     public var jsEvaluator: ((String) -> Void)?
+    /// Optional hook to trigger host-side unlock handoff; defaults to JS overlay bridge.
+    public var onHostUnlockRequest: (() -> Void)?
+    /// Injectable LocalAuthentication evaluator for deterministic unit tests.
+    public var biometricEvaluator: any BiometricAuthEvaluating = SystemBiometricAuthEvaluator()
 
     private var toastTask: Task<Void, Never>?
     private var keyboardSubscription: AnyCancellable?
 
-    public init(desktop: DesktopInfo, streamURL: URL? = nil) {
+    public init(desktop: DesktopInfo, streamURL: URL? = nil, isDemoMode: Bool = false) {
         self.desktop = desktop
         self.streamURL = streamURL
+        self.isDemoMode = isDemoMode
         keyboardSubscription = HardwareKeyboardPresence.shared.$attached.sink { [weak self] attached in
             self?.hardwareKeyboardAttached = attached
             if attached { self?.showKeyboard = false }
@@ -275,8 +308,11 @@ public final class RemoteDesktopState: ObservableObject {
 
     public func triggerMissionControl() {
         MeniscusHaptics.shared.keyTap()
-        demoMissionControlOpen.toggle()
+        if isDemoMode {
+            demoMissionControlOpen.toggle()
+        }
         evalJS("window.__reflexNativeKey && window.__reflexNativeKey('keydown', 'ArrowUp', 'ArrowUp', {ctrl:true});")
+        evalJS("window.__reflexNativeKey && window.__reflexNativeKey('keyup', 'ArrowUp', 'ArrowUp', {ctrl:true});")
     }
 
     public func resetZoom() {
@@ -285,32 +321,102 @@ public final class RemoteDesktopState: ObservableObject {
         panOffset = .zero
     }
 
+    /// Updates lock state truthfully from host telemetry or host unlock confirmation.
+    public func reportHostLockState(_ locked: Bool) {
+        let wasLocked = macScreenLocked
+        macScreenLocked = locked
+        if !locked {
+            unlockAwaitingHostConfirmation = false
+            biometricUnlockError = nil
+            showUnlockSheet = false
+            if wasLocked {
+                MeniscusHaptics.shared.dictationCommit()
+                showToast("Unlocked \(desktop.name)")
+            }
+        }
+    }
+
+    /// Called when the remote Mac confirms that the screen lock has cleared.
+    public func confirmHostUnlock() {
+        reportHostLockState(false)
+    }
+
+    /// Raises KeyDeck directly for manual password entry on the remote Mac lock screen.
+    public func beginPasswordUnlock() {
+        showUnlockSheet = false
+        biometricUnlockError = nil
+        showKeyboard = true
+    }
+
     public func authenticateBiometricUnlock(completion: @escaping (Bool) -> Void) {
-        let ctx = LAContext()
+        authenticateBiometricUnlockResult { outcome in
+            switch outcome {
+            case .unlockedDemo:
+                completion(true)
+            case .awaitingHostConfirmation, .unavailable, .failed:
+                completion(false)
+            }
+        }
+    }
+
+    public func authenticateBiometricUnlockResult(completion: @escaping (BiometricUnlockOutcome) -> Void) {
+        biometricUnlockError = nil
         var error: NSError?
-        if ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
-            ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock \(desktop.name) with Face ID") { success, _ in
+        if biometricEvaluator.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
+            biometricEvaluator.evaluatePolicy(
+                .deviceOwnerAuthentication,
+                localizedReason: "Unlock \(desktop.name) with Face ID"
+            ) { success, evalError in
                 Task { @MainActor in
                     if success {
-                        MeniscusHaptics.shared.dictationCommit()
-                        self.macScreenLocked = false
-                        self.showToast("Unlocked \(self.desktop.name)")
+                        if self.isDemoMode {
+                            MeniscusHaptics.shared.dictationCommit()
+                            self.macScreenLocked = false
+                            self.unlockAwaitingHostConfirmation = false
+                            self.showUnlockSheet = false
+                            self.showToast("Unlocked \(self.desktop.name)")
+                            completion(.unlockedDemo)
+                        } else {
+                            // Live mode: NEVER fabricate unlock locally; wait for host confirmation.
+                            self.unlockAwaitingHostConfirmation = true
+                            self.biometricUnlockError = nil
+                            if let onHostUnlockRequest = self.onHostUnlockRequest {
+                                onHostUnlockRequest()
+                            } else {
+                                self.evalJS("window.__reflexOverlayApi?.requestBiometricUnlock?.()")
+                            }
+                            self.showToast("Waiting for \(self.desktop.name) to confirm unlock…")
+                            completion(.awaitingHostConfirmation)
+                        }
+                    } else {
+                        self.unlockAwaitingHostConfirmation = false
+                        let msg = evalError?.localizedDescription ?? "Face ID / Touch ID failed. Use Type password to unlock."
+                        self.biometricUnlockError = msg
+                        completion(.failed(msg))
                     }
-                    completion(success)
                 }
             }
-        } else {
-            // Simulator without enrolled Face ID still demonstrates smooth unlock transition
+        } else if isDemoMode {
+            // Explicit local demo fallback ONLY when isDemoMode == true.
             MeniscusHaptics.shared.dictationCommit()
             macScreenLocked = false
+            unlockAwaitingHostConfirmation = false
+            showUnlockSheet = false
             showToast("Unlocked \(desktop.name)")
-            completion(true)
+            completion(.unlockedDemo)
+        } else {
+            // Live mode: never clear macScreenLocked when biometrics are unavailable.
+            unlockAwaitingHostConfirmation = false
+            let reason = error?.localizedDescription ?? "Face ID / Touch ID is unavailable on this device."
+            biometricUnlockError = "\(reason) Tap Type password to unlock \(desktop.name)."
+            showToast("Biometrics unavailable — type password")
+            completion(.unavailable(reason))
         }
     }
 
     private func applyDemoKey(key: String, mods: DesktopKeyModifiers) {
         if macScreenLocked {
-            if key == "Enter" {
+            if isDemoMode && key == "Enter" {
                 macScreenLocked = false
                 showToast("Unlocked \(desktop.name)")
             }

@@ -156,6 +156,9 @@ public struct VoxlDesktopWebView: UIViewRepresentable {
                   let state = message.body as? [String: Bool] else { return }
             remote.reflexCameraLive = state["camera"] == true
             remote.microphoneLive = state["mic"] == true
+            if let locked = state["locked"] {
+                remote.reportHostLockState(locked)
+            }
         }
 
         let remote: RemoteDesktopState

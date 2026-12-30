@@ -75,6 +75,10 @@ targets:
         CFBundleDisplayName: Reflex
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleURLTypes:
+          - CFBundleURLName: ai.reflex.mobile.deeplink
+            CFBundleURLSchemes:
+              - reflex
         UIApplicationSupportsIndirectInputEvents: true
         UIApplicationSupportsMultipleScenes: true
         UIAppFonts:

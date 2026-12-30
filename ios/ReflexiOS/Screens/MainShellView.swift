@@ -18,6 +18,7 @@ public struct MainShellView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var keyboard = HardwareKeyboardPresence.shared
     @AppStorage(PaletteShortcut.preference) private var shortcut = PaletteShortcut.doubleOption
     @State private var showingPalette = false
@@ -98,6 +99,7 @@ public struct MainShellView: View {
             // Rebuild after dismissal so drafts and pending actions never leak.
             if paletteAvailable && (keyboard.attached || showingPalette) {
                 PairedWebScreen(route: .palette, store: store, keyDeck: keyDeck,
+                                postureEngine: postureEngine,
                                 onExit: { showingPalette = false }, onPane: created)
                     .id(paletteGeneration)
                     .disabled(!showingPalette)
@@ -159,6 +161,16 @@ public struct MainShellView: View {
         }
         .onChange(of: store.activeDesktop, initial: true) { _, desktop in
             if let desktop { remote.desktop = desktop }
+            ReflexNotificationManager.shared.updateFocus(pane: openTerminalAgent?.pane, desktopID: desktop?.id)
+        }
+        .onChange(of: openTerminalAgent?.pane, initial: true) { _, pane in
+            ReflexNotificationManager.shared.updateFocus(pane: pane, desktopID: store.activeDesktop?.id)
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            ReflexNotificationManager.shared.updateForeground(phase == .active)
+        }
+        .onChange(of: remote.macScreenLocked) { _, locked in
+            store.updateDesktopLockState(desktopID: remote.desktop.id, locked: locked)
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("reflex.e2e.openTerminal"))) { note in
             guard (note.userInfo?["open"] as? Bool) != false else { openTerminalAgent = nil; return }
@@ -180,6 +192,7 @@ public struct MainShellView: View {
                 #endif
             } else {
                 PairedWebScreen(route: .new(newProfile), store: store, keyDeck: keyDeck,
+                                postureEngine: postureEngine,
                                 onExit: { showingNew = false }, onPane: created)
                     .ignoresSafeArea(.container, edges: .bottom)
             }
@@ -233,6 +246,7 @@ public struct MainShellView: View {
             #endif
         } else {
             PairedWebScreen(route: .terminal(agent.pane), store: store, keyDeck: keyDeck,
+                            postureEngine: postureEngine,
                             terminalSelection: openTerminalAgent?.pane == agent.pane ? terminalSelection : nil,
                             split: split,
                             onExit: back, onPane: { pane in
@@ -387,6 +401,7 @@ public struct MainShellView: View {
                 #endif
             } else {
                 PairedWebScreen(route: .feed, store: store, keyDeck: keyDeck,
+                                postureEngine: postureEngine,
                                 onExit: { store.selectedTab = returnTab })
                     // Feed sizes its editor against WebKit's visual viewport.
                     // Don't shrink the outer view for the iPad shortcut bar too.
@@ -400,6 +415,7 @@ public struct MainShellView: View {
                 #endif
             } else {
                 PairedWebScreen(route: .desktops, store: store, keyDeck: keyDeck,
+                                postureEngine: postureEngine,
                                 onExit: { store.selectedTab = .agents },
                                 onPresentation: { if store.selectedTab == .desktops { desktopPresentation = $0 } })
             }

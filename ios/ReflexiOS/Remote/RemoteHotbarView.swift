@@ -484,6 +484,45 @@ public struct RemoteTopBannerOverlay: View {
     }
 }
 
+public struct TopUnlockPill: View {
+    @ObservedObject public var remote: RemoteDesktopState
+    public var onTap: () -> Void
+
+    public init(remote: RemoteDesktopState, onTap: @escaping () -> Void) {
+        self.remote = remote
+        self.onTap = onTap
+    }
+
+    public var body: some View {
+        Button {
+            MeniscusHaptics.shared.keyTap()
+            onTap()
+        } label: {
+            HStack(spacing: 6) {
+                if remote.unlockAwaitingHostConfirmation {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.white)
+                } else {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Tone.blocked)
+                }
+                Text(remote.unlockAwaitingHostConfirmation ? "Confirming unlock…" : "Unlock")
+                    .font(Type.hudPill)
+                    .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(Color(hex: 0x0E1016).opacity(0.86), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+            .shadow(color: .black.opacity(0.36), radius: 10, y: 4)
+        }
+        .buttonStyle(Pressable())
+        .accessibilityLabel(remote.unlockAwaitingHostConfirmation ? "Waiting for \(remote.desktop.name) to confirm unlock" : "Unlock \(remote.desktop.name)")
+    }
+}
+
 public struct BiometricUnlockCard: View {
     @ObservedObject public var remote: RemoteDesktopState
     public var onTypePassword: () -> Void
@@ -513,6 +552,24 @@ public struct BiometricUnlockCard: View {
             .padding(.vertical, 5)
             .background(Color.primary.opacity(0.08), in: Capsule())
 
+            if remote.unlockAwaitingHostConfirmation {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Waiting for \(remote.desktop.name) to confirm unlock…")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 6)
+            } else if let err = remote.biometricUnlockError, !err.isEmpty {
+                Text(err)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Tone.blocked)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 4)
+            }
+
             Button {
                 unlocking = true
                 remote.authenticateBiometricUnlock { _ in
@@ -525,7 +582,7 @@ public struct BiometricUnlockCard: View {
                     } else {
                         Image(systemName: "faceid")
                     }
-                    Text("Continue with Face ID")
+                    Text(remote.unlockAwaitingHostConfirmation ? "Retry Face ID" : "Continue with Face ID")
                         .font(.system(size: 15, weight: .semibold))
                 }
                 .foregroundStyle(.white)
@@ -536,9 +593,18 @@ public struct BiometricUnlockCard: View {
             .buttonStyle(Pressable())
             .disabled(unlocking)
 
-            Button("Type password", action: onTypePassword)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.secondary)
+            Button {
+                remote.beginPasswordUnlock()
+                onTypePassword()
+            } label: {
+                Text("Type password")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
+            }
+            .buttonStyle(Pressable())
         }
         .padding(22)
         .frame(maxWidth: 320)
