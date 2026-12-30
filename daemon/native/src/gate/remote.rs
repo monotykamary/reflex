@@ -22,10 +22,16 @@ fn valid(s: &str, kind: &str) -> bool {
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || punct.contains(c))
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ReviewMeta {
+    pub(super) defer_at: Option<u64>,
+    pub(super) defer_paused: bool,
+}
+
 pub(super) struct Reviews {
     attempt: Instant,
     success: Option<Instant>,
-    ids: HashSet<String>,
+    meta: HashMap<String, ReviewMeta>,
 }
 
 impl Default for Reviews {
@@ -33,23 +39,44 @@ impl Default for Reviews {
         Self {
             attempt: Instant::now(),
             success: None,
-            ids: HashSet::new(),
+            meta: HashMap::new(),
         }
     }
 }
 
 impl Reviews {
-    pub(super) fn update(&mut self, at: Instant, result: Option<HashSet<String>>) {
+    pub(super) fn update(&mut self, at: Instant, result: Option<HashMap<String, ReviewMeta>>) {
         self.attempt = at;
-        if let Some(ids) = result {
-            self.ids = ids;
+        if let Some(meta) = result {
+            self.meta = meta;
             self.success = Some(at);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn update_ids(&mut self, at: Instant, result: Option<HashSet<String>>) {
+        self.update(
+            at,
+            result.map(|ids| ids.into_iter().map(|id| (id, ReviewMeta::default())).collect()),
+        );
+    }
+
+    pub(super) fn defer_info(&self, id: &str) -> Option<ReviewMeta> {
+        self.meta.get(id).copied()
+    }
+
+    pub(super) fn set_local_hold(&mut self, id: &str, permanent: bool) {
+        if let Some(entry) = self.meta.get_mut(id) {
+            entry.defer_paused = true;
+            if permanent {
+                entry.defer_at = None;
+            }
         }
     }
 
     fn evidence(&self, id: &str, now: Instant) -> Option<Evidence> {
         let sample = self.success?;
-        if !self.ids.contains(id) {
+        if !self.meta.contains_key(id) {
             return None;
         }
         let age = now.saturating_duration_since(sample).as_millis();
@@ -89,8 +116,8 @@ impl Gate {
         }
         verified
     }
-    async fn query_reviews(&self, m: &str) -> Result<HashSet<String>> {
-        let line = r#"printf '%s\n' '{"op":"state","reviews":true}' | nc -w 1 -U "$HOME/Library/Application Support/Reflex/gate.sock""#;
+    async fn query_reviews(&self, m: &str) -> Result<HashMap<String, ReviewMeta>> {
+        let line = r#"printf '%s\n' '{"op":"state","reviews":true,"defer":true}' | nc -w 1 -U "$HOME/Library/Application Support/Reflex/gate.sock""#;
         let result = rpc(
             &self.core,
             "machine.exec",
@@ -104,8 +131,47 @@ impl Gate {
         if raw.len() > 131072 {
             bail!("too many review records")
         }
-        let ids: HashSet<String> = serde_json::from_slice(&raw)?;
-        Ok(ids)
+        let items: Vec<Value> = serde_json::from_slice(&raw)?;
+        let mut out = HashMap::new();
+        for item in items {
+            if let Some(id) = item.as_str() {
+                out.insert(id.to_owned(), ReviewMeta::default());
+            } else if let Some(id) = item["id"].as_str() {
+                out.insert(
+                    id.to_owned(),
+                    ReviewMeta {
+                        defer_at: item["deferAt"].as_u64(),
+                        defer_paused: yes(&item["deferPaused"]),
+                    },
+                );
+            }
+        }
+        Ok(out)
+    }
+    pub(super) async fn hold_remote(
+        &self,
+        m: &str,
+        remote_pane: &str,
+        hold_sec: u64,
+        permanent: bool,
+    ) {
+        if !valid(m, "machine") || !valid(remote_pane, "pane") {
+            return;
+        }
+        let payload = json!({
+            "op": "hold",
+            "pane": remote_pane,
+            "holdSec": hold_sec,
+            "permanent": permanent,
+        })
+        .to_string();
+        let script = r#"printf '%s\n' "$1" | nc -w 1 -U "$HOME/Library/Application Support/Reflex/gate.sock""#;
+        let _ = rpc(
+            &self.core,
+            "machine.exec",
+            json!({"on": m, "argv": ["sh", "-c", script, "reflex", payload], "timeout": 3}),
+        )
+        .await;
     }
     fn owner_record(&self, m: &str) -> bool {
         valid(m, "machine") && self.dir.join("boat/machines").join(m).exists()
@@ -280,7 +346,7 @@ mod tests {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         let sample = || Some(HashSet::from(["menu".to_owned()]));
-        cache.update(start, sample());
+        cache.update_ids(start, sample());
         assert!(matches!(
             cache.evidence("menu", at(2999)),
             Some(Evidence::Remote(_))
@@ -296,13 +362,13 @@ mod tests {
             Some(Evidence::Grace)
         ));
         assert!(cache.evidence("menu", at(8000)).is_none());
-        cache.update(at(8100), sample());
+        cache.update_ids(at(8100), sample());
         cache.update(at(8200), None);
         assert!(matches!(
             cache.evidence("menu", at(8300)),
             Some(Evidence::Grace)
         ));
-        cache.update(at(8400), Some(HashSet::new()));
+        cache.update_ids(at(8400), Some(HashSet::new()));
         assert!(cache.evidence("menu", at(8400)).is_none());
     }
 

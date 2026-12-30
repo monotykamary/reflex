@@ -1692,6 +1692,25 @@ import {init, step} from '../src/echo-continuation.generated'
       return true
     }
 
+    _frozenInputChanged(screen) {
+      const a = this.anchor
+      if (!a) return true
+      if (screen.isScrolledUp || (screen.isAlternate && looksLikePagerOrEditor(screen))) return true
+      const oldRow = a.row
+      const live = locateLiveCursor(screen, oldRow, a.wasFakeCursor)
+      if (!this._trackPromptRowShift(screen, live)) return true
+      if (live && (live.row !== a.row || live.col !== a.col)) return true
+      const orig = a.origCells[0]
+      if (orig) {
+        const cell = screen.getCell(a.row, a.col)
+        if (cellChar(cell) !== orig.ch || isCellMuted(cell) !== orig.isMuted || !!cell?.isInverse !== orig.isInverse) {
+          return true
+        }
+      }
+      if (a.row !== oldRow) this._emitRender()
+      return false
+    }
+
     onOutputApplied() {
       if (this.disposed) return
       const now = this.now()
@@ -1702,6 +1721,10 @@ import {init, step} from '../src/echo-continuation.generated'
       }
 
       if (this.frozen) {
+        if (screen && !this._frozenInputChanged(screen)) {
+          // Keep the frozen prediction steady across unrelated spinner/clock frames.
+          return
+        }
         this._clearPrediction()
         this._tryReleaseSuspend(screen, now)
         return

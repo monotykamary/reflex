@@ -360,6 +360,7 @@ impl Gate {
                                 "state" | "status" => "/api/gate/status",
                                 "log" => "/api/gate/log",
                                 "eval" => "/api/gate/eval",
+                                "hold" => "/api/gate/hold",
                                 _ => "/api/gate",
                             };
                             gate.api(path, &b)
@@ -410,6 +411,31 @@ impl Gate {
         if pane.is_empty() {
             return;
         }
+        if !self.owns(pane) {
+            if let Some((machine, remote_pane)) = pane.split_once('/') {
+                {
+                    let mut state = self.state.lock().await;
+                    let card_id = state
+                        .panes
+                        .get(pane)
+                        .and_then(|p| p.card.as_ref())
+                        .map(|c| c.id().to_owned());
+                    if let (Some(id), Some(cache)) = (card_id, state.remote_reviews.get_mut(machine))
+                    {
+                        cache.set_local_hold(&id, permanent);
+                    }
+                }
+                let gate = self.clone();
+                let machine = machine.to_owned();
+                let remote_pane = remote_pane.to_owned();
+                let hold_sec = (hold_ms / 1000).clamp(5, 3600);
+                tokio::spawn(async move {
+                    gate.hold_remote(&machine, &remote_pane, hold_sec, permanent)
+                        .await;
+                });
+            }
+            return;
+        }
         let mut state = self.state.lock().await;
         let p = state.pane(pane);
         let prompt_id = p
@@ -449,6 +475,40 @@ impl Gate {
                     configure(&mut state.config, b)
                 }
                 if yes(&b["reviews"]) {
+                    if yes(&b["defer"]) {
+                        let at = now();
+                        let timeout_ms = auto_defer_ms(&state.config);
+                        return Ok(json!(state
+                            .panes
+                            .iter()
+                            .filter(|(name, _)| !name.contains('/'))
+                            .filter_map(|(_, p)| {
+                                let id = p.card.as_ref()?.id();
+                                let mut obj = json!({"id": id});
+                                if let Some(ms) = timeout_ms {
+                                    let hold_until = p
+                                        .defer_hold
+                                        .as_ref()
+                                        .filter(|(hid, _)| hid == id)
+                                        .map(|(_, u)| *u);
+                                    if hold_until == Some(u64::MAX) {
+                                        obj["deferPaused"] = json!(true);
+                                    } else if let Some(since) = p
+                                        .defer_since
+                                        .as_ref()
+                                        .filter(|(sid, _)| sid == id)
+                                        .map(|(_, w)| *w)
+                                    {
+                                        obj["deferAt"] = json!(since.saturating_add(ms));
+                                        if hold_until.is_some_and(|u| at < u) {
+                                            obj["deferPaused"] = json!(true);
+                                        }
+                                    }
+                                }
+                                Some(obj)
+                            })
+                            .collect::<Vec<_>>()));
+                    }
                     return Ok(json!(state
                         .panes
                         .iter()

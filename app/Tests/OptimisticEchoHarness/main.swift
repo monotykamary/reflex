@@ -270,8 +270,16 @@ do {
     h.engine.handleInput("p")
     h.engine.handleInput("\r")
     check(h.engine.overlayState?.showCaret == false, "Enter freezes again")
+    // Unrelated spinner/status tick on another row must not flash/clear the frozen overlay.
+    h.screen.put(0, 0, "⠋ thinking…")
     h.engine.onOutputApplied()
-    check(h.engine.overlayState == nil, "frozen overlay clears immediately on next PTY frame")
+    check(h.engine.overlayState?.showCaret == false, "frozen overlay survives unrelated spinner tick")
+    // Once the prompt row actually updates (cursor moves / submits), it clears immediately.
+    h.screen.put(3, 2, "p")
+    h.screen.cursorY = 4
+    h.screen.cursorX = 0
+    h.engine.onOutputApplied()
+    check(h.engine.overlayState == nil, "frozen overlay clears immediately once prompt row updates")
 }
 
 // 7. Safety gates: alt-screen, scrolled-up, passwords, choice menus, mid-line text, box borders

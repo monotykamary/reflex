@@ -504,6 +504,8 @@ async fn session(
         let mut grid =
             (active && !warm && arg("stream") == "screen-v1").then(|| grid::Grid::new(dims));
         let mut dirty = true;
+        let mut last_printable_at: Option<Instant> = None;
+        let mut in_bracketed_paste = false;
         loop {
             if dirty {
                 json_send(ws,json!({"type":"state","pane":pane,"owner":if active{"phone"}else if mac{"other"}else{"none"},"mode":if active{"owning"}else{"observing"},"ptyCols":dims.0,"ptyRows":dims.1,"gen":generation,"macOpen":mac})).await?;
@@ -727,21 +729,48 @@ async fn session(
                     }
                     if seq.is_none_or(|s| s > r.seq) {
                         if action == "keys" {
+                            last_printable_at = None;
                             api(
                                 core,
                                 "/api/keys",
                                 &json!({"pane":pane,"key":text(&msg,"key")}),
                             )
                             .await?;
-                        } else if active {
-                            channel.write(0, text(&msg, "data").as_bytes()).await?
                         } else {
-                            api(
-                                core,
-                                "/api/text",
-                                &json!({"pane":pane,"text":text(&msg,"data")}),
-                            )
-                            .await?;
+                            let raw_input = text(&msg, "data");
+                            if raw_input.contains("\x1b[200~") {
+                                in_bracketed_paste = true;
+                            }
+                            if !in_bracketed_paste && raw_input == "\r" {
+                                // Separate fast typing + Enter over high-latency/coalesced links so
+                                // remote TUIs (agy, Claude Code, Codex, pi, OpenCode) do not treat
+                                // the trailing CR as an unbracketed paste newline.
+                                if let Some(prev) = last_printable_at {
+                                    let min_gap = Duration::from_millis(70);
+                                    let elapsed = prev.elapsed();
+                                    if elapsed < min_gap {
+                                        tokio::time::sleep(min_gap - elapsed).await;
+                                    }
+                                }
+                                last_printable_at = None;
+                            } else if raw_input.bytes().any(|b| (0x20..=0x7e).contains(&b) || b >= 0x80) {
+                                last_printable_at = Some(Instant::now());
+                            } else {
+                                last_printable_at = None;
+                            }
+                            if raw_input.contains("\x1b[201~") {
+                                in_bracketed_paste = false;
+                            }
+                            if active {
+                                channel.write(0, raw_input.as_bytes()).await?
+                            } else {
+                                api(
+                                    core,
+                                    "/api/text",
+                                    &json!({"pane":pane,"text":raw_input}),
+                                )
+                                .await?;
+                            }
                         }
                         if let Some(s) = seq {
                             r.seq = s;

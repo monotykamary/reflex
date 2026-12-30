@@ -769,6 +769,13 @@ impl Gate {
                 } else {
                     None
                 };
+                let defer_meta = if !owned && recognized && !queued {
+                    pane.split_once('/')
+                        .and_then(|(m, _)| state.remote_reviews.get(m))
+                        .and_then(|c| c.defer_info(&prompt.id))
+                } else {
+                    None
+                };
                 let p = state.pane(&pane);
                 p.evaluating = None;
                 p.review = None;
@@ -793,6 +800,14 @@ impl Gate {
                     agent["screen"] = json!("");
                 } else {
                     agent["blockKind"] = json!("permission");
+                    if let Some(meta) = defer_meta {
+                        if let Some(defer_at) = meta.defer_at {
+                            agent["deferAt"] = json!(defer_at);
+                        }
+                        if meta.defer_paused {
+                            agent["deferPaused"] = json!(true);
+                        }
+                    }
                 }
                 continue;
             }
@@ -1519,21 +1534,40 @@ mod tests {
             .remote_reviews
             .entry("other".to_owned())
             .or_default()
-            .update(Instant::now(), Some(HashSet::from([owner.clone()])));
+            .update_ids(Instant::now(), Some(HashSet::from([owner.clone()])));
         let mut agents = vec![remote.clone()];
         assert!(gate.poll(&mut agents).await);
         assert_eq!(agents[0]["status"], "working");
         tokio::time::sleep(Duration::from_millis(1220)).await;
+        let expected_defer_at = now() + 90_000;
         gate.state
             .lock()
             .await
             .remote_reviews
             .get_mut("other")
             .unwrap()
-            .update(Instant::now(), Some(HashSet::from([owner])));
+            .update(
+                Instant::now(),
+                Some(HashMap::from([(
+                    owner.clone(),
+                    remote::ReviewMeta {
+                        defer_at: Some(expected_defer_at),
+                        defer_paused: false,
+                    },
+                )])),
+            );
         let mut agents = vec![remote.clone()];
         gate.poll(&mut agents).await;
         assert_eq!(agents[0]["status"], "blocked");
+        assert_eq!(agents[0]["deferAt"], expected_defer_at);
+        assert!(agents[0]["deferPaused"].is_null());
+        // Local hold on a remote pane optimistically marks it paused/held.
+        gate.hold("other/t1", 20_000, true).await;
+        let mut agents = vec![remote.clone()];
+        gate.poll(&mut agents).await;
+        assert_eq!(agents[0]["status"], "blocked");
+        assert_eq!(agents[0]["deferPaused"], true);
+        assert!(agents[0]["deferAt"].is_null());
         // A failed fetch is not a withdrawal. A successful empty reply is.
         gate.state
             .lock()
@@ -1551,7 +1585,7 @@ mod tests {
             .remote_reviews
             .get_mut("other")
             .unwrap()
-            .update(Instant::now(), Some(HashSet::new()));
+            .update_ids(Instant::now(), Some(HashSet::new()));
         let mut agents = vec![remote];
         gate.poll(&mut agents).await;
         assert_eq!(agents[0]["status"], "working");

@@ -31,6 +31,13 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
     /// sent in order, a burst as one.
     private var outbox: [UInt8] = []
     private var sending = false
+    /// FIFO pacing for standalone Enter (`\r`) right behind fast printable bursts
+    /// over remote streams so remote TUIs never mistake fast typing + Enter for a
+    /// pasted multi-line string (which inserts a newline instead of submitting).
+    private var coreInputQueue: [Data] = []
+    private var coreInputTimer: DispatchWorkItem?
+    private var lastCorePrintableAt: Double = 0
+    private var inCoreBracketedPaste = false
     /// The process ending now was ended on purpose, to start `next`.
     private var next: (() -> Void)?
     /// Where the attach script says why it stopped.
@@ -59,7 +66,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
                 if self.sizedElsewhere { self.takeSize() }
                 self.stream?.prioritize()
                 self.paintStream?.prioritize()
-                self.stream?.write(Data(data))
+                self.sendCoreInput(Data(data))
                 return true
             }
             guard self.watching else { return false }
@@ -179,6 +186,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
     private func attachCore(reason: String) {
         NSLog("Reflex: attach %@ through herdr-core (%@)", pane, reason)
         endFacts()
+        resetCoreInput()
         stream?.close()
         stream = nil
         ended = false
@@ -535,15 +543,92 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         watchExit()
     }
 
+    private func resetCoreInput() {
+        coreInputTimer?.cancel()
+        coreInputTimer = nil
+        coreInputQueue.removeAll()
+        lastCorePrintableAt = 0
+        inCoreBracketedPaste = false
+    }
+
+    private func sendCoreInput(_ data: Data) {
+        guard !data.isEmpty else { return }
+        let isRemote = !Machines.machine(of: pane).isEmpty
+        if !isRemote && coreInputQueue.isEmpty {
+            stream?.write(data)
+            return
+        }
+        coreInputQueue.append(data)
+        drainCoreInput()
+    }
+
+    private func drainCoreInput() {
+        guard coreInputTimer == nil else { return }
+        let enterGap: Double = 0.070
+        while !coreInputQueue.isEmpty {
+            let chunk = coreInputQueue[0]
+            let str = String(decoding: chunk, as: UTF8.self)
+            let startsPaste = str.contains("\u{1b}[200~")
+            let endsPaste = str.contains("\u{1b}[201~")
+            let isStandaloneEnter = !inCoreBracketedPaste && !startsPaste && chunk.count == 1 && chunk[chunk.startIndex] == 0x0d
+            if isStandaloneEnter {
+                let elapsed = ProcessInfo.processInfo.systemUptime - lastCorePrintableAt
+                if lastCorePrintableAt > 0 && elapsed < enterGap {
+                    let delay = enterGap - elapsed
+                    let item = DispatchWorkItem { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let self else { return }
+                            self.coreInputTimer = nil
+                            self.lastCorePrintableAt = 0
+                            self.drainCoreInput()
+                        }
+                    }
+                    coreInputTimer = item
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+                    return
+                }
+                lastCorePrintableAt = 0
+            } else {
+                if startsPaste { inCoreBracketedPaste = true }
+                if chunk.contains(where: { ($0 >= 0x20 && $0 <= 0x7e) || $0 >= 0x80 }) {
+                    lastCorePrintableAt = ProcessInfo.processInfo.systemUptime
+                } else {
+                    lastCorePrintableAt = 0
+                }
+                if endsPaste { inCoreBracketedPaste = false }
+            }
+            coreInputQueue.removeFirst()
+            stream?.write(chunk)
+        }
+    }
+
     private func type(_ data: ArraySlice<UInt8>) {
         outbox.append(contentsOf: data)
         guard !sending else { return }
         sending = true
         Task { @MainActor in
+            var sentPrintable = false
             while !outbox.isEmpty {
                 let chunk = outbox
                 outbox = []
-                await Client.local.type(pane, String(decoding: chunk, as: UTF8.self))
+                let str = String(decoding: chunk, as: UTF8.self)
+                // Never coalesce a trailing standalone Enter with preceding text so
+                // TUI paste detectors don't turn fast typing + Enter into a newline.
+                if !str.contains("\u{1b}[200~"), str.count > 1, str.hasSuffix("\r"),
+                   !str.dropLast().contains("\r"), !str.dropLast().contains("\n") {
+                    let prefix = String(str.dropLast())
+                    await Client.local.type(pane, prefix)
+                    try? await Task.sleep(nanoseconds: 70_000_000)
+                    await Client.local.type(pane, "\r")
+                    sentPrintable = false
+                } else if str == "\r" && sentPrintable {
+                    try? await Task.sleep(nanoseconds: 70_000_000)
+                    await Client.local.type(pane, "\r")
+                    sentPrintable = false
+                } else {
+                    await Client.local.type(pane, str)
+                    sentPrintable = chunk.contains(where: { ($0 >= 0x20 && $0 <= 0x7e) || $0 >= 0x80 })
+                }
             }
             sending = false
         }
@@ -622,6 +707,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
     func detach() {
         if core {
             attached = false
+            resetCoreInput()
             stream?.close()
             stream = nil
             endFacts()
