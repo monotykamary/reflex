@@ -243,7 +243,7 @@ impl Turns {
 
 // Only a verified user event confers authorship. Codex records the bytes
 // separately from the local_image path. Never open that path or fetch a URL.
-#[cfg(test)]
+#[allow(dead_code)]
 pub(super) fn turns(kind: &str, session: &str, text: &[u8], partial: bool) -> Turns {
     turns_with_context(kind, session, text, partial, None, None)
 }
@@ -285,7 +285,7 @@ pub(super) fn turns_with_context(
 
 // Tool output and image records can displace every real user turn from a
 // short tail. Stream the larger Codex window one record at a time.
-#[cfg(test)]
+#[allow(dead_code)]
 pub(super) fn codex_turns(
     session: &str,
     file: impl std::io::Read + std::io::Seek,
