@@ -156,7 +156,9 @@ pub async fn check(State(app): State<Shared>, req: Request, next: Next) -> Respo
     if relay(&app, h) {
         if !(path.starts_with("/desktop/this-mac/")
             || (path == "/api/desktops/start" && req.method() == Method::POST)
-            || (path == "/api/desktops/stats" && req.method() == Method::GET))
+            || (path == "/api/desktops/stats" && req.method() == Method::GET)
+            || (path == "/api/desktops/context" && req.method() == Method::POST)
+            || (path == "/api/desktops/action" && req.method() == Method::POST))
         {
             return StatusCode::FORBIDDEN.into_response();
         }

@@ -43,12 +43,57 @@ gdp_fun! {
  law live("retired generations cannot proxy") { out.proxy => running }
  }
 }
+pub(super) const ALLOWED_ACTIONS: &[&str] = &[
+    "brightness-down",
+    "brightness-up",
+    "mission-control",
+    "spotlight",
+    "dnd",
+    "media-prev",
+    "media-play",
+    "media-next",
+    "volume-mute",
+    "volume-down",
+    "volume-up",
+    "lock",
+    "sleep",
+];
+
+#[derive(Default)]
+struct FocusTracker {
+    initialized: bool,
+    gen: u64,
+    bundle_id: Option<String>,
+    locked: bool,
+}
+
+impl FocusTracker {
+    fn record(&mut self, bundle_id: Option<String>, locked: bool) -> u64 {
+        let normalized_bundle = if locked { None } else { bundle_id };
+        if !self.initialized
+            || self.bundle_id != normalized_bundle
+            || self.locked != locked
+        {
+            self.gen = self.gen.saturating_add(1);
+            self.initialized = true;
+            self.bundle_id = normalized_bundle;
+            self.locked = locked;
+        }
+        self.gen
+    }
+
+    fn current(&self) -> u64 {
+        self.gen
+    }
+}
+
 #[derive(Default)]
 pub struct Manager {
     checks: Mutex<HashMap<String, machines::Setup>>,
     entries: Mutex<HashMap<String, Arc<Mutex<Entry>>>>,
     settings: Mutex<Option<Value>>,
     cams: Mutex<transport::Cameras>,
+    focus: std::sync::Mutex<HashMap<String, FocusTracker>>,
 }
 #[derive(Default)]
 struct Entry {
@@ -402,6 +447,269 @@ impl Manager {
         Ok(serde_json::from_slice(&out.stdout)?)
     }
 
+    fn is_allowed_action(action: &str) -> bool {
+        ALLOWED_ACTIONS.contains(&action)
+    }
+
+    fn record_focus(&self, id: &str, bundle_id: Option<String>, locked: bool) -> u64 {
+        let mut map = self.focus.lock().unwrap();
+        map.entry(id.to_owned())
+            .or_default()
+            .record(bundle_id, locked)
+    }
+
+    fn current_focus_gen(&self, id: &str) -> u64 {
+        let map = self.focus.lock().unwrap();
+        map.get(id).map_or(0, FocusTracker::current)
+    }
+
+    fn check_focus_gen(&self, id: &str, expected: u64) -> Result<(), u64> {
+        if expected == 0 {
+            return Ok(());
+        }
+        let current = self.current_focus_gen(id);
+        if current != expected {
+            return Err(current);
+        }
+        Ok(())
+    }
+
+    async fn context_for(&self, app: &Shared, id: &str, up: &Upstream) -> Result<Value> {
+        ensure!(up.policy().0, "Desktop control unavailable");
+        if up.machine["os"] != "macos" {
+            return Ok(json!({
+                "ok": true,
+                "bundleId": Value::Null,
+                "appName": Value::Null,
+                "locked": false,
+                "focusGen": 0,
+                "supported": false
+            }));
+        }
+        if up.relay {
+            let resp = CLIENT
+                .post(format!("http://127.0.0.1:{}/api/desktops/context", up.port))
+                .bearer_auth(up.life.credential().context("Desktop stopped")?)
+                .json(&json!({"machine": LOCAL}))
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Value>()
+                .await?;
+            return Ok(resp);
+        }
+        let script = format!(
+            "/usr/bin/osascript -l JavaScript -e {}",
+            quote(include_str!("desktop/context.js"))
+        );
+        let mut cmd = if id == LOCAL {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", &script]);
+            cmd
+        } else {
+            ssh(&app.cfg, &up.machine, None, Some(&script))?
+        };
+        let out = timeout(Duration::from_secs(5), cmd.kill_on_drop(true).output()).await??;
+        ensure!(out.status.success(), "Mac context unavailable");
+        let parsed: Value = serde_json::from_slice(&out.stdout)?;
+        let locked = parsed["locked"] == true;
+        let bundle_id = if locked {
+            None
+        } else {
+            parsed["bundleId"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let app_name = if locked {
+            None
+        } else {
+            parsed["appName"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let focus_gen = self.record_focus(id, bundle_id.clone(), locked);
+        Ok(json!({
+            "ok": true,
+            "bundleId": bundle_id,
+            "appName": app_name,
+            "locked": locked,
+            "focusGen": focus_gen,
+            "supported": true
+        }))
+    }
+
+    async fn action_for(
+        &self,
+        app: &Shared,
+        id: &str,
+        up: &Upstream,
+        b: &Value,
+    ) -> (StatusCode, Value) {
+        if !up.policy().0 || up.readonly {
+            return (
+                StatusCode::FORBIDDEN,
+                json!({"ok": false, "error": "Desktop is read-only"}),
+            );
+        }
+        if up.machine["os"] != "macos" {
+            return (
+                StatusCode::BAD_REQUEST,
+                json!({"ok": false, "error": "Requires macOS"}),
+            );
+        }
+        let action = text(b, "action");
+        if !Self::is_allowed_action(action) {
+            return (
+                StatusCode::BAD_REQUEST,
+                json!({"ok": false, "error": "Unknown desktop action"}),
+            );
+        }
+        let expected = b
+            .get("expectedFocusGen")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        if up.relay {
+            let Some(cred) = up.life.credential() else {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({"ok": false, "error": "Desktop stopped"}),
+                );
+            };
+            let mut payload = json!({"machine": LOCAL, "action": action});
+            if expected != 0 {
+                payload["expectedFocusGen"] = json!(expected);
+            }
+            match CLIENT
+                .post(format!("http://127.0.0.1:{}/api/desktops/action", up.port))
+                .bearer_auth(cred)
+                .json(&payload)
+                .timeout(Duration::from_secs(7))
+                .send()
+                .await
+            {
+                Ok(resp) => {
+                    let status = resp.status();
+                    let body = resp
+                        .json::<Value>()
+                        .await
+                        .unwrap_or_else(|_| json!({"ok": false, "error": "Invalid relay response"}));
+                    return (status, body);
+                }
+                Err(e) => {
+                    return (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        json!({"ok": false, "error": e.to_string()}),
+                    );
+                }
+            }
+        }
+        if expected != 0 {
+            if let Err(current) = self.check_focus_gen(id, expected) {
+                return (
+                    StatusCode::OK,
+                    json!({"ok": false, "stale": true, "focusGen": current}),
+                );
+            }
+            if let Ok(ctx) = self.context_for(app, id, up).await {
+                let live = ctx["focusGen"].as_u64().unwrap_or_else(|| self.current_focus_gen(id));
+                if live != expected {
+                    return (
+                        StatusCode::OK,
+                        json!({"ok": false, "stale": true, "focusGen": live}),
+                    );
+                }
+            }
+        }
+        let script = format!(
+            "/usr/bin/osascript -l JavaScript -e {} {}",
+            quote(include_str!("desktop/action.js")),
+            quote(action)
+        );
+        let cmd = if id == LOCAL {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", &script]);
+            Ok(cmd)
+        } else {
+            ssh(&app.cfg, &up.machine, None, Some(&script))
+        };
+        let mut cmd = match cmd {
+            Ok(c) => c,
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"ok": false, "error": e.to_string()}),
+                );
+            }
+        };
+        let out = match timeout(Duration::from_secs(6), cmd.kill_on_drop(true).output()).await {
+            Ok(Ok(o)) => o,
+            Ok(Err(e)) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"ok": false, "error": e.to_string()}),
+                );
+            }
+            Err(_) => {
+                return (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    json!({"ok": false, "error": "Desktop action timed out"}),
+                );
+            }
+        };
+        if !out.status.success() {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"ok": false, "action": action, "error": "Mac action failed"}),
+            );
+        }
+        let parsed: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| json!({"ok": false, "error": "Invalid action output"}));
+        if parsed["ok"] == true {
+            (
+                StatusCode::OK,
+                json!({"ok": true, "action": action, "focusGen": self.current_focus_gen(id)}),
+            )
+        } else {
+            let msg = parsed["error"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Action failed");
+            (
+                StatusCode::OK,
+                json!({"ok": false, "action": action, "error": msg}),
+            )
+        }
+    }
+
+    pub async fn control_api(&self, app: &Shared, path: &str, b: &Value) -> Response {
+        let id = normalize(text(b, "machine"));
+        if !valid(id) {
+            return error(StatusCode::BAD_REQUEST, "Invalid desktop machine");
+        }
+        let Some(up) = self.running(id).await else {
+            return error(StatusCode::SERVICE_UNAVAILABLE, "Desktop stopped");
+        };
+        match path {
+            "/api/desktops/context" => {
+                if !up.policy().0 {
+                    return error(StatusCode::FORBIDDEN, "Desktop control unavailable");
+                }
+                match self.context_for(app, id, &up).await {
+                    Ok(v) => Json(v).into_response(),
+                    Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+                }
+            }
+            "/api/desktops/action" => {
+                let (status, value) = self.action_for(app, id, &up, b).await;
+                (status, Json(value)).into_response()
+            }
+            _ => error(StatusCode::NOT_FOUND, "Unknown desktop operation"),
+        }
+    }
+
     pub async fn api(&self, app: &Shared, path: &str, b: &Value) -> Result<Value> {
         let id = normalize(text(b, "machine"));
         ensure!(valid(id), "Invalid desktop machine");
@@ -536,5 +844,206 @@ mod tests {
     fn upstream_proof() {
         let result = gdp_wired::prove_decision(&DesktopPolicy::machine(), &DesktopPolicy::laws());
         assert!(result.proven && result.checked)
+    }
+
+    #[test]
+    fn focus_tracker_is_monotonic_and_clears_bundle_when_locked() {
+        let manager = Manager::default();
+        assert_eq!(manager.current_focus_gen("this-mac"), 0);
+        assert_eq!(manager.check_focus_gen("this-mac", 0), Ok(()));
+        assert_eq!(manager.check_focus_gen("this-mac", 1), Err(0));
+
+        let g1 = manager.record_focus("this-mac", Some("com.apple.Safari".into()), false);
+        assert_eq!(g1, 1);
+        // Same app & unlocked stays at the same focusGen.
+        assert_eq!(
+            manager.record_focus("this-mac", Some("com.apple.Safari".into()), false),
+            1
+        );
+        assert_eq!(manager.check_focus_gen("this-mac", 1), Ok(()));
+
+        // App switch increments focusGen.
+        let g2 = manager.record_focus("this-mac", Some("com.apple.Terminal".into()), false);
+        assert_eq!(g2, 2);
+        assert_eq!(manager.check_focus_gen("this-mac", 1), Err(2));
+        assert_eq!(manager.check_focus_gen("this-mac", 2), Ok(()));
+
+        // Locking increments focusGen and ignores any stale bundleId.
+        let g3 = manager.record_focus("this-mac", Some("com.apple.Terminal".into()), true);
+        assert_eq!(g3, 3);
+        assert_eq!(manager.record_focus("this-mac", None, true), 3);
+
+        // Unlocking to Terminal increments focusGen again.
+        let g4 = manager.record_focus("this-mac", Some("com.apple.Terminal".into()), false);
+        assert_eq!(g4, 4);
+    }
+
+    #[test]
+    fn action_allowlist_accepts_only_known_actions() {
+        for action in [
+            "brightness-down",
+            "brightness-up",
+            "mission-control",
+            "spotlight",
+            "dnd",
+            "media-prev",
+            "media-play",
+            "media-next",
+            "volume-mute",
+            "volume-down",
+            "volume-up",
+            "lock",
+            "sleep",
+        ] {
+            assert!(Manager::is_allowed_action(action), "missing {action}");
+        }
+        for rejected in [
+            "",
+            "shutdown",
+            "reboot",
+            "volume-up; rm -rf /",
+            "LOCK",
+            "../lock",
+        ] {
+            assert!(!Manager::is_allowed_action(rejected), "unexpected {rejected}");
+        }
+    }
+
+    async fn test_app() -> (tempfile::TempDir, Shared) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        let cfg = Config {
+            data: data.clone(),
+            web: data.clone(),
+            home: data.to_string_lossy().into_owned(),
+            core: data.join("core.sock").to_string_lossy().into_owned(),
+            sock: data.join("herdr.sock").to_string_lossy().into_owned(),
+            backend: "core".into(),
+            bind: "127.0.0.1".into(),
+            port: 0,
+            token: "test-token".into(),
+            show: false,
+            harness: "claude".into(),
+            undo: 0,
+        };
+        let gate = gate::Gate::new(&cfg.data, &cfg.core).await.unwrap();
+        let feed = feed::Feed::new(&cfg.data, &cfg.core).await.unwrap();
+        let alerts = feed::Alerts::new(&cfg.data, "test-hash");
+        let broker = cua::Broker::new(&cfg.data, gate.clone()).await.unwrap();
+        let app = Arc::new(App {
+            cfg,
+            relay: None,
+            broker,
+            feed,
+            gate,
+            state: Mutex::new(state::Model::default()),
+            snapshots: tokio::sync::watch::channel(String::new()).0,
+            alert_snapshots: tokio::sync::watch::channel(String::new()).0,
+            alerts,
+            phones: Default::default(),
+            auth: Default::default(),
+            desktop: Default::default(),
+        });
+        (dir, app)
+    }
+
+    fn running_upstream(os: &str, readonly: bool) -> Upstream {
+        let life = Arc::new(Lifecycle::default());
+        assert!(life.begin("127.0.0.1:4567".parse().unwrap(), "secret"));
+        assert_eq!(life.event(Event::Healthy), Phase::Running);
+        Upstream {
+            port: 4567,
+            relay: false,
+            readonly,
+            viewer_resize: json!({}),
+            machine: json!({"id": LOCAL, "local": true, "os": os}),
+            life,
+            diagnostics: Arc::new(Mutex::new(json!({}))),
+            display_modes: tokio::sync::watch::channel(Vec::new()).0,
+            audio: None,
+            mic: Mutex::default(),
+            mic_owner: AtomicU64::default(),
+            camera_owner: AtomicU64::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn linux_context_reports_unsupported_and_rejects_actions() {
+        let (_dir, app) = test_app().await;
+        let up = running_upstream("linux", false);
+        let ctx = app.desktop.context_for(&app, LOCAL, &up).await.unwrap();
+        assert_eq!(
+            ctx,
+            json!({
+                "ok": true,
+                "bundleId": Value::Null,
+                "appName": Value::Null,
+                "locked": false,
+                "focusGen": 0,
+                "supported": false
+            })
+        );
+        let (status, body) = app
+            .desktop
+            .action_for(&app, LOCAL, &up, &json!({"action": "volume-up"}))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["ok"], false);
+    }
+
+    #[tokio::test]
+    async fn readonly_unknown_and_stale_actions_are_rejected_without_executing() {
+        let (_dir, app) = test_app().await;
+        let ro = running_upstream("macos", true);
+        let (status, body) = app
+            .desktop
+            .action_for(&app, LOCAL, &ro, &json!({"action": "volume-up"}))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["ok"], false);
+
+        let rw = running_upstream("macos", false);
+        let (status, body) = app
+            .desktop
+            .action_for(&app, LOCAL, &rw, &json!({"action": "rm-rf"}))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["ok"], false);
+
+        // Stale expectedFocusGen returns {ok: false, stale: true, focusGen: current} without executing.
+        let current = app
+            .desktop
+            .record_focus(LOCAL, Some("com.apple.Terminal".into()), false);
+        assert_eq!(current, 1);
+        let (status, body) = app
+            .desktop
+            .action_for(
+                &app,
+                LOCAL,
+                &rw,
+                &json!({"action": "lock", "expectedFocusGen": 99}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"ok": false, "stale": true, "focusGen": 1}));
+    }
+
+    #[tokio::test]
+    async fn stopped_desktop_control_api_returns_service_unavailable() {
+        let (_dir, app) = test_app().await;
+        let ctx_resp = app
+            .desktop
+            .control_api(&app, "/api/desktops/context", &json!({"machine": LOCAL}))
+            .await;
+        assert_eq!(ctx_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let act_resp = app
+            .desktop
+            .control_api(
+                &app,
+                "/api/desktops/action",
+                &json!({"machine": LOCAL, "action": "volume-up"}),
+            )
+            .await;
+        assert_eq!(act_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }

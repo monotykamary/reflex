@@ -15,6 +15,7 @@ pub async fn proxy(State(app): State<Shared>, req: Request) -> Response {
 }
 async fn forward(app: Shared, req: Request) -> Result<Response> {
     let (mut parts, body) = req.into_parts();
+    let mut body = Some(body);
     let rest = parts
         .uri
         .path()
@@ -52,7 +53,9 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
         None
     };
     let host_audio = path == "/reflex-host-audio";
-    let up = if cam || host_audio {
+    let desktop_context = path == "/reflex-desktop-context";
+    let desktop_action = path == "/reflex-desktop-action";
+    let up = if cam || host_audio || desktop_context || desktop_action {
         app.desktop
             .running(id)
             .await
@@ -104,6 +107,44 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
     if path == "/reflex-mic" && !up.relay {
         return Ok(Json(up.mic.lock().await.clone()).into_response());
     }
+    if desktop_context {
+        if parts.method != Method::GET {
+            return Ok(StatusCode::METHOD_NOT_ALLOWED.into_response());
+        }
+        if !up.relay {
+            return match app.desktop.context_for(&app, id, &up).await {
+                Ok(v) => Ok(([("cache-control", "no-store")], Json(v)).into_response()),
+                Err(e) => Ok(error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())),
+            };
+        }
+    }
+    let mut buffered_body: Option<axum::body::Bytes> = None;
+    if desktop_action {
+        if parts.method != Method::POST {
+            return Ok(StatusCode::METHOD_NOT_ALLOWED.into_response());
+        }
+        if up.readonly {
+            return Ok(error(StatusCode::FORBIDDEN, "Desktop is read-only"));
+        }
+        if up.machine["os"] != "macos" {
+            return Ok(error(StatusCode::BAD_REQUEST, "Requires macOS"));
+        }
+        let raw = axum::body::to_bytes(body.take().unwrap(), 4096)
+            .await
+            .map_err(|_| anyhow::anyhow!("Invalid desktop action payload"))?;
+        let parsed = match serde_json::from_slice::<Value>(&raw) {
+            Ok(v) if v.is_object() => v,
+            _ => return Ok(error(StatusCode::BAD_REQUEST, "Expected a JSON object")),
+        };
+        if !Manager::is_allowed_action(text(&parsed, "action")) {
+            return Ok(error(StatusCode::BAD_REQUEST, "Unknown desktop action"));
+        }
+        if !up.relay {
+            let (status, value) = app.desktop.action_for(&app, id, &up, &parsed).await;
+            return Ok((status, [("cache-control", "no-store")], Json(value)).into_response());
+        }
+        buffered_body = Some(raw);
+    }
     let settings = app.desktop.settings(&app, None).await?;
     let s = &settings["settings"];
     if path == "/audio.js" && parts.method == Method::GET {
@@ -147,7 +188,11 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
         }
     }
     if !matches!(parts.method, Method::GET | Method::HEAD) {
-        request = request.body(reqwest::Body::wrap_stream(body.into_data_stream()))
+        if let Some(raw) = buffered_body {
+            request = request.body(raw);
+        } else if let Some(body) = body.take() {
+            request = request.body(reqwest::Body::wrap_stream(body.into_data_stream()));
+        }
     }
     let response = timeout(Duration::from_secs(30), request.send()).await??;
     let mut out = Response::builder()
@@ -178,7 +223,7 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
                 html.insert_str(head, r#"<style id="rx-toolbar-pending">@keyframes rx-pending{from,to{visibility:hidden}}#tools{animation:rx-pending 3s}</style>"#);
             }
             let js = format!(
-                "{}<script defer src=\"/voxl-overlay.js\"{}></script>",
+                "{}<script defer src=\"/voxl-overlay.js\"{}{}></script>",
                 if s["showStats"] == true {
                     "<script>window.__reflexShowStats=true;</script>"
                 } else {
@@ -186,6 +231,11 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
                 },
                 if up.audio.is_some() {
                     " data-reflex-host-audio"
+                } else {
+                    ""
+                },
+                if !up.readonly && up.machine["os"] == "macos" {
+                    " data-reflex-desktop-controls=\"1\""
                 } else {
                     ""
                 }

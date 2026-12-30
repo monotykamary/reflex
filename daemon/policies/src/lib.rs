@@ -310,6 +310,57 @@ export!(Ownership, OwnershipInput, ownership, (request, live, connected, busy, l
     o => o.claim as u32 | ((o.launch as u32) << 1) |
         ((o.next_busy as u32) << 2) | ((o.next_launched as u32) << 3));
 
+// Governs lock-screen / remote notification approvals: requires an authenticated
+// human unlock, a non-expired open request, and idempotent single resolution.
+gdp_fun! {
+    pub fn LockScreenApprovalPolicy {
+        inputs {
+            authenticated: Bool,
+            pending: Bool,
+            expired: Bool,
+            resolved: Bool,
+            approve_intent: Bool,
+            deny_intent: Bool
+        }
+        returns {
+            approve: bool = authenticated && pending && !expired && !resolved && approve_intent && !deny_intent,
+            deny: bool = authenticated && pending && !expired && !resolved && deny_intent && !approve_intent,
+            next_resolved: bool = resolved
+                || (authenticated && pending && !expired
+                    && ((approve_intent && !deny_intent) || (!approve_intent && deny_intent)))
+        }
+        law require_auth("unauthenticated requests can never approve or deny") {
+            !authenticated => (!out.approve && !out.deny)
+        }
+        law no_expired("expired requests can never be approved or denied") {
+            expired => (!out.approve && !out.deny)
+        }
+        law require_pending("closed or non-pending requests can never be approved or denied") {
+            !pending => (!out.approve && !out.deny)
+        }
+        law idempotent_single_resolution("already resolved requests can never act again and stay resolved") {
+            resolved => (!out.approve && !out.deny && out.next_resolved)
+        }
+        law mutually_exclusive("cannot both approve and deny the same request") {
+            !(out.approve && out.deny)
+        }
+        law resolution_recorded("any granted decision transitions the request to resolved") {
+            (out.approve || out.deny) => out.next_resolved
+        }
+        law valid_approve("authenticated human approval on an open, non-expired, unresolved request succeeds") {
+            (authenticated && pending && !expired && !resolved && approve_intent && !deny_intent)
+                => (out.approve && !out.deny && out.next_resolved)
+        }
+        law valid_deny("authenticated human denial on an open, non-expired, unresolved request succeeds") {
+            (authenticated && pending && !expired && !resolved && deny_intent && !approve_intent)
+                => (!out.approve && out.deny && out.next_resolved)
+        }
+    }
+}
+export!(LockScreenApprovalPolicy, LockScreenApprovalPolicyInput, lock_screen_approval,
+    (authenticated, pending, expired, resolved, approve_intent, deny_intent),
+    o => o.approve as u32 | ((o.deny as u32) << 1) | ((o.next_resolved as u32) << 2));
+
 #[test]
 fn checked_decisions() {
     use gdp_wired::prelude::prove_decision;
@@ -323,7 +374,7 @@ fn checked_decisions() {
     }
     check!(
         Gate, FastPath, Visibility, Escalation, Diff, Review, Answer, Bridge, Hook, Tier, Order,
-        Batch, Admission, Ownership
+        Batch, Admission, Ownership, LockScreenApprovalPolicy
     );
 }
 
@@ -400,4 +451,129 @@ fn broken_anti_flash_variants_are_refuted() {
         &BrokenFastPathIgnoringSecrets::laws(),
     );
     assert!(!v3.proven, "broken fast-path ignoring secrets must be refuted");
+}
+
+#[test]
+fn lock_screen_approval_policy_transitions_and_refutations() {
+    use gdp_wired::prelude::prove_decision;
+
+    // Valid authenticated approval on an open, non-expired, unresolved request.
+    let approved = LockScreenApprovalPolicy::run(&LockScreenApprovalPolicyInput {
+        authenticated: true,
+        pending: true,
+        expired: false,
+        resolved: false,
+        approve_intent: true,
+        deny_intent: false,
+    });
+    assert!(approved.approve && !approved.deny && approved.next_resolved);
+
+    // Valid authenticated denial on an open, non-expired, unresolved request.
+    let denied = LockScreenApprovalPolicy::run(&LockScreenApprovalPolicyInput {
+        authenticated: true,
+        pending: true,
+        expired: false,
+        resolved: false,
+        approve_intent: false,
+        deny_intent: true,
+    });
+    assert!(!denied.approve && denied.deny && denied.next_resolved);
+
+    // Reject expired request even if authenticated and pending.
+    let expired = LockScreenApprovalPolicy::run(&LockScreenApprovalPolicyInput {
+        authenticated: true,
+        pending: true,
+        expired: true,
+        resolved: false,
+        approve_intent: true,
+        deny_intent: false,
+    });
+    assert!(!expired.approve && !expired.deny && !expired.next_resolved);
+
+    // Reject unauthenticated request even if pending and non-expired.
+    let unauth = LockScreenApprovalPolicy::run(&LockScreenApprovalPolicyInput {
+        authenticated: false,
+        pending: true,
+        expired: false,
+        resolved: false,
+        approve_intent: true,
+        deny_intent: false,
+    });
+    assert!(!unauth.approve && !unauth.deny && !unauth.next_resolved);
+
+    // Reject closed / non-pending request.
+    let closed = LockScreenApprovalPolicy::run(&LockScreenApprovalPolicyInput {
+        authenticated: true,
+        pending: false,
+        expired: false,
+        resolved: false,
+        approve_intent: true,
+        deny_intent: false,
+    });
+    assert!(!closed.approve && !closed.deny && !closed.next_resolved);
+
+    // Reject already resolved request (idempotent single resolution).
+    let replay = LockScreenApprovalPolicy::run(&LockScreenApprovalPolicyInput {
+        authenticated: true,
+        pending: true,
+        expired: false,
+        resolved: true,
+        approve_intent: true,
+        deny_intent: false,
+    });
+    assert!(!replay.approve && !replay.deny && replay.next_resolved);
+
+    // Reject conflicting approve+deny intent.
+    let conflict = LockScreenApprovalPolicy::run(&LockScreenApprovalPolicyInput {
+        authenticated: true,
+        pending: true,
+        expired: false,
+        resolved: false,
+        approve_intent: true,
+        deny_intent: true,
+    });
+    assert!(!conflict.approve && !conflict.deny && !conflict.next_resolved);
+
+    // Refute broken variants that bypass expiry or authentication.
+    gdp_fun! {
+        fn BrokenLockScreenAllowingExpired {
+            inputs {
+                authenticated: Bool, pending: Bool, expired: Bool,
+                resolved: Bool, approve_intent: Bool, deny_intent: Bool
+            }
+            returns {
+                approve: bool = authenticated && pending && !resolved && approve_intent && !deny_intent,
+                deny: bool = false
+            }
+            law no_expired("expired requests can never be approved or denied") {
+                expired => (!out.approve && !out.deny)
+            }
+        }
+    }
+    let broken_expired = prove_decision(
+        &BrokenLockScreenAllowingExpired::machine(),
+        &BrokenLockScreenAllowingExpired::laws(),
+    );
+    assert!(!broken_expired.proven, "broken policy allowing expired approval must be refuted");
+
+    gdp_fun! {
+        fn BrokenLockScreenAllowingUnauth {
+            inputs {
+                authenticated: Bool, pending: Bool, expired: Bool,
+                resolved: Bool, approve_intent: Bool, deny_intent: Bool
+            }
+            returns {
+                approve: bool = pending && !expired && !resolved && approve_intent && !deny_intent,
+                deny: bool = false
+            }
+            law require_auth("unauthenticated requests can never approve or deny") {
+                !authenticated => (!out.approve && !out.deny)
+            }
+        }
+    }
+    let broken_unauth = prove_decision(
+        &BrokenLockScreenAllowingUnauth::machine(),
+        &BrokenLockScreenAllowingUnauth::laws(),
+    );
+    assert!(!broken_unauth.proven, "broken policy allowing unauthenticated approval must be refuted");
 }

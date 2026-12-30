@@ -1,0 +1,250 @@
+// Run with osascript -l JavaScript on the Mac that owns the desktop.
+// Executes only allowlisted macOS system and media control actions.
+ObjC.import('AppKit')
+ObjC.import('CoreGraphics')
+ObjC.import('Foundation')
+
+const HID_TAP = 0
+const FLAG_COMMAND = 0x100000
+const FLAG_CONTROL = 0x40000
+const FLAG_OPTION = 0x80000
+
+const NX_KEYTYPE_BRIGHTNESS_UP = 2
+const NX_KEYTYPE_BRIGHTNESS_DOWN = 3
+const NX_KEYTYPE_PLAY = 16
+const NX_KEYTYPE_NEXT = 17
+const NX_KEYTYPE_PREVIOUS = 18
+
+function toBase64(bytes) {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i]
+    const b = i + 1 < bytes.length ? bytes[i + 1] : 0
+    const c = i + 2 < bytes.length ? bytes[i + 2] : 0
+    const n = (a << 16) | (b << 8) | c
+    out += chars[(n >> 18) & 63]
+    out += chars[(n >> 12) & 63]
+    out += i + 1 < bytes.length ? chars[(n >> 6) & 63] : '='
+    out += i + 2 < bytes.length ? chars[n & 63] : '='
+  }
+  return out
+}
+
+function auxEventData(keyCode, down) {
+  const buf = new Uint8Array(128)
+  // NXEventData.compound.subType (offset 2, SInt16) = NX_SUBTYPE_AUX_CONTROL_BUTTONS (8)
+  buf[2] = 8
+  // NXEventData.compound.misc.L[0] (offset 4, SInt32) = (keyCode << 16) | (down ? 0xa00 : 0xb00)
+  buf[5] = down ? 0x0a : 0x0b
+  buf[6] = keyCode & 0xff
+  buf[7] = (keyCode >> 8) & 0xff
+  // NXEventData.compound.misc.L[1] (offset 8, SInt32) = -1
+  buf[8] = 0xff
+  buf[9] = 0xff
+  buf[10] = 0xff
+  buf[11] = 0xff
+  return $.NSData.alloc.initWithBase64EncodedStringOptions($(toBase64(buf)), 0)
+}
+
+function postAuxKey(keyCode) {
+  ObjC.bindFunction('dlopen', ['void*', ['string', 'int']])
+  $.dlopen('/System/Library/Frameworks/IOKit.framework/IOKit', 1)
+  ObjC.bindFunction('IOServiceMatching', ['void*', ['string']])
+  ObjC.bindFunction('IOServiceGetMatchingService', ['unsigned int', ['unsigned int', 'void*']])
+  ObjC.bindFunction('IOServiceOpen', ['int', ['unsigned int', 'unsigned int', 'unsigned int', 'unsigned int*']])
+  ObjC.bindFunction('IOServiceClose', ['int', ['unsigned int']])
+  ObjC.bindFunction('IOObjectRelease', ['int', ['unsigned int']])
+  ObjC.bindFunction('mach_task_self', ['unsigned int', []])
+  ObjC.bindFunction('IOHIDPostEvent', ['int', ['unsigned int', 'unsigned int', 'unsigned int', 'void*', 'unsigned int', 'unsigned int', 'unsigned int']])
+
+  const service = $.IOServiceGetMatchingService(0, $.IOServiceMatching('IOHIDSystem'))
+  if (!service) return false
+  const connect = Ref()
+  const opened = $.IOServiceOpen(service, $.mach_task_self(), 1, connect)
+  if (opened !== 0 || !connect[0]) {
+    $.IOObjectRelease(service)
+    return false
+  }
+  const conn = connect[0]
+  try {
+    const down = auxEventData(keyCode, true)
+    const up = auxEventData(keyCode, false)
+    const r1 = $.IOHIDPostEvent(conn, 14, 0, down.bytes, 2, 0, 0)
+    const r2 = $.IOHIDPostEvent(conn, 14, 0, up.bytes, 2, 0, 0)
+    return r1 === 0 && r2 === 0
+  } finally {
+    $.IOServiceClose(conn)
+    $.IOObjectRelease(service)
+  }
+}
+
+function postKey(virtualKey, flags) {
+  const down = $.CGEventCreateKeyboardEvent(null, virtualKey, true)
+  const up = $.CGEventCreateKeyboardEvent(null, virtualKey, false)
+  if (!down || !up) return false
+  if (flags) {
+    $.CGEventSetFlags(down, flags)
+    $.CGEventSetFlags(up, flags)
+  }
+  $.CGEventPost(HID_TAP, down)
+  $.CGEventPost(HID_TAP, up)
+  return true
+}
+
+function symbolicHotKey(id) {
+  try {
+    const prefs = $.NSUserDefaults.alloc.initWithSuiteName($('com.apple.symbolichotkeys'))
+    const all = ObjC.deepUnwrap(prefs.objectForKey($('AppleSymbolicHotKeys'))) || {}
+    const entry = all[String(id)]
+    if (!entry || !entry.enabled || !entry.value || !Array.isArray(entry.value.parameters)) return null
+    const params = entry.value.parameters
+    const keyCode = Number(params[1])
+    const flags = Number(params[2]) || 0
+    if (!Number.isFinite(keyCode) || keyCode < 0 || keyCode >= 65535) return null
+    return { keyCode, flags }
+  } catch {
+    return null
+  }
+}
+
+function runTask(launchPath, args) {
+  const task = $.NSTask.alloc.init
+  task.launchPath = $(launchPath)
+  task.arguments = $(args)
+  const pipe = $.NSPipe.pipe
+  task.standardOutput = pipe
+  task.standardError = $.NSPipe.pipe
+  task.launch
+  task.waitUntilExit
+  const data = pipe.fileHandleForReading.readDataToEndOfFile
+  const out = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)) || ''
+  return { status: Number(task.terminationStatus), stdout: out }
+}
+
+function adjustVolume(action) {
+  const app = Application.currentApplication()
+  app.includeStandardAdditions = true
+  const s = app.getVolumeSettings()
+  const current = Number(s.outputVolume) || 0
+  if (action === 'volume-mute') {
+    app.setVolume(null, { outputMuted: !Boolean(s.outputMuted) })
+    return true
+  }
+  const delta = action === 'volume-up' ? 6 : -6
+  const next = Math.max(0, Math.min(100, current + delta))
+  app.setVolume(null, { outputVolume: next, outputMuted: next === 0 && action === 'volume-down' })
+  return true
+}
+
+function toggleDnd() {
+  const hotkey = symbolicHotKey(175)
+  if (hotkey && postKey(hotkey.keyCode, hotkey.flags)) return true
+
+  // Try Option+Click on the ControlCenter Clock menu bar item when Accessibility is granted.
+  try {
+    const se = Application('System Events')
+    const cc = se.processes.byName('ControlCenter')
+    const bars = cc.menuBars()
+    const items = bars.length ? bars[0].menuBarItems() : []
+    for (let i = 0; i < items.length; i++) {
+      let desc = ''
+      let name = ''
+      try { desc = String(items[i].description() || '') } catch {}
+      try { name = String(items[i].name() || '') } catch {}
+      if (/clock|time|date|:\d\d/i.test(desc + ' ' + name)) {
+        const pos = items[i].position()
+        const sz = items[i].size()
+        if (pos && sz && sz[0] > 0 && sz[1] > 0) {
+          const pt = $.CGPointMake(pos[0] + sz[0] / 2, pos[1] + sz[1] / 2)
+          const down = $.CGEventCreateMouseEvent(null, 1, pt, 0)
+          const up = $.CGEventCreateMouseEvent(null, 2, pt, 0)
+          $.CGEventSetFlags(down, FLAG_OPTION)
+          $.CGEventSetFlags(up, FLAG_OPTION)
+          $.CGEventPost(HID_TAP, down)
+          $.CGEventPost(HID_TAP, up)
+          return true
+        }
+      }
+    }
+  } catch {}
+
+  // Try a user-installed Focus / Do Not Disturb shortcut if available.
+  try {
+    const listed = runTask('/usr/bin/shortcuts', ['list'])
+    if (listed.status === 0) {
+      const names = listed.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+      const match = names.find(n => /^(toggle )?do not disturb$/i.test(n))
+      if (match && runTask('/usr/bin/shortcuts', ['run', match]).status === 0) return true
+    }
+  } catch {}
+
+  return false
+}
+
+function lockScreen() {
+  try {
+    ObjC.bindFunction('dlopen', ['void*', ['string', 'int']])
+    ObjC.bindFunction('dlsym', ['void*', ['void*', 'string']])
+    const handle = $.dlopen('/System/Library/PrivateFrameworks/login.framework/Versions/Current/login', 1)
+    if (handle && $.dlsym(handle, 'SACLockScreenImmediate')) {
+      ObjC.bindFunction('SACLockScreenImmediate', ['void', []])
+      $.SACLockScreenImmediate()
+      return true
+    }
+  } catch {}
+  if (postKey(12, FLAG_COMMAND | FLAG_CONTROL)) return true
+  return runTask('/usr/bin/pmset', ['displaysleepnow']).status === 0
+}
+
+function run(args) {
+  const action = args && args.length ? String(args[0]) : ''
+  let ok = false
+  let err = ''
+  switch (action) {
+    case 'volume-mute':
+    case 'volume-down':
+    case 'volume-up':
+      ok = adjustVolume(action)
+      break
+    case 'brightness-up':
+      ok = postAuxKey(NX_KEYTYPE_BRIGHTNESS_UP) || postKey(144, 0)
+      break
+    case 'brightness-down':
+      ok = postAuxKey(NX_KEYTYPE_BRIGHTNESS_DOWN) || postKey(145, 0)
+      break
+    case 'media-play':
+      ok = postAuxKey(NX_KEYTYPE_PLAY)
+      break
+    case 'media-next':
+      ok = postAuxKey(NX_KEYTYPE_NEXT)
+      break
+    case 'media-prev':
+      ok = postAuxKey(NX_KEYTYPE_PREVIOUS)
+      break
+    case 'mission-control': {
+      const ws = $.NSWorkspace.sharedWorkspace
+      ok = Boolean(ws.openURL($.NSURL.fileURLWithPath($('/System/Applications/Mission Control.app'))))
+      if (!ok) ok = postKey(126, FLAG_CONTROL)
+      break
+    }
+    case 'spotlight': {
+      const hotkey = symbolicHotKey(64)
+      ok = hotkey ? postKey(hotkey.keyCode, hotkey.flags) : postKey(49, FLAG_COMMAND)
+      break
+    }
+    case 'dnd':
+      ok = toggleDnd()
+      if (!ok) err = 'Do Not Disturb requires Accessibility permission or a Do Not Disturb shortcut'
+      break
+    case 'lock':
+      ok = lockScreen()
+      break
+    case 'sleep':
+      ok = runTask('/usr/bin/pmset', ['sleepnow']).status === 0
+      break
+    default:
+      return JSON.stringify({ ok: false, error: 'Unsupported action' })
+  }
+  return JSON.stringify(ok ? { ok: true, action } : { ok: false, action, error: err || 'Action failed' })
+}

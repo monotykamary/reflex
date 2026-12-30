@@ -216,6 +216,9 @@ async fn api(
             return media::serve(&app, &body, &headers, method == Method::HEAD).await
         }
         "/api/upload" => return media::upload(&app, &body).await,
+        "/api/desktops/context" | "/api/desktops/action" => {
+            return app.desktop.control_api(&app, &path, &body).await
+        }
         _ => {}
     }
     let result = match path.as_str() {
