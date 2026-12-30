@@ -1589,10 +1589,32 @@
     #rx-keydeck-host .rkbd[data-flicks="0"] .rkbd-key .sub { opacity: 0; }
     #rx-keydeck-host .rkbd-callouts { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
     #rx-keydeck-host .rkbd-callout { position: absolute; transform: translate(-50%, -100%); min-width: 44px; height: 44px; padding: 0 13px; border-radius: 12px; background: var(--rx-key-glow); color: #fff; font: 700 19px/44px var(--rx-rounded); text-align: center; box-shadow: 0 10px 26px rgba(0,0,0,0.42); }
+    #rx-keydeck-host .rkbd-dictation-target { flex: none; padding: 3px 8px; border-radius: 999px; background: rgba(92,140,255,0.2); border: 0.75px solid rgba(92,140,255,0.42); color: #b7ceff; font: 600 11px/1 var(--rx-rounded); white-space: nowrap; }
+    #rx-keydeck-host .rkbd-well { position: relative; }
+    #rx-keydeck-host .rkbd-well.cmd-grid-open .rkbd-rows { opacity: 0; pointer-events: none; transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1); }
+    #rx-keydeck-host .rkbd-rows { transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1); }
+    #rx-keydeck-host .rkbd-cmd-grid { position: absolute; inset: 4px; z-index: 8; display: flex; flex-direction: column; gap: 7px; padding: 4px; border-radius: 12px; background: rgba(16, 19, 27, 0.94); backdrop-filter: blur(18px); opacity: 0; pointer-events: none; transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1); }
+    #rx-keydeck-host .rkbd-well.cmd-grid-open .rkbd-cmd-grid:not([hidden]) { opacity: 1; pointer-events: auto; }
+    #rx-keydeck-host .rkbd-cmd-bar { display: flex; align-items: center; gap: 6px; flex: none; }
+    #rx-keydeck-host .rkbd-cmd-search { flex: 1; min-width: 0; height: 32px; padding: 0 11px; border-radius: 9px; border: 0.75px solid var(--rx-key-rim); background: rgba(255,255,255,0.08); color: var(--rx-key-ink); font: 500 12.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; outline: none; }
+    #rx-keydeck-host .rkbd-cmd-more { flex: none; width: 32px; height: 32px; border-radius: 9px; border: 0.75px solid var(--rx-key-rim); background: rgba(255,255,255,0.08); color: var(--rx-key-ink); font: 700 14px/1 system-ui, sans-serif; cursor: pointer; }
+    #rx-keydeck-host .rkbd-cmd-tiles { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; overflow-y: auto; overscroll-behavior: contain; align-content: start; }
+    @media (max-width: 520px) { #rx-keydeck-host .rkbd-cmd-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    #rx-keydeck-host .rkbd-cmd-tile { min-height: 46px; padding: 7px 9px; border-radius: 10px; border: 0.75px solid var(--rx-key-rim); background: rgba(54, 58, 70, 0.88); color: var(--rx-key-ink); display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 3px; text-align: left; cursor: pointer; appearance: none; -webkit-appearance: none; transition: background-color 140ms ease, transform 110ms ease; }
+    #rx-keydeck-host .rkbd-cmd-tile:active { transform: scale(0.97); background: var(--rx-key-glow); }
+    #rx-keydeck-host .rkbd-cmd-tile.add { background: rgba(92,140,255,0.16); border-color: rgba(92,140,255,0.42); }
+    #rx-keydeck-host .rkbd-cmd-tile.destructive .rkbd-cmd-name { color: #fca5a5; }
+    #rx-keydeck-host .rkbd-cmd-name { font: 600 12.5px/1.15 var(--rx-rounded); color: var(--rx-key-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    #rx-keydeck-host .rkbd-cmd-chord { font: 600 10.5px/1 ui-monospace, "SF Mono", monospace; color: var(--rx-key-sub); }
+    #rx-keydeck-host .rkbd.with-minipad { --key-h: 27px; --key-bottom-h: 29px; --key-media-h: 20px; --row-gap: 3px; }
+    #rx-keydeck-host .rkbd-minipad-slot { position: relative; width: 52%; min-width: 196px; max-width: 340px; height: 68px; margin: 6px auto 2px; border-radius: 12px; background: rgba(30, 34, 44, 0.86); border: 1px solid var(--rx-glass-rim); box-shadow: inset 0 1px 8px rgba(0, 0, 0, 0.34); touch-action: none; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    #rx-keydeck-host .rkbd-minipad-slot.drag-locked { border-color: rgba(92, 160, 255, 0.88); box-shadow: inset 0 0 20px rgba(59, 130, 246, 0.28), 0 0 12px rgba(59, 130, 246, 0.45); }
+    #rx-keydeck-host .rkbd-minipad-slot::before { content: 'Mini Trackpad · Tap / 2-finger scroll'; font: 500 10px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; color: rgba(244,245,248,0.34); pointer-events: none; }
     #rx-keydeck-host [hidden] { display: none !important; }
     @media (prefers-reduced-motion: reduce) {
       .rx-bead, .rx-thinking-line::after { animation: none !important; }
-      #rx-keydeck-host .rkbd-key.down, .rx-hb-btn:active { transform: none !important; }
+      #rx-keydeck-host .rkbd-key.down, #rx-keydeck-host .rkbd-cmd-tile:active, .rx-hb-btn:active { transform: none !important; }
+      #rx-keydeck-host .rkbd-cmd-grid, #rx-keydeck-host .rkbd-rows { transition: none !important; }
     }
   `
   document.head.appendChild(style)
@@ -4929,7 +4951,15 @@
     const nativePad = ctrlAny?.getMiniPadElement?.() as HTMLElement | null | undefined
     if (nativePad) {
       existingFallback?.remove()
-      attachDragAndTrackpad(nativePad, true)
+      if (!nativePad.querySelector('.rx-pad-halo')) {
+        const halo = document.createElement('div')
+        halo.className = 'rx-pad-halo'
+        nativePad.appendChild(halo)
+      }
+      if (nativePad.dataset.rxBound !== '1') {
+        nativePad.dataset.rxBound = '1'
+        attachDragAndTrackpad(nativePad, true)
+      }
       return
     }
     // Pre-merge height-invariant centered Mini-Trackpad inside .rkbd-well so total deck height never jumps!
@@ -4988,11 +5018,15 @@
           commandGridOpen = Boolean(open)
           renderSlimToolbar()
         },
-        onDictationStateChange: (active: boolean) => {
-          dictatingActive = Boolean(active)
+        onDictationStateChange: (state: {active: boolean; text: string; language: string} | boolean) => {
+          dictatingActive = typeof state === 'boolean' ? state : Boolean(state?.active)
           renderSlimToolbar()
         },
-        onValidateFocus: () => pollDesktopContext(),
+        onValidateFocus: () => {
+          if (hostLocked) return false
+          if (hostContextSupported) void pollDesktopContext()
+          return true
+        },
         onMacMicToggle: (active: boolean) => setMacMicLive(active),
         onToggleTrackpad: () => setInputMode('trackpad'),
         onDismiss: () => setInputMode('none'),

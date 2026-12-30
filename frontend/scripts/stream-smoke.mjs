@@ -435,12 +435,26 @@ try {
     assert.equal(await toolbar.isVisible(), true, 'Slim toolbar persists when KeyDeck opens')
     const macSurfaceBox = await page.locator('#surface').boundingBox()
     await page.locator('#rx-toolbar [data-tb=mac-pad]').tap()
-    await page.locator('#rx-mini-pad, .rkbd-mini-pad').first().waitFor()
+    await page.locator('.rkbd-minipad-slot, #rx-mini-pad, .rkbd-mini-pad').first().waitFor()
     const macPadSurfaceBox = await page.locator('#surface').boundingBox()
     assert.ok(
       Math.abs(macSurfaceBox.height - macPadSurfaceBox.height) <= 1,
       `Mac vs Mac+Mini-Pad must keep #surface height invariant: ${macSurfaceBox.height} vs ${macPadSurfaceBox.height}`,
     )
+
+    // 2b. Tapping frontmost app icon opens in-place 4-column Command Grid (Safari presets) without shifting #surface!
+    await page.locator('#rx-toolbar [data-tb=front-app]').tap()
+    await page.locator('#rx-keydeck-host .rkbd-cmd-grid:not([hidden])').waitFor()
+    assert.ok(
+      (await page.locator('#rx-keydeck-host .rkbd-cmd-tile').count()) >= 4,
+      'Command grid renders curated Safari command tiles',
+    )
+    const cmdGridSurfaceBox = await page.locator('#surface').boundingBox()
+    assert.ok(
+      Math.abs(macSurfaceBox.height - cmdGridSurfaceBox.height) <= 1,
+      `Command grid must keep #surface height invariant: ${macSurfaceBox.height} vs ${cmdGridSurfaceBox.height}`,
+    )
+    await page.locator('#rx-toolbar [data-tb=front-app]').tap()
 
     // 3. Abc mode injects latchable ⌘ ⌃ ⌥ modifiers into Zone 2 and fires real Mac chords!
     await page.locator('#rx-toolbar [data-tb=abc]').tap()

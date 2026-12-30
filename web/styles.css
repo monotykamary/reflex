@@ -7328,19 +7328,56 @@ html[data-reflex-host="palette"] #root { display: none; }
   --nimvo-hinge-px: 14px;
 }
 
-.rkbd-command-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-  gap: 6px;
+.rkbd-well { position: relative; }
+.rkbd-well.cmd-grid-open .rkbd-rows { opacity: 0; pointer-events: none; transition: opacity 180ms var(--out); }
+.rkbd-rows { transition: opacity 180ms var(--out); }
+
+.rkbd-cmd-grid {
+  position: absolute;
+  inset: 4px;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
   padding: 6px;
   border-radius: 13px;
-  background: var(--deck-well);
-  border: 0.75px solid var(--deck-well-rim);
-  max-height: 210px;
+  background: color-mix(in srgb, var(--deck-shell) 96%, transparent);
+  backdrop-filter: blur(20px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--out);
+}
+.rkbd-well.cmd-grid-open .rkbd-cmd-grid:not([hidden]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.rkbd-cmd-bar { display: flex; align-items: center; gap: 6px; flex: none; }
+.rkbd-cmd-search {
+  flex: 1; min-width: 0; height: 32px; padding: 0 11px; border-radius: 9px;
+  border: 0.75px solid var(--key-rim); background: color-mix(in srgb, var(--key-bg) 70%, transparent);
+  color: var(--key-ink); font: 500 12.5px/1 var(--sans); outline: none;
+}
+.rkbd-cmd-more {
+  flex: none; width: 32px; height: 32px; border-radius: 9px;
+  border: 0.75px solid var(--key-rim); background: var(--key-mod-bg);
+  color: var(--key-ink); font: 700 14px/1 var(--sans); cursor: pointer;
+}
+.rkbd-cmd-tiles,
+.rkbd-command-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  align-content: start;
+}
+@media (max-width: 520px) {
+  .rkbd-cmd-tiles, .rkbd-command-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+.rkbd-cmd-tile,
 .rkbd-command-tile {
   min-height: 44px;
   padding: 8px 10px;
@@ -7357,37 +7394,44 @@ html[data-reflex-host="palette"] #root { display: none; }
   cursor: pointer;
   transition: background-color 140ms var(--out), transform 110ms var(--out);
 }
-
-.rkbd-command-tile:hover,
-.rkbd-command-tile:active {
+.rkbd-cmd-tile.add {
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+  border-color: color-mix(in srgb, var(--blue) 42%, transparent);
+}
+.rkbd-cmd-tile.destructive .rkbd-cmd-name { color: #fca5a5; }
+.rkbd-cmd-tile:hover, .rkbd-cmd-tile:active,
+.rkbd-command-tile:hover, .rkbd-command-tile:active {
   background: color-mix(in srgb, var(--key-ink) 14%, transparent);
 }
-
-.rkbd-command-tile:active {
-  transform: scale(0.97);
+.rkbd-cmd-tile:active,
+.rkbd-command-tile:active { transform: scale(0.97); }
+.rkbd-cmd-name, .rkbd-command-tile b {
+  font: 600 12.5px/1.15 var(--rounded); color: var(--key-ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.rkbd-cmd-chord, .rkbd-command-tile kbd { font: 600 10.5px/1 var(--mono); color: var(--key-ink-sub); }
+.rkbd-dictation-target {
+  flex: none; padding: 3px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--blue) 20%, transparent);
+  border: 0.75px solid color-mix(in srgb, var(--blue) 42%, transparent);
+  color: var(--key-ink); font: 600 11px/1 var(--rounded); white-space: nowrap;
 }
 
-.rkbd-command-tile b {
-  font: 600 12.5px/1.15 var(--rounded);
-  color: var(--key-ink);
-}
-
-.rkbd-command-tile kbd {
-  font: 600 10.5px/1 var(--mono);
-  color: var(--key-ink-sub);
-}
-
+.rkbd-minipad-slot,
 .rkbd-mini-pad,
 .rx-mini-pad {
   position: relative;
+  width: 52%; min-width: 196px; max-width: 340px; height: 68px; margin: 6px auto 2px;
   border-radius: 12px;
   background: rgba(30, 34, 44, 0.86);
   border: 1px solid var(--glass-rim);
   box-shadow: inset 0 1px 8px rgba(0, 0, 0, 0.34);
   touch-action: none;
   overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
 }
 
+.rkbd-minipad-slot.drag-locked,
 .rkbd-mini-pad.drag-locked,
 .rx-mini-pad.drag-locked {
   border-color: rgba(92, 160, 255, 0.88);
@@ -7395,10 +7439,10 @@ html[data-reflex-host="palette"] #root { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rkbd-command-tile {
+  .rkbd-cmd-grid, .rkbd-rows, .rkbd-cmd-tile, .rkbd-command-tile {
     transition: none !important;
   }
-  .rkbd-command-tile:active {
+  .rkbd-cmd-tile:active, .rkbd-command-tile:active {
     transform: none !important;
   }
 }
