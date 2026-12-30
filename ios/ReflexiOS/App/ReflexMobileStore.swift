@@ -50,18 +50,49 @@ public struct ReflexWidgetSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+public enum ReflexWidgetStorageStatus: Equatable, Sendable {
+    case available(suite: String)
+    case unavailable(suite: String, reason: String)
+
+    public var isAvailable: Bool {
+        if case .available = self { return true }
+        return false
+    }
+
+    public var diagnosticMessage: String {
+        switch self {
+        case .available(let suite):
+            return "App Group active (\(suite))"
+        case .unavailable(let suite, let reason):
+            return "Widget sync unavailable (\(suite)): \(reason)"
+        }
+    }
+}
+
 public enum ReflexWidgetSnapshotStore {
     public static let suiteName = "group.ai.reflex.mobile"
     public static let storageKey = "reflex.widget.snapshot.v1"
     public static let widgetKind = "ReflexWidget"
 
-    public static func defaults(suiteName: String = suiteName) -> UserDefaults {
-        UserDefaults(suiteName: suiteName) ?? .standard
+    /// Returns the shared App Group UserDefaults when provisioned, or `nil` if unavailable.
+    /// Never silently falls back to `.standard` (which is isolated from the Widget extension).
+    public static func appGroupDefaults(suiteName: String = suiteName) -> UserDefaults? {
+        UserDefaults(suiteName: suiteName)
+    }
+
+    public static func storageStatus(suiteName: String = suiteName) -> ReflexWidgetStorageStatus {
+        guard UserDefaults(suiteName: suiteName) != nil else {
+            return .unavailable(suite: suiteName, reason: "Shared App Group UserDefaults could not be opened")
+        }
+        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) == nil {
+            return .unavailable(suite: suiteName, reason: "App Group entitlement not provisioned in this build")
+        }
+        return .available(suite: suiteName)
     }
 
     @discardableResult
     public static func save(_ snapshot: ReflexWidgetSnapshot, defaults: UserDefaults? = nil) -> Bool {
-        let store = defaults ?? Self.defaults()
+        guard let store = defaults ?? Self.appGroupDefaults() else { return false }
         guard let data = try? JSONEncoder().encode(snapshot) else { return false }
         store.set(data, forKey: storageKey)
         #if canImport(WidgetKit)
@@ -71,13 +102,13 @@ public enum ReflexWidgetSnapshotStore {
     }
 
     public static func load(defaults: UserDefaults? = nil) -> ReflexWidgetSnapshot? {
-        let store = defaults ?? Self.defaults()
-        guard let data = store.data(forKey: storageKey) else { return nil }
+        guard let store = defaults ?? Self.appGroupDefaults(),
+              let data = store.data(forKey: storageKey) else { return nil }
         return try? JSONDecoder().decode(ReflexWidgetSnapshot.self, from: data)
     }
 
     public static func clear(defaults: UserDefaults? = nil) {
-        let store = defaults ?? Self.defaults()
+        guard let store = defaults ?? Self.appGroupDefaults() else { return }
         store.removeObject(forKey: storageKey)
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: widgetKind)
@@ -302,8 +333,15 @@ public final class ReflexMobileStore: ObservableObject {
     @Published public var desktopLaunchError: String? = nil
     @Published public var peekItem: ItemInfo? = nil
     @Published public var pendingDeepLink: ReflexDeepLink? = nil
+    @Published public var pendingDeepLinkExpiresAt: Date? = nil
+    @Published public var pendingDeepLinkAttempts: Int = 0
     @Published public var pendingDesktopOpenID: String? = nil
+    @Published public var hasLoadedDesktopInventory: Bool = false
+    @Published public var hasLoadedStateInventory: Bool = false
     @Published public var lockedDesktopIDs: Set<String> = []
+    @Published public var unlockRequestDesktopID: String? = nil
+    @Published public var unlockFocusToken: Int = 0
+    @Published public private(set) var widgetStorageStatus: ReflexWidgetStorageStatus = ReflexWidgetSnapshotStore.storageStatus()
     var askDraft = AskDraft()
     @Published public var showPairingSheet: Bool = false
 
@@ -514,6 +552,12 @@ public final class ReflexMobileStore: ObservableObject {
         UserDefaults.standard.set(serverName, forKey: "reflex.serverName")
         DeviceKeychain.save(token, account: "daemon-token")
         isDemoMode = false
+        hasLoadedDesktopInventory = false
+        hasLoadedStateInventory = false
+        lockedDesktopIDs = []
+        unlockRequestDesktopID = nil
+        clearPendingDeepLink()
+        ReflexNotificationManager.shared.updateOrigin(serverURLString: serverURLString)
         connectConfiguredServer()
     }
 
@@ -544,9 +588,11 @@ public final class ReflexMobileStore: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "reflex.serverURL")
         UserDefaults.standard.removeObject(forKey: "reflex.serverName")
         DeviceKeychain.delete(account: "daemon-token")
+        hasLoadedDesktopInventory = false
+        hasLoadedStateInventory = false
         lockedDesktopIDs = []
-        pendingDeepLink = nil
-        pendingDesktopOpenID = nil
+        unlockRequestDesktopID = nil
+        clearPendingDeepLink()
         ReflexWidgetSnapshotStore.clear()
         ReflexNotificationManager.shared.reset()
     }
@@ -671,8 +717,14 @@ public final class ReflexMobileStore: ObservableObject {
         defer { if !quiet { desktopsLoading = false } }
         if let list = await transport?.fetchDesktops() {
             desktops = list
+            hasLoadedDesktopInventory = true
             persistLiveWidgetSnapshot()
-            ReflexNotificationManager.shared.reconcile(state: state, desktops: desktops, isDemoMode: isDemoMode)
+            ReflexNotificationManager.shared.reconcile(
+                state: state,
+                desktops: desktops,
+                isDemoMode: isDemoMode,
+                serverURLString: serverURLString
+            )
         }
         if let client = makeDirectAPIClient(), let sRes = await client.desktopSettings(), sRes.ok {
             if let s = sRes.settings {
@@ -894,6 +946,7 @@ public final class ReflexMobileStore: ObservableObject {
     private func applyLiveState(_ next: StateInfo) async {
         connecting = false
         connected = true
+        hasLoadedStateInventory = true
         if !next.sameContent(as: state) {
             state = next
         }
@@ -903,26 +956,96 @@ public final class ReflexMobileStore: ObservableObject {
             peekItem = nil
         }
         persistLiveWidgetSnapshot()
-        ReflexNotificationManager.shared.reconcile(state: state, desktops: desktops, isDemoMode: isDemoMode)
+        ReflexNotificationManager.shared.reconcile(
+            state: state,
+            desktops: desktops,
+            isDemoMode: isDemoMode,
+            serverURLString: serverURLString
+        )
     }
 
     public func persistLiveWidgetSnapshot() {
         guard !isDemoMode, !needsPairing else { return }
+        widgetStorageStatus = ReflexWidgetSnapshotStore.storageStatus()
         let snapshot = ReflexWidgetSnapshotStore.buildSnapshot(
             desktops: desktops,
             agents: state.railAgents,
             lockedDesktopIDs: lockedDesktopIDs
         )
-        ReflexWidgetSnapshotStore.save(snapshot)
+        if !ReflexWidgetSnapshotStore.save(snapshot) {
+            widgetStorageStatus = .unavailable(
+                suite: ReflexWidgetSnapshotStore.suiteName,
+                reason: "Failed to persist snapshot to shared App Group container"
+            )
+        }
     }
 
     public func updateDesktopLockState(desktopID: String, locked: Bool) {
+        guard !desktopID.isEmpty else { return }
         if locked {
             lockedDesktopIDs.insert(desktopID)
         } else {
             lockedDesktopIDs.remove(desktopID)
+            if unlockRequestDesktopID == desktopID {
+                unlockRequestDesktopID = nil
+            }
         }
         persistLiveWidgetSnapshot()
+    }
+
+    public func requestDesktopUnlock(desktopID: String) {
+        let trimmed = desktopID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isDemoMode, !needsPairing else { return }
+        lockedDesktopIDs.insert(trimmed)
+        persistLiveWidgetSnapshot()
+        unlockRequestDesktopID = trimmed
+    }
+
+    public func handOffManualPasswordUnlock(desktopID: String) {
+        if unlockRequestDesktopID == desktopID {
+            unlockRequestDesktopID = nil
+        }
+        unlockFocusToken += 1
+        statusMessage = "Enter your macOS password on the remote login screen."
+    }
+
+    public static let deepLinkTTLSeconds: TimeInterval = 15
+    public static let deepLinkMaxInventoryAttempts: Int = 2
+
+    public func clearPendingDeepLink() {
+        pendingDeepLink = nil
+        pendingDeepLinkExpiresAt = nil
+        pendingDeepLinkAttempts = 0
+        pendingDesktopOpenID = nil
+    }
+
+    @discardableResult
+    public func expirePendingDeepLinkIfNeeded(now: Date = Date()) -> Bool {
+        guard pendingDeepLink != nil else { return false }
+        if let expiresAt = pendingDeepLinkExpiresAt, now >= expiresAt {
+            clearPendingDeepLink()
+            return true
+        }
+        if pendingDeepLinkAttempts >= Self.deepLinkMaxInventoryAttempts {
+            clearPendingDeepLink()
+            return true
+        }
+        return false
+    }
+
+    public func noteDeepLinkInventoryCheck(resolved: Bool, now: Date = Date()) {
+        if resolved {
+            pendingDeepLink = nil
+            pendingDeepLinkExpiresAt = nil
+            pendingDeepLinkAttempts = 0
+            return
+        }
+        pendingDeepLinkAttempts += 1
+        _ = expirePendingDeepLinkIfNeeded(now: now)
+    }
+
+    public func matchedDesktop(for rawID: String) -> DesktopInfo? {
+        desktops.first(where: { $0.id == rawID || $0.name == rawID })
     }
 
     @discardableResult
@@ -932,21 +1055,31 @@ public final class ReflexMobileStore: ObservableObject {
         return true
     }
 
-    public func handleDeepLink(_ link: ReflexDeepLink) {
-        pendingDeepLink = link
+    public func handleDeepLink(_ link: ReflexDeepLink, now: Date = Date()) {
         switch link {
+        case .pair:
+            clearPendingDeepLink()
+            if !needsPairing {
+                showPairingSheet = true
+            }
+        case .desktops:
+            clearPendingDeepLink()
+            selectedTab = .desktops
         case .approval(_, let pane, let machine, _):
             if let pane, !pane.isEmpty {
+                pendingDeepLink = link
+                pendingDeepLinkExpiresAt = now.addingTimeInterval(Self.deepLinkTTLSeconds)
+                pendingDeepLinkAttempts = 0
                 selectedTab = .agents
                 selectedAgentPane = pane
             } else if let machine, !machine.isEmpty {
-                openDesktopDeepLink(id: machine)
+                openDesktopDeepLink(id: machine, link: link, now: now)
             } else {
+                clearPendingDeepLink()
                 selectedTab = .agents
-                pendingDeepLink = nil
             }
         case .desktop(let id):
-            openDesktopDeepLink(id: id)
+            openDesktopDeepLink(id: id, link: link, now: now)
         }
     }
 
@@ -958,23 +1091,42 @@ public final class ReflexMobileStore: ObservableObject {
         switch pendingDeepLink {
         case .desktop(let target) where target == id || (matchedName != nil && target == matchedName):
             pendingDeepLink = nil
+            pendingDeepLinkExpiresAt = nil
+            pendingDeepLinkAttempts = 0
         case .approval(_, _, let machine, _) where machine == id || (matchedName != nil && machine == matchedName):
             pendingDeepLink = nil
+            pendingDeepLinkExpiresAt = nil
+            pendingDeepLinkAttempts = 0
         default:
             break
         }
     }
 
-    private func openDesktopDeepLink(id: String) {
-        selectedTab = .desktops
-        let matched = desktops.first(where: { $0.id == id || $0.name == id })
-        let resolvedID = matched?.id ?? id
-        pendingDesktopOpenID = resolvedID
-        if isDemoMode, let desktop = matched {
-            launchDesktop(desktop, readOnly: false)
-            pendingDesktopOpenID = nil
-            pendingDeepLink = nil
+    private func openDesktopDeepLink(id: String, link: ReflexDeepLink, now: Date) {
+        if let matched = matchedDesktop(for: id) {
+            selectedTab = .desktops
+            pendingDeepLink = link
+            pendingDeepLinkExpiresAt = now.addingTimeInterval(Self.deepLinkTTLSeconds)
+            pendingDeepLinkAttempts = 0
+            pendingDesktopOpenID = matched.id
+            if isDemoMode {
+                launchDesktop(matched, readOnly: false)
+                clearPendingDeepLink()
+            }
+            return
         }
+        if isDemoMode || hasLoadedDesktopInventory {
+            // Inventory is already loaded and does not contain this desktop ID — reject cleanly
+            // instead of hijacking tabs or dispatching an unvalidated desktop ID.
+            clearPendingDeepLink()
+            statusMessage = "Desktop '\(id)' is not available on this paired Mac."
+            return
+        }
+        // Cold launch before first desktop inventory load: wait for inventory with a bounded TTL.
+        pendingDeepLink = link
+        pendingDeepLinkExpiresAt = now.addingTimeInterval(Self.deepLinkTTLSeconds)
+        pendingDeepLinkAttempts = 0
+        pendingDesktopOpenID = nil
     }
 
     // MARK: - Actions (Work in BOTH Live Mode & Demo Mode)

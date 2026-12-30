@@ -56,8 +56,14 @@ targets:
       - path: ReflexiOS
         excludes:
           - "**/*.md"
+          - "**/*.entitlements"
           - "Resources/Info.plist"
           - "Generated/**"
+    entitlements:
+      path: ReflexiOS/ReflexiOS.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.ai.reflex.mobile
     postBuildScripts:
       - name: Bundle React Native
         basedOnDependencyAnalysis: false
@@ -134,7 +140,13 @@ targets:
       - path: ReflexWidget
         excludes:
           - "**/*.md"
+          - "**/*.entitlements"
           - "Info.plist"
+    entitlements:
+      path: ReflexWidget/ReflexWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.ai.reflex.mobile
     info:
       path: ReflexWidget/Info.plist
       properties:

@@ -196,6 +196,19 @@ extension ItemInfo: Identifiable {
         guard let seen else { return immediate }
         return !seen.contains(id) && (immediate || now.timeIntervalSince(lastAsked ?? .distantPast) > 10)
     }
+
+    /// True ONLY when the daemon explicitly provided distinct approve/deny option keys
+    /// matching real options on this item AND a non-empty approvalNonce.
+    public var hasExplicitBinaryApproval: Bool {
+        guard let nonce = approvalNonce?.trimmingCharacters(in: .whitespacesAndNewlines), !nonce.isEmpty,
+              let approve = approveKey?.trimmingCharacters(in: .whitespacesAndNewlines), !approve.isEmpty,
+              let deny = denyKey?.trimmingCharacters(in: .whitespacesAndNewlines), !deny.isEmpty,
+              approve != deny else {
+            return false
+        }
+        let optionKeys = Set(options.map(\.key))
+        return optionKeys.contains(approve) && optionKeys.contains(deny)
+    }
 }
 
 extension PendingInfo: Identifiable {}
@@ -386,6 +399,114 @@ public struct PairingResponse: Decodable, Sendable {
     public init(ok: Bool, token: String? = nil, error: String? = nil) {
         self.ok = ok
         self.token = token
+        self.error = error
+    }
+}
+
+public struct AnswerRequestPayload: Codable, Equatable, Sendable {
+    public var item: Int
+    public var key: String
+    public var pane: String?
+    public var approvalNonce: String?
+    public var intent: String?
+    public var approveIntent: Bool?
+    public var denyIntent: Bool?
+    public var source: String?
+    public var authenticated: Bool?
+    public var expiresAtMs: Int?
+
+    public init(
+        item: Int,
+        key: String,
+        pane: String? = nil,
+        approvalNonce: String? = nil,
+        intent: String? = nil,
+        approveIntent: Bool? = nil,
+        denyIntent: Bool? = nil,
+        source: String? = nil,
+        authenticated: Bool? = nil,
+        expiresAtMs: Int? = nil
+    ) {
+        self.item = item
+        self.key = key
+        self.pane = pane
+        self.approvalNonce = approvalNonce
+        self.intent = intent
+        self.approveIntent = approveIntent
+        self.denyIntent = denyIntent
+        self.source = source
+        self.authenticated = authenticated
+        self.expiresAtMs = expiresAtMs
+    }
+}
+
+public struct AnswerActionResult: Equatable, Sendable {
+    public var ok: Bool
+    public var dispatchId: Int?
+    public var queued: Bool
+    public var statusCode: Int
+    public var error: String?
+
+    public init(
+        ok: Bool,
+        dispatchId: Int? = nil,
+        queued: Bool = false,
+        statusCode: Int = 200,
+        error: String? = nil
+    ) {
+        self.ok = ok
+        self.dispatchId = dispatchId
+        self.queued = queued
+        self.statusCode = statusCode
+        self.error = error
+    }
+}
+
+public struct DesktopControlRequestPayload: Codable, Equatable, Sendable {
+    public var machine: String
+    public var id: String
+    public var action: String
+    public var requestId: String?
+    public var source: String?
+    public var authenticated: Bool?
+    public var intent: String?
+    public var approveIntent: Bool?
+    public var denyIntent: Bool?
+    public var expiresAtMs: Int?
+
+    public init(
+        machine: String,
+        id: String,
+        action: String,
+        requestId: String? = nil,
+        source: String? = nil,
+        authenticated: Bool? = nil,
+        intent: String? = nil,
+        approveIntent: Bool? = nil,
+        denyIntent: Bool? = nil,
+        expiresAtMs: Int? = nil
+    ) {
+        self.machine = machine
+        self.id = id
+        self.action = action
+        self.requestId = requestId
+        self.source = source
+        self.authenticated = authenticated
+        self.intent = intent
+        self.approveIntent = approveIntent
+        self.denyIntent = denyIntent
+        self.expiresAtMs = expiresAtMs
+    }
+}
+
+public struct DesktopControlActionResult: Equatable, Sendable {
+    public var ok: Bool
+    public var statusCode: Int
+    public var error: String?
+
+    public init(ok: Bool, statusCode: Int = 200, error: String? = nil) {
+        self.ok = ok
+        self.statusCode = statusCode
         self.error = error
     }
 }

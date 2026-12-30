@@ -1800,7 +1800,7 @@ private struct PhonePane: View {
                 Toggle(isOn: $s.watchMacPermissions) {
                     RowLabel(
                         "Watch macOS permission dialogs",
-                        "Opt-in view-only notice in Feed linking to reflex://desktop/this-mac when macOS displays a system permission prompt while streaming or running agents."
+                        "Opt-in owner-only, view-only notice in Feed linking to reflex://desktop/this-mac when macOS displays a system permission prompt while a desktop stream or remote viewer is active."
                     )
                 }
             }

@@ -211,6 +211,27 @@ public struct MainShellView: View {
         .sheet(isPresented: $store.showPairingSheet) {
             PairingScreen(store: store, canCancel: true)
         }
+        .sheet(isPresented: Binding(
+            get: { !store.isDemoMode && store.unlockRequestDesktopID != nil },
+            set: { presented in
+                if !presented { store.unlockRequestDesktopID = nil }
+            }
+        )) {
+            if let desktopID = store.unlockRequestDesktopID {
+                LiveDesktopUnlockSheet(
+                    desktopID: desktopID,
+                    desktopName: store.desktops.first(where: { $0.id == desktopID })?.name ?? desktopID,
+                    remote: remote,
+                    onManualPasswordEntry: {
+                        store.handOffManualPasswordUnlock(desktopID: desktopID)
+                    },
+                    onCancel: {
+                        store.unlockRequestDesktopID = nil
+                    }
+                )
+                .presentationDetents([.height(340), .medium])
+            }
+        }
         .sheet(isPresented: $showRemoteSettingsSheet) { settings }
         .sheet(isPresented: $showingNew) {
             if store.isDemoMode {
@@ -246,8 +267,16 @@ public struct MainShellView: View {
     }
 
     private func replayPendingDeepLink() {
-        guard !store.needsPairing, let link = store.pendingDeepLink else { return }
+        guard !store.needsPairing else { return }
+        if store.expirePendingDeepLinkIfNeeded() { return }
+        guard let link = store.pendingDeepLink else { return }
         switch link {
+        case .pair:
+            store.clearPendingDeepLink()
+            store.showPairingSheet = true
+        case .desktops:
+            store.clearPendingDeepLink()
+            store.selectedTab = .desktops
         case .approval(_, let pane, let machine, _):
             if let pane, !pane.isEmpty {
                 store.selectedTab = .agents
@@ -255,13 +284,15 @@ public struct MainShellView: View {
                 if let agent = store.state.railAgents.first(where: { $0.pane == pane })
                     ?? store.state.agents.first(where: { $0.pane == pane }) {
                     selectAgent(agent)
-                    store.pendingDeepLink = nil
+                    store.noteDeepLinkInventoryCheck(resolved: true)
+                } else if store.hasLoadedStateInventory {
+                    store.noteDeepLinkInventoryCheck(resolved: false)
                 }
             } else if let machine, !machine.isEmpty {
                 replayDesktopDeepLink(id: machine)
             } else {
                 store.selectedTab = .agents
-                store.pendingDeepLink = nil
+                store.clearPendingDeepLink()
             }
         case .desktop(let id):
             replayDesktopDeepLink(id: id)
@@ -269,20 +300,26 @@ public struct MainShellView: View {
     }
 
     private func replayDesktopDeepLink(id: String) {
-        store.selectedTab = .desktops
-        let matched = store.desktops.first(where: { $0.id == id || $0.name == id })
-        if store.isDemoMode {
-            if let desktop = matched {
-                remote.desktop = desktop
-                store.launchDesktop(desktop, readOnly: false)
-                store.pendingDesktopOpenID = nil
-                store.pendingDeepLink = nil
+        if let matched = store.matchedDesktop(for: id) {
+            store.selectedTab = .desktops
+            if store.isDemoMode {
+                remote.desktop = matched
+                store.launchDesktop(matched, readOnly: false)
+                store.clearPendingDeepLink()
+                return
+            }
+            if store.pendingDesktopOpenID != matched.id {
+                store.pendingDesktopOpenID = matched.id
             }
             return
         }
-        let resolvedID = matched?.id ?? id
-        if store.pendingDesktopOpenID != resolvedID {
-            store.pendingDesktopOpenID = resolvedID
+        guard store.isDemoMode || store.hasLoadedDesktopInventory else {
+            // Inventory not loaded yet: wait for first inventory load (bounded by TTL).
+            return
+        }
+        store.noteDeepLinkInventoryCheck(resolved: false)
+        if store.pendingDeepLink == nil {
+            store.statusMessage = "Desktop '\(id)' is not available on this paired Mac."
         }
     }
 
@@ -494,6 +531,7 @@ public struct MainShellView: View {
                 PairedWebScreen(route: .desktops, store: store, keyDeck: keyDeck,
                                 postureEngine: postureEngine,
                                 pendingDesktopOpenID: store.pendingDesktopOpenID,
+                                unlockFocusToken: store.unlockFocusToken,
                                 onExit: { store.selectedTab = .agents },
                                 onPresentation: { if store.selectedTab == .desktops { desktopPresentation = $0 } },
                                 onConsumeDesktopOpen: { store.consumePendingDesktopOpen(id: $0) },
@@ -501,6 +539,13 @@ public struct MainShellView: View {
                                 onDesktopLockState: { id, locked in
                                     store.updateDesktopLockState(desktopID: id, locked: locked)
                                     if remote.desktop.id == id { remote.reportHostLockState(locked) }
+                                },
+                                onDesktopUnlockRequest: { id in
+                                    if let desktop = store.desktops.first(where: { $0.id == id }) {
+                                        remote.desktop = desktop
+                                    }
+                                    remote.reportHostLockState(true)
+                                    store.requestDesktopUnlock(desktopID: id)
                                 })
             }
         case .profiles:
@@ -554,5 +599,93 @@ public struct MainShellView: View {
             remote.desktop = first
             store.launchDesktop(first)
         }
+    }
+}
+
+/// Live-mode unlock confirmation sheet presented when a paired desktop stream emits `unlock-request`.
+/// Runs local Face ID / Touch ID (`LAContext`) verification before handing focus back to the stream
+/// for manual macOS password entry — never pretends Face ID unlocked macOS.
+private struct LiveDesktopUnlockSheet: View {
+    let desktopID: String
+    let desktopName: String
+    @ObservedObject var remote: RemoteDesktopState
+    let onManualPasswordEntry: () -> Void
+    let onCancel: () -> Void
+
+    @State private var verifying = false
+    @State private var statusText: String? = nil
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(Tone.working)
+
+            Text("\(desktopName) is locked")
+                .font(.system(size: 18, weight: .semibold))
+
+            Text("Verify with Face ID or Touch ID on this device, then enter your macOS password on the remote login screen. Face ID does not unlock macOS remotely.")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 8)
+
+            if let msg = statusText ?? remote.biometricUnlockError, !msg.isEmpty {
+                Text(msg)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Tone.blocked)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 8)
+            }
+
+            Button {
+                verifying = true
+                statusText = nil
+                remote.authenticateBiometricUnlockResult { outcome in
+                    verifying = false
+                    switch outcome {
+                    case .requiresPasswordEntry, .awaitingHostConfirmation:
+                        onManualPasswordEntry()
+                    case .unavailable(let reason), .failed(let reason):
+                        statusText = reason
+                    case .unlockedDemo:
+                        onCancel()
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if verifying {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: "faceid")
+                    }
+                    Text("Verify with Face ID & Type Password")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(Tone.keyPressedGlow, in: Capsule())
+            }
+            .buttonStyle(Pressable())
+            .disabled(verifying)
+
+            Button {
+                onManualPasswordEntry()
+            } label: {
+                Text("Type Password on Mac")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
+            }
+            .buttonStyle(Pressable())
+
+            Button("Cancel", role: .cancel, action: onCancel)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+        .padding(22)
     }
 }

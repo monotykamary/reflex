@@ -104,6 +104,30 @@ public struct ReflexAPIClient: Sendable {
 
     private struct Health: Decodable { var ok: Bool }
     private struct OkReply: Decodable { var ok: Bool }
+    private struct AnswerWireReply: Decodable {
+        var ok: Bool?
+        var id: Int?
+        var queued: Bool?
+        var error: String?
+    }
+    private struct ControlWireReply: Decodable {
+        var ok: Bool?
+        var error: String?
+    }
+
+    public func encodedRequest<T: Encodable>(_ path: String, payload: T, timeout: TimeInterval = 90) -> URLRequest {
+        var r = URLRequest(url: URL(string: path, relativeTo: base)!)
+        if !token.isEmpty {
+            r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        r.timeoutInterval = timeout
+        r.httpMethod = "POST"
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        r.httpBody = try? encoder.encode(payload)
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return r
+    }
 
     /// reflexd is up and answering.
     public func healthy() async -> Bool {
@@ -151,11 +175,91 @@ public struct ReflexAPIClient: Sendable {
         return try await post("/api/spawn", ["cwd": cwd, "kind": k, "profile": profile, "text": text], as: PendingInfo.self)
     }
 
+    public func answerRequest(
+        id: Int,
+        key: String,
+        approvalNonce: String? = nil,
+        pane: String = "",
+        intent: String? = nil,
+        source: String? = nil,
+        authenticated: Bool? = nil,
+        expiresAtMs: Int? = nil
+    ) -> URLRequest {
+        let normalizedIntent = intent?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let approveIntent: Bool? = normalizedIntent.map { $0 == "approve" }
+        let denyIntent: Bool? = normalizedIntent.map { $0 == "deny" }
+        let trimmedNonce = approvalNonce?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSource = source?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = AnswerRequestPayload(
+            item: id,
+            key: key,
+            pane: pane.isEmpty ? nil : pane,
+            approvalNonce: (trimmedNonce?.isEmpty == false) ? trimmedNonce : nil,
+            intent: (normalizedIntent?.isEmpty == false) ? normalizedIntent : nil,
+            approveIntent: approveIntent,
+            denyIntent: denyIntent,
+            source: (trimmedSource?.isEmpty == false) ? trimmedSource : nil,
+            authenticated: authenticated,
+            expiresAtMs: expiresAtMs
+        )
+        return encodedRequest("/api/answer", payload: payload)
+    }
+
+    @discardableResult
+    public func answer(
+        id: Int,
+        key: String,
+        approvalNonce: String? = nil,
+        pane: String = "",
+        intent: String? = nil,
+        source: String? = nil,
+        authenticated: Bool? = nil,
+        expiresAtMs: Int? = nil
+    ) async -> AnswerActionResult {
+        let req = answerRequest(
+            id: id,
+            key: key,
+            approvalNonce: approvalNonce,
+            pane: pane,
+            intent: intent,
+            source: source,
+            authenticated: authenticated,
+            expiresAtMs: expiresAtMs
+        )
+        do {
+            let (data, resp) = try await session.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let reply = try? JSONDecoder().decode(AnswerWireReply.self, from: data)
+            if (200..<300).contains(status), (reply?.ok ?? false) {
+                return AnswerActionResult(
+                    ok: true,
+                    dispatchId: reply?.id,
+                    queued: reply?.queued ?? true,
+                    statusCode: status,
+                    error: nil
+                )
+            }
+            let rawError = reply?.error?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let message: String
+            if let rawError, !rawError.isEmpty {
+                message = rawError
+            } else {
+                switch status {
+                case 409: message = "Approval request is stale or already resolved (409)."
+                case 423: message = "Approval is locked or requires authentication (423)."
+                case 401, 403: message = "Mac rejected authentication (\(status))."
+                default: message = status > 0 ? "Mac rejected request (HTTP \(status))." : "Mac did not confirm request."
+                }
+            }
+            return AnswerActionResult(ok: false, dispatchId: nil, queued: false, statusCode: status, error: message)
+        } catch {
+            return AnswerActionResult(ok: false, dispatchId: nil, queued: false, statusCode: 0, error: error.localizedDescription)
+        }
+    }
+
     @discardableResult
     public func answer(item: Int, pane: String = "", key: String) async -> Bool {
-        var body: [String: Any] = ["item": item, "key": key]
-        if !pane.isEmpty { body["pane"] = pane }
-        return (try? await post("/api/answer", body, as: OkReply.self))?.ok ?? false
+        await answer(id: item, key: key, pane: pane).ok
     }
 
     @discardableResult
@@ -332,9 +436,92 @@ public struct ReflexAPIClient: Sendable {
         await post("/api/gate/veto", ["pane": pane])
     }
 
+    public func desktopControlRequest(
+        machine: String,
+        action: String,
+        requestId: String,
+        source: String? = nil,
+        authenticated: Bool? = nil,
+        expiresAtMs: Int? = nil
+    ) -> URLRequest {
+        let normalizedAction = action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let intent: String?
+        let approveIntent: Bool?
+        let denyIntent: Bool?
+        switch normalizedAction {
+        case "approve":
+            intent = "approve"
+            approveIntent = true
+            denyIntent = false
+        case "deny":
+            intent = "deny"
+            approveIntent = false
+            denyIntent = true
+        default:
+            intent = nil
+            approveIntent = nil
+            denyIntent = nil
+        }
+        let trimmedSource = source?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = DesktopControlRequestPayload(
+            machine: machine,
+            id: requestId,
+            action: normalizedAction,
+            requestId: requestId.isEmpty ? nil : requestId,
+            source: (trimmedSource?.isEmpty == false) ? trimmedSource : nil,
+            authenticated: authenticated,
+            intent: intent,
+            approveIntent: approveIntent,
+            denyIntent: denyIntent,
+            expiresAtMs: expiresAtMs
+        )
+        return encodedRequest("/api/desktops/control", payload: payload)
+    }
+
+    @discardableResult
+    public func desktopControl(
+        machine: String,
+        action: String,
+        requestId: String,
+        source: String? = nil,
+        authenticated: Bool? = nil,
+        expiresAtMs: Int? = nil
+    ) async -> DesktopControlActionResult {
+        let req = desktopControlRequest(
+            machine: machine,
+            action: action,
+            requestId: requestId,
+            source: source,
+            authenticated: authenticated,
+            expiresAtMs: expiresAtMs
+        )
+        do {
+            let (data, resp) = try await session.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let reply = try? JSONDecoder().decode(ControlWireReply.self, from: data)
+            if (200..<300).contains(status), (reply?.ok ?? false) {
+                return DesktopControlActionResult(ok: true, statusCode: status, error: nil)
+            }
+            let rawError = reply?.error?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let message: String
+            if let rawError, !rawError.isEmpty {
+                message = rawError
+            } else {
+                switch status {
+                case 409: message = "Desktop control request is stale or already resolved (409)."
+                case 423: message = "Desktop control is locked or requires authentication (423)."
+                case 401, 403: message = "Mac rejected authentication (\(status))."
+                default: message = status > 0 ? "Mac rejected desktop control (HTTP \(status))." : "Mac did not confirm desktop control."
+                }
+            }
+            return DesktopControlActionResult(ok: false, statusCode: status, error: message)
+        } catch {
+            return DesktopControlActionResult(ok: false, statusCode: 0, error: error.localizedDescription)
+        }
+    }
+
     public func desktopControl(_ machine: String, id: String, action: String) async -> Bool {
-        let body = ["machine": machine, "id": id, "action": action]
-        return (try? await post("/api/desktops/control", body, as: OkReply.self))?.ok ?? false
+        await desktopControl(machine: machine, action: action, requestId: id).ok
     }
 
     public func desktopSettings() async -> VoxlSettingsResponse? {

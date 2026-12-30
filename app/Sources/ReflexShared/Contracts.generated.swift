@@ -152,6 +152,10 @@ public struct ItemInfo: Codable, Hashable, Sendable {
     public var body: String
     public var options: [OptionInfo]
     public var at: Int
+    public var approvalNonce: String?
+    public var approveKey: String?
+    public var denyKey: String?
+    public var expiresAtMs: Int?
 
     public init(
         id: Int,
@@ -161,7 +165,11 @@ public struct ItemInfo: Codable, Hashable, Sendable {
         title: String,
         body: String,
         options: [OptionInfo],
-        at: Int
+        at: Int,
+        approvalNonce: String? = nil,
+        approveKey: String? = nil,
+        denyKey: String? = nil,
+        expiresAtMs: Int? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -171,6 +179,10 @@ public struct ItemInfo: Codable, Hashable, Sendable {
         self.body = body
         self.options = options
         self.at = at
+        self.approvalNonce = approvalNonce
+        self.approveKey = approveKey
+        self.denyKey = denyKey
+        self.expiresAtMs = expiresAtMs
     }
 }
 

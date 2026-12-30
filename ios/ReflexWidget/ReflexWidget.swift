@@ -5,13 +5,16 @@ import WidgetKit
 
 // Real Quick-Connect WidgetKit Extension for ReflexiOS (Meniscus × Nimvo 1.14).
 // Reads live persisted machine state from the shared App Group (`group.ai.reflex.mobile`)
-// with safe fallback to `.standard`. Contains ZERO fake machines in live timelines and
+// and surfaces a clear diagnostic if the App Group is unavailable (never silently falling
+// back to isolated `.standard` defaults). Contains ZERO fake machines in live timelines and
 // intentionally exposes NO Sleep/Shutdown buttons on the Home Screen.
 
 public enum ReflexWidgetConstants {
     public static let appGroupSuite = "group.ai.reflex.mobile"
     public static let snapshotKey = "reflex.widget.snapshot.v1"
     public static let widgetKind = "ReflexWidget"
+    public static let emptyStateURL = URL(string: "reflex://pair")!
+    public static let desktopsListURL = URL(string: "reflex://desktops")!
 }
 
 public struct ReflexWidgetMachinePayload: Codable, Equatable, Identifiable, Sendable {
@@ -45,8 +48,14 @@ public struct ReflexWidgetMachinePayload: Codable, Equatable, Identifiable, Send
     }
 
     public var desktopDeepLinkURL: URL {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        return URL(string: "reflex://desktop/\(encoded)") ?? URL(string: "reflex://desktop/this-mac")!
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              !encoded.contains("/"),
+              let url = URL(string: "reflex://desktop/\(encoded)") else {
+            return ReflexWidgetConstants.desktopsListURL
+        }
+        return url
     }
 }
 
@@ -59,13 +68,17 @@ public struct ReflexWidgetSnapshotPayload: Codable, Equatable, Sendable {
         self.updatedAt = updatedAt
     }
 
-    public static func loadLive() -> ReflexWidgetSnapshotPayload {
-        let defaults = UserDefaults(suiteName: ReflexWidgetConstants.appGroupSuite) ?? .standard
-        guard let data = defaults.data(forKey: ReflexWidgetConstants.snapshotKey),
+    public static func loadLive(defaults: UserDefaults? = nil) -> ReflexWidgetSnapshotPayload {
+        guard let shared = defaults ?? UserDefaults(suiteName: ReflexWidgetConstants.appGroupSuite),
+              let data = shared.data(forKey: ReflexWidgetConstants.snapshotKey),
               let decoded = try? JSONDecoder().decode(ReflexWidgetSnapshotPayload.self, from: data) else {
             return ReflexWidgetSnapshotPayload(machines: [], updatedAt: .distantPast)
         }
         return decoded
+    }
+
+    public static var isAppGroupAvailable: Bool {
+        UserDefaults(suiteName: ReflexWidgetConstants.appGroupSuite) != nil
     }
 }
 
@@ -264,23 +277,26 @@ public struct ReflexWidgetEntryView: View {
     }
 
     private var emptyStateView: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let groupAvailable = ReflexWidgetSnapshotPayload.isAppGroupAvailable
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Image(systemName: "desktopcomputer")
+                Image(systemName: groupAvailable ? "desktopcomputer" : "exclamationmark.triangle.fill")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(WidgetTone.working)
+                    .foregroundStyle(groupAvailable ? WidgetTone.working : WidgetTone.blocked)
                 Spacer()
             }
             Spacer(minLength: 2)
-            Text("No Paired Macs")
+            Text(groupAvailable ? "No Paired Macs" : "Widget Sync Unavailable")
                 .font(.system(size: 14, weight: .semibold))
-            Text("Open Reflex to connect your Mac for quick stream launch.")
+            Text(groupAvailable
+                 ? "Open Reflex to pair your Mac for quick stream launch."
+                 : "App Group \(ReflexWidgetConstants.appGroupSuite) is not provisioned in this build.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
         }
         .padding(2)
-        .widgetURL(URL(string: "reflex://desktop/this-mac"))
+        .widgetURL(ReflexWidgetConstants.emptyStateURL)
     }
 
     private var placeholderView: some View {

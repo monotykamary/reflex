@@ -138,6 +138,10 @@ public struct SettingsScreen: View {
             connection.append(Row(payload: ["id": "core", "title": "Rust UniFFI", "kind": "info",
                 "detail": "\(store.rustCoreReport.coreVersion) · \(store.rustCoreReport.tokenVersion)"]) { _ in })
         }
+        if !store.widgetStorageStatus.isAvailable {
+            connection.append(Row(payload: ["id": "widget-group", "title": "Widget Sync", "kind": "info",
+                "detail": store.widgetStorageStatus.diagnosticMessage]) { _ in })
+        }
         if store.isDemoMode {
             connection.append(button("exit", "Exit Offline Demo Mode") { store.connectConfiguredServer() })
         } else if !store.serverURLString.isEmpty {

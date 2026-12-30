@@ -1,37 +1,105 @@
+import CryptoKit
 import Foundation
 import ReflexShared
 import UserNotifications
 
-// Real actionable lock-screen notifications (`REFLEX_APPROVAL`), deep-link parser,
-// revision deduplication, and authenticated host-confirmed action execution.
+// Actionable lock-screen notifications (`REFLEX_APPROVAL` / `REFLEX_APPROVAL_SHOW_ME`),
+// strict deep-link parser, origin-scoped identifier management, revision deduplication,
+// in-flight/delivered tracking with retry on add failure, and authenticated daemon dispatch.
 //
 // Delivery model: Reflex schedules local `UNNotificationRequest`s while the app is
 // connected/active (via `/ws/state` and REST polling). There is no APNs push relay
-// server. Expiry is only enforced locally when an explicit server-provided `expiresAtMs`
-// is attached; otherwise the paired daemon authoritatively decides staleness on
-// `/api/answer` or `/api/desktops/control`.
+// server. Binary Approve/Deny buttons are attached ONLY when the daemon explicitly
+// supplies distinct `approveKey`, `denyKey`, and a non-empty `approvalNonce`.
 
 public enum ReflexNotificationIdentifiers {
     public static let approvalCategory = "REFLEX_APPROVAL"
+    public static let showMeOnlyCategory = "REFLEX_APPROVAL_SHOW_ME"
     public static let actionShowMe = "SHOW_ME"
     public static let actionDeny = "DENY"
     public static let actionApprove = "APPROVE"
+    public static let identifierPrefix = "reflex.approval."
+}
+
+public enum ReflexOriginScope {
+    public static func normalizedOrigin(for serverURLString: String) -> String {
+        let trimmed = serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(),
+              !host.isEmpty else {
+            return trimmed.lowercased()
+        }
+        let defaultPort = scheme == "https" ? 443 : (scheme == "http" ? 80 : nil)
+        let port = url.port ?? defaultPort
+        if let port {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+
+    /// Deterministic 16-hex-char scope identifier for a paired server origin.
+    public static func scope(for serverURLString: String) -> String {
+        let normalized = normalizedOrigin(for: serverURLString)
+        guard !normalized.isEmpty else { return "unpaired" }
+        let digest = SHA256.hash(data: Data(normalized.utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func sha256Hex(_ text: String) -> String {
+        let digest = SHA256.hash(data: Data(text.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 public enum ReflexDeepLink: Equatable, Sendable {
     case approval(id: String, pane: String?, machine: String?, mode: String?)
     case desktop(id: String)
+    case desktops
+    case pair
+
+    /// Safely decodes exactly one path segment once, rejecting empty, multi-segment,
+    /// invalid percent-encoding, or path-traversal (`..`, `/`, `\`, control chars) payloads.
+    public static func decodeSinglePathSegment(from url: URL) -> String? {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        let rawPath = components.percentEncodedPath
+        guard rawPath.hasPrefix("/") else { return nil }
+        let withoutLeadingSlash = String(rawPath.dropFirst())
+        guard !withoutLeadingSlash.isEmpty else { return nil }
+        // Reject trailing slashes, empty segments, and multi-segment paths (e.g. /a/b or /a/).
+        guard !withoutLeadingSlash.contains("/") else { return nil }
+        guard let decoded = withoutLeadingSlash.removingPercentEncoding else { return nil }
+        let trimmed = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed == decoded else { return nil }
+        guard decoded != ".", decoded != ".." else { return nil }
+        if decoded.contains("/") || decoded.contains("\\") || decoded.contains("..") {
+            return nil
+        }
+        if decoded.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+            return nil
+        }
+        return decoded
+    }
 
     public static func parse(_ url: URL) -> ReflexDeepLink? {
         guard let scheme = url.scheme?.lowercased(), scheme == "reflex",
               let host = url.host?.lowercased() else { return nil }
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let rawPath = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let id = rawPath.removingPercentEncoding ?? rawPath
-        guard !id.isEmpty else { return nil }
 
         switch host {
+        case "pair":
+            let rawPath = components?.percentEncodedPath ?? ""
+            guard rawPath.isEmpty || rawPath == "/" else { return nil }
+            return .pair
+        case "desktops":
+            let rawPath = components?.percentEncodedPath ?? ""
+            guard rawPath.isEmpty || rawPath == "/" else { return nil }
+            return .desktops
         case "approval":
+            guard let id = decodeSinglePathSegment(from: url) else { return nil }
             let queryItems = components?.queryItems ?? []
             func query(_ name: String) -> String? {
                 let value = queryItems.first(where: { $0.name == name })?.value
@@ -44,6 +112,7 @@ public enum ReflexDeepLink: Equatable, Sendable {
                 mode: query("mode")
             )
         case "desktop":
+            guard let id = decodeSinglePathSegment(from: url) else { return nil }
             return .desktop(id: id)
         default:
             return nil
@@ -65,6 +134,10 @@ public enum ReflexDeepLink: Equatable, Sendable {
         case .desktop(let id):
             comps.host = "desktop"
             comps.path = "/" + id
+        case .desktops:
+            comps.host = "desktops"
+        case .pair:
+            comps.host = "pair"
         }
         return comps.url
     }
@@ -77,49 +150,64 @@ public enum ReflexApprovalSource: String, Codable, Equatable, Sendable {
 
 public struct ReflexApprovalNotificationPayload: Equatable, Sendable {
     public let source: ReflexApprovalSource
+    public let originScope: String
     public let requestId: String
     public let itemId: Int?
     public let pane: String
     public let machine: String
     public let title: String
     public let body: String
-    public let approveKey: String
-    public let denyKey: String
+    public let approvalNonce: String?
+    public let approveKey: String?
+    public let denyKey: String?
+    public let supportsBinaryActions: Bool
     public let revision: String
     public let expiresAtMs: Int?
 
     public init(
         source: ReflexApprovalSource,
+        originScope: String = "unpaired",
         requestId: String,
         itemId: Int?,
         pane: String,
         machine: String,
         title: String,
         body: String,
-        approveKey: String,
-        denyKey: String,
+        approvalNonce: String? = nil,
+        approveKey: String?,
+        denyKey: String?,
+        supportsBinaryActions: Bool,
         revision: String,
         expiresAtMs: Int?
     ) {
         self.source = source
+        self.originScope = originScope.isEmpty ? "unpaired" : originScope
         self.requestId = requestId
         self.itemId = itemId
         self.pane = pane
         self.machine = machine
         self.title = title
         self.body = body
+        self.approvalNonce = approvalNonce
         self.approveKey = approveKey
         self.denyKey = denyKey
+        self.supportsBinaryActions = supportsBinaryActions
         self.revision = revision
         self.expiresAtMs = expiresAtMs
     }
 
+    public var categoryIdentifier: String {
+        supportsBinaryActions
+            ? ReflexNotificationIdentifiers.approvalCategory
+            : ReflexNotificationIdentifiers.showMeOnlyCategory
+    }
+
     public var deduplicationKey: String {
-        "\(source.rawValue):\(requestId)"
+        "\(originScope):\(source.rawValue):\(requestId)"
     }
 
     public var notificationIdentifier: String {
-        "reflex.approval.\(source.rawValue).\(requestId)"
+        "\(ReflexNotificationIdentifiers.identifierPrefix)\(originScope).\(source.rawValue).\(requestId)"
     }
 
     public var deepLink: ReflexDeepLink {
@@ -142,13 +230,16 @@ public struct ReflexApprovalNotificationPayload: Equatable, Sendable {
     public func userInfo() -> [AnyHashable: Any] {
         var info: [AnyHashable: Any] = [
             "source": source.rawValue,
+            "originScope": originScope,
             "requestId": requestId,
             "pane": pane,
             "machine": machine,
-            "approveKey": approveKey,
-            "denyKey": denyKey,
+            "supportsBinaryActions": supportsBinaryActions,
             "revision": revision,
         ]
+        if let approvalNonce, !approvalNonce.isEmpty { info["approvalNonce"] = approvalNonce }
+        if let approveKey, !approveKey.isEmpty { info["approveKey"] = approveKey }
+        if let denyKey, !denyKey.isEmpty { info["denyKey"] = denyKey }
         if let itemId { info["itemId"] = itemId }
         if let expiresAtMs { info["expiresAtMs"] = expiresAtMs }
         if let link = deepLink.url?.absoluteString { info["deepLink"] = link }
@@ -160,113 +251,161 @@ public struct ReflexApprovalNotificationPayload: Equatable, Sendable {
               let source = ReflexApprovalSource(rawValue: rawSource),
               let requestId = userInfo["requestId"] as? String,
               !requestId.isEmpty else { return nil }
+        let originScope = (userInfo["originScope"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "unpaired"
         let itemId = (userInfo["itemId"] as? Int)
             ?? (userInfo["itemId"] as? NSNumber)?.intValue
             ?? Int(requestId)
         let pane = userInfo["pane"] as? String ?? ""
         let machine = userInfo["machine"] as? String ?? ""
-        let approveKey = userInfo["approveKey"] as? String ?? "1"
-        let denyKey = userInfo["denyKey"] as? String ?? "n"
+        let approvalNonce = (userInfo["approvalNonce"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let approveKey = (userInfo["approveKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let denyKey = (userInfo["denyKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawBinary = (userInfo["supportsBinaryActions"] as? Bool)
+            ?? (userInfo["supportsBinaryActions"] as? NSNumber)?.boolValue
+            ?? false
+        let validatedBinary: Bool
+        switch source {
+        case .inbox:
+            validatedBinary = rawBinary
+                && !(approvalNonce ?? "").isEmpty
+                && !(approveKey ?? "").isEmpty
+                && !(denyKey ?? "").isEmpty
+                && approveKey != denyKey
+        case .desktopCUA:
+            validatedBinary = rawBinary && !requestId.isEmpty
+        }
         let revision = userInfo["revision"] as? String ?? ""
         let expiresAtMs = (userInfo["expiresAtMs"] as? Int)
             ?? (userInfo["expiresAtMs"] as? NSNumber)?.intValue
         return ReflexApprovalNotificationPayload(
             source: source,
+            originScope: originScope,
             requestId: requestId,
             itemId: source == .inbox ? itemId : nil,
             pane: pane,
             machine: machine,
             title: "",
             body: "",
-            approveKey: approveKey,
-            denyKey: denyKey,
+            approvalNonce: (approvalNonce?.isEmpty == false) ? approvalNonce : nil,
+            approveKey: (approveKey?.isEmpty == false) ? approveKey : nil,
+            denyKey: (denyKey?.isEmpty == false) ? denyKey : nil,
+            supportsBinaryActions: validatedBinary,
             revision: revision,
             expiresAtMs: expiresAtMs
         )
     }
 
     /// Maps an actionable inbox permission / blocking prompt into a notification payload.
-    /// Does not synthesize an artificial client-side TTL; only an explicit server-provided
-    /// `expiresAtMs` causes local pre-dispatch expiry rejection.
-    public static func from(item: ItemInfo, expiresAtMs: Int? = nil) -> ReflexApprovalNotificationPayload? {
+    /// ZERO substring option guessing: Approve/Deny buttons are enabled ONLY when the daemon
+    /// explicitly provides distinct `approveKey` and `denyKey` matching real options AND a
+    /// non-empty `approvalNonce`. Everything else gets a `Show Me`-only notification category.
+    public static func from(
+        item: ItemInfo,
+        originURLString: String = "",
+        expiresAtMs: Int? = nil
+    ) -> ReflexApprovalNotificationPayload? {
         guard item.isActionableAsk || item.isLivePrompt else { return nil }
+        let originScope = ReflexOriginScope.scope(for: originURLString)
         let machine = PaneAddress.machine(of: item.pane)
-        let (approveKey, denyKey) = resolveOptionKeys(item.options)
-        let optionSignature = item.options.map { "\($0.key)=\($0.label)" }.joined(separator: "|")
-        let revision = "\(item.at):\(item.title.count):\(item.body.count):\(optionSignature)"
+
+        let trimmedNonce = item.approvalNonce?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedApprove = item.approveKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedDeny = item.denyKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let binaryEligible = item.hasExplicitBinaryApproval
+
+        let effectiveNonce = (trimmedNonce?.isEmpty == false) ? trimmedNonce : nil
+        let effectiveApprove = binaryEligible ? trimmedApprove : nil
+        let effectiveDeny = binaryEligible ? trimmedDeny : nil
+
+        let optionSignature = item.options.map { "\($0.key)=\($0.label)" }.joined(separator: "\u{1F}")
+        let revisionInput = [
+            effectiveNonce ?? "",
+            String(item.at),
+            item.pane,
+            item.title,
+            item.body,
+            optionSignature,
+            effectiveApprove ?? "",
+            effectiveDeny ?? "",
+        ].joined(separator: "\u{1E}")
+        let revision = effectiveNonce.map { "nonce:\($0):\(ReflexOriginScope.sha256Hex(revisionInput).prefix(16))" }
+            ?? "sha256:\(ReflexOriginScope.sha256Hex(revisionInput).prefix(24))"
+
         let title = item.agent.isEmpty ? (item.title.isEmpty ? "Agent needs approval" : item.title) : "\(item.agent) needs input"
         let body = item.body.isEmpty ? item.title : item.body
         return ReflexApprovalNotificationPayload(
             source: .inbox,
+            originScope: originScope,
             requestId: String(item.id),
             itemId: item.id,
             pane: item.pane,
             machine: machine,
             title: title,
             body: body,
-            approveKey: approveKey,
-            denyKey: denyKey,
+            approvalNonce: effectiveNonce,
+            approveKey: effectiveApprove,
+            denyKey: effectiveDeny,
+            supportsBinaryActions: binaryEligible,
             revision: revision,
-            expiresAtMs: expiresAtMs
+            expiresAtMs: expiresAtMs ?? item.expiresAtMs
         )
     }
 
     /// Maps a pending CUA desktop control request into a notification payload.
-    /// Does not synthesize an artificial client-side TTL; staleness is checked by the daemon
-    /// unless an explicit server-provided `expiresAtMs` is present.
-    public static func from(desktop: DesktopInfo, expiresAtMs: Int? = nil) -> ReflexApprovalNotificationPayload? {
-        guard let cua = desktop.cua else { return nil }
+    /// Uses pending-only `"deny"` for lock-screen denial (NEVER `"stop"`), so a stale
+    /// denial can never kill an already-approved active desktop lease.
+    public static func from(
+        desktop: DesktopInfo,
+        originURLString: String = "",
+        expiresAtMs: Int? = nil
+    ) -> ReflexApprovalNotificationPayload? {
+        guard let cua = desktop.cua, !cua.id.isEmpty else { return nil }
         let state = cua.state.lowercased()
         guard state == "pending" || state == "asking" else { return nil }
-        let revision = "\(cua.id):\(state):\(cua.tool):\(cua.controller)"
+        let originScope = ReflexOriginScope.scope(for: originURLString)
+        let revisionInput = [cua.id, state, cua.tool, cua.controller, desktop.id].joined(separator: "\u{1E}")
+        let revision = "cua:\(cua.id):\(ReflexOriginScope.sha256Hex(revisionInput).prefix(16))"
         let toolText = cua.tool.isEmpty ? "desktop control" : cua.tool
         let title = "\(desktop.name): Approve agent control?"
         let body = "\(cua.controller.isEmpty ? "An agent" : cua.controller) requested \(toolText)."
         return ReflexApprovalNotificationPayload(
             source: .desktopCUA,
+            originScope: originScope,
             requestId: cua.id,
             itemId: nil,
             pane: "",
             machine: desktop.id,
             title: title,
             body: body,
+            approvalNonce: cua.id,
             approveKey: "approve",
-            denyKey: "stop",
+            denyKey: "deny",
+            supportsBinaryActions: true,
             revision: revision,
             expiresAtMs: expiresAtMs
         )
     }
-
-    public static func resolveOptionKeys(_ options: [OptionInfo]) -> (approve: String, deny: String) {
-        let approveKeywords = ["allow", "approve", "yes", "confirm", "continue", "run", "accept", "ok"]
-        let denyKeywords = ["deny", "reject", "no", "cancel", "stop", "block", "decline"]
-
-        let approveOption = options.first { opt in
-            let lower = opt.label.lowercased()
-            return approveKeywords.contains { lower.contains($0) }
-        } ?? options.first
-
-        let denyOption = options.first { opt in
-            let lower = opt.label.lowercased()
-            return denyKeywords.contains { lower.contains($0) }
-        } ?? (options.count >= 2 ? options.last : nil)
-
-        return (approveOption?.key ?? "1", denyOption?.key ?? "n")
-    }
 }
 
-/// Deduplicates local notifications by `(itemKey, revision)` so polls never re-alert
-/// the same prompt while genuine updates or new prompts alert immediately.
+/// Deduplicates delivered local notifications by `(deduplicationKey, revision)`.
+/// Supports separating pure checks (`needsNotification`) from confirmed delivery
+/// (`markDelivered`) so failed `UNUserNotificationCenter.add` calls are retried.
 public struct NotificationDeduplicator: Equatable, Sendable {
     public private(set) var seenRevisions: [String: String] = [:]
 
     public init() {}
 
-    public mutating func shouldNotify(key: String, revision: String) -> Bool {
-        if seenRevisions[key] == revision {
-            return false
-        }
+    public func needsNotification(key: String, revision: String) -> Bool {
+        seenRevisions[key] != revision
+    }
+
+    public mutating func markDelivered(key: String, revision: String) {
         seenRevisions[key] = revision
+    }
+
+    public mutating func shouldNotify(key: String, revision: String) -> Bool {
+        guard needsNotification(key: key, revision: revision) else { return false }
+        markDelivered(key: key, revision: revision)
         return true
     }
 
@@ -283,14 +422,33 @@ public struct NotificationDeduplicator: Equatable, Sendable {
 
 public enum ReflexApprovalActionResult: Equatable, Sendable {
     case openedDeepLink(ReflexDeepLink)
+    case dismissed
+    case queued(action: String, requestId: String, dispatchId: Int?)
     case confirmed(action: String, requestId: String)
     case expired(requestId: String)
     case failed(action: String, reason: String)
 }
 
 public protocol ReflexApprovalDaemonDispatching: Sendable {
-    func answerInbox(item: Int, pane: String, key: String) async -> Bool
-    func controlDesktop(machine: String, id: String, action: String) async -> Bool
+    func answerInbox(
+        item: Int,
+        pane: String,
+        key: String,
+        approvalNonce: String?,
+        intent: String,
+        source: String,
+        authenticated: Bool,
+        expiresAtMs: Int?
+    ) async -> AnswerActionResult
+
+    func controlDesktop(
+        machine: String,
+        requestId: String,
+        action: String,
+        source: String,
+        authenticated: Bool,
+        expiresAtMs: Int?
+    ) async -> DesktopControlActionResult
 }
 
 public struct LiveReflexApprovalDispatcher: ReflexApprovalDaemonDispatching {
@@ -302,18 +460,50 @@ public struct LiveReflexApprovalDispatcher: ReflexApprovalDaemonDispatching {
         self.token = token
     }
 
-    public func answerInbox(item: Int, pane: String, key: String) async -> Bool {
+    public func answerInbox(
+        item: Int,
+        pane: String,
+        key: String,
+        approvalNonce: String?,
+        intent: String,
+        source: String,
+        authenticated: Bool,
+        expiresAtMs: Int?
+    ) async -> AnswerActionResult {
         let client = ReflexAPIClient(base: baseURL, token: token)
-        return await client.answer(item: item, pane: pane, key: key)
+        return await client.answer(
+            id: item,
+            key: key,
+            approvalNonce: approvalNonce,
+            pane: pane,
+            intent: intent,
+            source: source,
+            authenticated: authenticated,
+            expiresAtMs: expiresAtMs
+        )
     }
 
-    public func controlDesktop(machine: String, id: String, action: String) async -> Bool {
+    public func controlDesktop(
+        machine: String,
+        requestId: String,
+        action: String,
+        source: String,
+        authenticated: Bool,
+        expiresAtMs: Int?
+    ) async -> DesktopControlActionResult {
         let client = ReflexAPIClient(base: baseURL, token: token)
-        return await client.desktopControl(machine, id: id, action: action)
+        return await client.desktopControl(
+            machine: machine,
+            action: action,
+            requestId: requestId,
+            source: source,
+            authenticated: authenticated,
+            expiresAtMs: expiresAtMs
+        )
     }
 }
 
-/// Pure, testable router for `SHOW_ME`, `DENY`, and `APPROVE` notification actions.
+/// Pure, testable router for `SHOW_ME`, `DENY`, `APPROVE`, and dismissal notification actions.
 public enum ReflexApprovalActionHandler {
     public static func makeApprovalCategory() -> UNNotificationCategory {
         let showMe = UNNotificationAction(
@@ -339,60 +529,234 @@ public enum ReflexApprovalActionHandler {
         )
     }
 
+    public static func makeShowMeOnlyCategory() -> UNNotificationCategory {
+        let showMe = UNNotificationAction(
+            identifier: ReflexNotificationIdentifiers.actionShowMe,
+            title: "Show Me",
+            options: [.foreground]
+        )
+        return UNNotificationCategory(
+            identifier: ReflexNotificationIdentifiers.showMeOnlyCategory,
+            actions: [showMe],
+            intentIdentifiers: [],
+            options: [.customDismissAction]
+        )
+    }
+
     public static func execute(
         actionIdentifier: String,
         payload: ReflexApprovalNotificationPayload,
         dispatcher: (any ReflexApprovalDaemonDispatching)?,
+        currentOriginScope: String? = nil,
         nowMs: Int = Int(Date().timeIntervalSince1970 * 1000)
     ) async -> ReflexApprovalActionResult {
         switch actionIdentifier {
+        case UNNotificationDismissActionIdentifier:
+            return .dismissed
+
         case ReflexNotificationIdentifiers.actionShowMe, UNNotificationDefaultActionIdentifier:
             return .openedDeepLink(payload.deepLink)
 
         case ReflexNotificationIdentifiers.actionApprove:
+            if let currentOriginScope, !currentOriginScope.isEmpty,
+               payload.originScope != "unpaired",
+               payload.originScope != currentOriginScope {
+                return .failed(action: ReflexNotificationIdentifiers.actionApprove, reason: "Notification belongs to a previous Mac pairing")
+            }
+            guard payload.supportsBinaryActions else {
+                return .failed(action: ReflexNotificationIdentifiers.actionApprove, reason: "Open Reflex to choose an option for this prompt")
+            }
             if let expiresAtMs = payload.expiresAtMs, nowMs > expiresAtMs {
                 return .expired(requestId: payload.requestId)
             }
             guard let dispatcher else {
                 return .failed(action: ReflexNotificationIdentifiers.actionApprove, reason: "No paired Mac connection")
             }
-            let confirmed: Bool
             switch payload.source {
             case .inbox:
-                guard let itemId = payload.itemId else {
-                    return .failed(action: ReflexNotificationIdentifiers.actionApprove, reason: "Invalid approval item ID")
+                guard let itemId = payload.itemId,
+                      let approveKey = payload.approveKey, !approveKey.isEmpty,
+                      let nonce = payload.approvalNonce, !nonce.isEmpty else {
+                    return .failed(action: ReflexNotificationIdentifiers.actionApprove, reason: "Missing daemon-authorized approval key or nonce")
                 }
-                confirmed = await dispatcher.answerInbox(item: itemId, pane: payload.pane, key: payload.approveKey)
+                let result = await dispatcher.answerInbox(
+                    item: itemId,
+                    pane: payload.pane,
+                    key: approveKey,
+                    approvalNonce: nonce,
+                    intent: "approve",
+                    source: "notification",
+                    authenticated: true,
+                    expiresAtMs: payload.expiresAtMs
+                )
+                if result.ok {
+                    if result.queued {
+                        return .queued(action: ReflexNotificationIdentifiers.actionApprove, requestId: payload.requestId, dispatchId: result.dispatchId)
+                    }
+                    return .confirmed(action: ReflexNotificationIdentifiers.actionApprove, requestId: payload.requestId)
+                }
+                return .failed(
+                    action: ReflexNotificationIdentifiers.actionApprove,
+                    reason: result.error ?? "Host did not accept approval (request may be stale or offline)"
+                )
+
             case .desktopCUA:
-                confirmed = await dispatcher.controlDesktop(machine: payload.machine, id: payload.requestId, action: "approve")
+                let result = await dispatcher.controlDesktop(
+                    machine: payload.machine,
+                    requestId: payload.requestId,
+                    action: "approve",
+                    source: "notification",
+                    authenticated: true,
+                    expiresAtMs: payload.expiresAtMs
+                )
+                if result.ok {
+                    return .confirmed(action: ReflexNotificationIdentifiers.actionApprove, requestId: payload.requestId)
+                }
+                return .failed(
+                    action: ReflexNotificationIdentifiers.actionApprove,
+                    reason: result.error ?? "Host did not confirm approval (request may be stale or offline)"
+                )
             }
-            if confirmed {
-                return .confirmed(action: ReflexNotificationIdentifiers.actionApprove, requestId: payload.requestId)
-            }
-            return .failed(action: ReflexNotificationIdentifiers.actionApprove, reason: "Host did not confirm approval (request may be stale or offline)")
 
         case ReflexNotificationIdentifiers.actionDeny:
+            if let currentOriginScope, !currentOriginScope.isEmpty,
+               payload.originScope != "unpaired",
+               payload.originScope != currentOriginScope {
+                return .failed(action: ReflexNotificationIdentifiers.actionDeny, reason: "Notification belongs to a previous Mac pairing")
+            }
+            guard payload.supportsBinaryActions else {
+                return .failed(action: ReflexNotificationIdentifiers.actionDeny, reason: "Open Reflex to choose an option for this prompt")
+            }
             guard let dispatcher else {
                 return .failed(action: ReflexNotificationIdentifiers.actionDeny, reason: "No paired Mac connection")
             }
-            let confirmed: Bool
             switch payload.source {
             case .inbox:
-                guard let itemId = payload.itemId else {
-                    return .failed(action: ReflexNotificationIdentifiers.actionDeny, reason: "Invalid denial item ID")
+                guard let itemId = payload.itemId,
+                      let denyKey = payload.denyKey, !denyKey.isEmpty,
+                      let nonce = payload.approvalNonce, !nonce.isEmpty else {
+                    return .failed(action: ReflexNotificationIdentifiers.actionDeny, reason: "Missing daemon-authorized denial key or nonce")
                 }
-                confirmed = await dispatcher.answerInbox(item: itemId, pane: payload.pane, key: payload.denyKey)
+                let result = await dispatcher.answerInbox(
+                    item: itemId,
+                    pane: payload.pane,
+                    key: denyKey,
+                    approvalNonce: nonce,
+                    intent: "deny",
+                    source: "notification",
+                    authenticated: true,
+                    expiresAtMs: payload.expiresAtMs
+                )
+                if result.ok {
+                    if result.queued {
+                        return .queued(action: ReflexNotificationIdentifiers.actionDeny, requestId: payload.requestId, dispatchId: result.dispatchId)
+                    }
+                    return .confirmed(action: ReflexNotificationIdentifiers.actionDeny, requestId: payload.requestId)
+                }
+                return .failed(
+                    action: ReflexNotificationIdentifiers.actionDeny,
+                    reason: result.error ?? "Host did not accept denial (request may be stale or offline)"
+                )
+
             case .desktopCUA:
-                let action = payload.denyKey.isEmpty ? "stop" : payload.denyKey
-                confirmed = await dispatcher.controlDesktop(machine: payload.machine, id: payload.requestId, action: action)
+                // Pending-only "deny" action — NEVER "stop" so a stale lock-screen denial
+                // can never kill an already-approved active desktop lease.
+                let result = await dispatcher.controlDesktop(
+                    machine: payload.machine,
+                    requestId: payload.requestId,
+                    action: "deny",
+                    source: "notification",
+                    authenticated: true,
+                    expiresAtMs: payload.expiresAtMs
+                )
+                if result.ok {
+                    return .confirmed(action: ReflexNotificationIdentifiers.actionDeny, requestId: payload.requestId)
+                }
+                return .failed(
+                    action: ReflexNotificationIdentifiers.actionDeny,
+                    reason: result.error ?? "Host did not confirm denial (request may be stale or offline)"
+                )
             }
-            if confirmed {
-                return .confirmed(action: ReflexNotificationIdentifiers.actionDeny, requestId: payload.requestId)
-            }
-            return .failed(action: ReflexNotificationIdentifiers.actionDeny, reason: "Host did not confirm denial (request may be stale or offline)")
 
         default:
             return .failed(action: actionIdentifier, reason: "Unsupported notification action")
+        }
+    }
+}
+
+public struct DeliveredNotificationRecord: Equatable, Sendable {
+    public let identifier: String
+    public let deduplicationKey: String?
+    public let revision: String?
+    public let originScope: String?
+
+    public init(identifier: String, deduplicationKey: String?, revision: String?, originScope: String?) {
+        self.identifier = identifier
+        self.deduplicationKey = deduplicationKey
+        self.revision = revision
+        self.originScope = originScope
+    }
+}
+
+public protocol NotificationDeliveryCenter: AnyObject {
+    func setCategories(_ categories: Set<UNNotificationCategory>)
+    func add(_ request: UNNotificationRequest, completion: @escaping @Sendable (Error?) -> Void)
+    func removeDelivered(withIdentifiers identifiers: [String])
+    func removePending(withIdentifiers identifiers: [String])
+    func fetchDelivered(completion: @escaping @Sendable ([DeliveredNotificationRecord]) -> Void)
+    func fetchPending(completion: @escaping @Sendable ([DeliveredNotificationRecord]) -> Void)
+}
+
+public final class SystemNotificationDeliveryCenter: NotificationDeliveryCenter {
+    public init() {}
+
+    public func setCategories(_ categories: Set<UNNotificationCategory>) {
+        UNUserNotificationCenter.current().setNotificationCategories(categories)
+    }
+
+    public func add(_ request: UNNotificationRequest, completion: @escaping @Sendable (Error?) -> Void) {
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: completion)
+    }
+
+    public func removeDelivered(withIdentifiers identifiers: [String]) {
+        guard !identifiers.isEmpty else { return }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    public func removePending(withIdentifiers identifiers: [String]) {
+        guard !identifiers.isEmpty else { return }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+
+    public func fetchDelivered(completion: @escaping @Sendable ([DeliveredNotificationRecord]) -> Void) {
+        UNUserNotificationCenter.current().getDeliveredNotifications { notifications in
+            let records = notifications.map { note -> DeliveredNotificationRecord in
+                let info = note.request.content.userInfo
+                let payload = ReflexApprovalNotificationPayload.from(userInfo: info)
+                return DeliveredNotificationRecord(
+                    identifier: note.request.identifier,
+                    deduplicationKey: payload?.deduplicationKey,
+                    revision: payload?.revision,
+                    originScope: payload?.originScope
+                )
+            }
+            completion(records)
+        }
+    }
+
+    public func fetchPending(completion: @escaping @Sendable ([DeliveredNotificationRecord]) -> Void) {
+        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
+            let records = requests.map { req -> DeliveredNotificationRecord in
+                let info = req.content.userInfo
+                let payload = ReflexApprovalNotificationPayload.from(userInfo: info)
+                return DeliveredNotificationRecord(
+                    identifier: req.identifier,
+                    deduplicationKey: payload?.deduplicationKey,
+                    revision: payload?.revision,
+                    originScope: payload?.originScope
+                )
+            }
+            completion(records)
         }
     }
 }
@@ -403,30 +767,43 @@ public final class ReflexNotificationManager: NSObject, UNUserNotificationCenter
     public static let shared = ReflexNotificationManager()
 
     private weak var store: ReflexMobileStore?
+    private let center: any NotificationDeliveryCenter
     private var deduplicator = NotificationDeduplicator()
-    private var activeIdentifiersByKey: [String: String] = [:]
+    private var deliveredIdentifiersByKey: [String: String] = [:]
+    private var inFlightRevisionsByKey: [String: String] = [:]
     private var configured = false
+    private var reconciledColdStart = false
 
+    public private(set) var currentOriginScope: String = "unpaired"
     public private(set) var isAppForeground: Bool = true
     public private(set) var focusedPane: String? = nil
     public private(set) var focusedDesktopID: String? = nil
 
-    private override init() {
+    public init(center: any NotificationDeliveryCenter = SystemNotificationDeliveryCenter()) {
+        self.center = center
         super.init()
     }
 
     public func configure(store: ReflexMobileStore, requestAuthorization: Bool = true) {
         self.store = store
+        let initialScope = ReflexOriginScope.scope(for: store.serverURLString)
+        self.currentOriginScope = initialScope
         guard !configured else { return }
         configured = true
 
-        let center = UNUserNotificationCenter.current()
-        center.delegate = self
-        center.setNotificationCategories([ReflexApprovalActionHandler.makeApprovalCategory()])
+        center.setCategories([
+            ReflexApprovalActionHandler.makeApprovalCategory(),
+            ReflexApprovalActionHandler.makeShowMeOnlyCategory(),
+        ])
 
-        if requestAuthorization && !store.isDemoMode && !Self.isRunningTests {
-            center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        if !Self.isRunningTests {
+            let sysCenter = UNUserNotificationCenter.current()
+            sysCenter.delegate = self
+            if requestAuthorization && !store.isDemoMode {
+                sysCenter.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+            }
         }
+        reconcileColdStartDelivered(expectedOriginScope: initialScope)
     }
 
     public func updateForeground(_ foreground: Bool) {
@@ -436,6 +813,51 @@ public final class ReflexNotificationManager: NSObject, UNUserNotificationCenter
     public func updateFocus(pane: String?, desktopID: String?) {
         focusedPane = pane
         focusedDesktopID = desktopID
+    }
+
+    /// Scopes notifications to the current pairing/server origin and removes all delivered
+    /// and pending reflex approval notifications whenever pairing/server origin changes.
+    public func updateOrigin(serverURLString: String) {
+        let nextScope = ReflexOriginScope.scope(for: serverURLString)
+        guard nextScope != currentOriginScope else { return }
+        currentOriginScope = nextScope
+        invalidateAllApprovalNotifications()
+    }
+
+    /// Reconciles already-delivered and pending notifications left in Notification Center
+    /// across cold starts, removing any belonging to stale pairings and hydrating
+    /// `deliveredIdentifiersByKey` + `deduplicator` for the active origin.
+    public func reconcileColdStartDelivered(expectedOriginScope: String) {
+        reconciledColdStart = true
+        center.fetchDelivered { [weak self] records in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                var toRemove: [String] = []
+                for record in records where record.identifier.hasPrefix(ReflexNotificationIdentifiers.identifierPrefix) {
+                    if let scope = record.originScope, scope == expectedOriginScope,
+                       let key = record.deduplicationKey, let rev = record.revision {
+                        self.deliveredIdentifiersByKey[key] = record.identifier
+                        self.deduplicator.markDelivered(key: key, revision: rev)
+                    } else {
+                        toRemove.append(record.identifier)
+                    }
+                }
+                if !toRemove.isEmpty {
+                    self.center.removeDelivered(withIdentifiers: toRemove)
+                }
+            }
+        }
+        center.fetchPending { [weak self] records in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let stalePending = records
+                    .filter { $0.identifier.hasPrefix(ReflexNotificationIdentifiers.identifierPrefix) && $0.originScope != expectedOriginScope }
+                    .map(\.identifier)
+                if !stalePending.isEmpty {
+                    self.center.removePending(withIdentifiers: stalePending)
+                }
+            }
+        }
     }
 
     public func isForegroundFocused(on payload: ReflexApprovalNotificationPayload) -> Bool {
@@ -454,45 +876,93 @@ public final class ReflexNotificationManager: NSObject, UNUserNotificationCenter
         }
     }
 
-    public func reconcile(state: StateInfo, desktops: [DesktopInfo], isDemoMode: Bool) {
+    public func reconcile(
+        state: StateInfo,
+        desktops: [DesktopInfo],
+        isDemoMode: Bool,
+        serverURLString: String? = nil
+    ) {
         guard !isDemoMode else { return }
+        let originURL = serverURLString ?? store?.serverURLString ?? ""
+        let nextScope = ReflexOriginScope.scope(for: originURL)
+        if nextScope != currentOriginScope {
+            currentOriginScope = nextScope
+            invalidateAllApprovalNotifications()
+        } else if !reconciledColdStart {
+            reconcileColdStartDelivered(expectedOriginScope: nextScope)
+        }
+
         var candidates: [ReflexApprovalNotificationPayload] = []
         for item in state.inbox {
-            if let payload = ReflexApprovalNotificationPayload.from(item: item) {
+            if let payload = ReflexApprovalNotificationPayload.from(item: item, originURLString: originURL) {
                 candidates.append(payload)
             }
         }
         for desktop in desktops {
-            if let payload = ReflexApprovalNotificationPayload.from(desktop: desktop) {
+            if let payload = ReflexApprovalNotificationPayload.from(desktop: desktop, originURLString: originURL) {
                 candidates.append(payload)
             }
         }
 
         let activeKeys = Set(candidates.map(\.deduplicationKey))
         let prunedKeys = deduplicator.prune(keeping: activeKeys)
-        let staleIds = prunedKeys.compactMap { activeIdentifiersByKey.removeValue(forKey: $0) }
+        var staleIds = prunedKeys.compactMap { deliveredIdentifiersByKey.removeValue(forKey: $0) }
+        for key in Array(deliveredIdentifiersByKey.keys) where !activeKeys.contains(key) {
+            if let id = deliveredIdentifiersByKey.removeValue(forKey: key) {
+                staleIds.append(id)
+            }
+        }
+        for key in Array(inFlightRevisionsByKey.keys) where !activeKeys.contains(key) {
+            inFlightRevisionsByKey.removeValue(forKey: key)
+        }
         if !staleIds.isEmpty {
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: staleIds)
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: staleIds)
+            let uniqueStale = Array(Set(staleIds))
+            center.removeDelivered(withIdentifiers: uniqueStale)
+            center.removePending(withIdentifiers: uniqueStale)
         }
 
         for payload in candidates {
-            guard deduplicator.shouldNotify(key: payload.deduplicationKey, revision: payload.revision) else {
+            // Check foreground focus BEFORE consuming/marking a revision as seen.
+            guard !isForegroundFocused(on: payload) else { continue }
+            guard inFlightRevisionsByKey[payload.deduplicationKey] != payload.revision else { continue }
+            guard deduplicator.needsNotification(key: payload.deduplicationKey, revision: payload.revision) else {
                 continue
             }
-            guard !isForegroundFocused(on: payload) else { continue }
-            activeIdentifiersByKey[payload.deduplicationKey] = payload.notificationIdentifier
             scheduleNotification(for: payload)
         }
     }
 
     public func reset() {
+        currentOriginScope = "unpaired"
+        invalidateAllApprovalNotifications()
+    }
+
+    private func invalidateAllApprovalNotifications() {
         deduplicator = NotificationDeduplicator()
-        let ids = Array(activeIdentifiersByKey.values)
-        activeIdentifiersByKey.removeAll()
-        if !ids.isEmpty {
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        let trackedIds = Array(deliveredIdentifiersByKey.values)
+        deliveredIdentifiersByKey.removeAll()
+        inFlightRevisionsByKey.removeAll()
+        if !trackedIds.isEmpty {
+            center.removeDelivered(withIdentifiers: trackedIds)
+            center.removePending(withIdentifiers: trackedIds)
+        }
+        center.fetchDelivered { [weak self] records in
+            let ids = records
+                .filter { $0.identifier.hasPrefix(ReflexNotificationIdentifiers.identifierPrefix) }
+                .map(\.identifier)
+            guard !ids.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                self?.center.removeDelivered(withIdentifiers: ids)
+            }
+        }
+        center.fetchPending { [weak self] records in
+            let ids = records
+                .filter { $0.identifier.hasPrefix(ReflexNotificationIdentifiers.identifierPrefix) }
+                .map(\.identifier)
+            guard !ids.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                self?.center.removePending(withIdentifiers: ids)
+            }
         }
     }
 
@@ -501,12 +971,12 @@ public final class ReflexNotificationManager: NSObject, UNUserNotificationCenter
         content.title = payload.title
         content.body = payload.body
         content.sound = .default
-        content.categoryIdentifier = ReflexNotificationIdentifiers.approvalCategory
+        content.categoryIdentifier = payload.categoryIdentifier
         content.userInfo = payload.userInfo()
         if !payload.pane.isEmpty {
-            content.threadIdentifier = payload.pane
+            content.threadIdentifier = "\(payload.originScope):\(payload.pane)"
         } else if !payload.machine.isEmpty {
-            content.threadIdentifier = payload.machine
+            content.threadIdentifier = "\(payload.originScope):\(payload.machine)"
         }
 
         let request = UNNotificationRequest(
@@ -514,7 +984,32 @@ public final class ReflexNotificationManager: NSObject, UNUserNotificationCenter
             content: content,
             trigger: nil
         )
-        UNUserNotificationCenter.current().add(request) { _ in }
+        let key = payload.deduplicationKey
+        let revision = payload.revision
+        let identifier = payload.notificationIdentifier
+        let originScope = payload.originScope
+        inFlightRevisionsByKey[key] = revision
+
+        center.add(request) { [weak self] error in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.inFlightRevisionsByKey[key] == revision {
+                    self.inFlightRevisionsByKey.removeValue(forKey: key)
+                }
+                guard error == nil else {
+                    // Do NOT mark revision as delivered on failure — next reconcile retries.
+                    return
+                }
+                guard self.currentOriginScope == originScope else {
+                    // Origin changed while notification was in-flight: remove immediately.
+                    self.center.removeDelivered(withIdentifiers: [identifier])
+                    self.center.removePending(withIdentifiers: [identifier])
+                    return
+                }
+                self.deduplicator.markDelivered(key: key, revision: revision)
+                self.deliveredIdentifiersByKey[key] = identifier
+            }
+        }
     }
 
     private func postActionFailureNotification(title: String, body: String) {
@@ -527,7 +1022,7 @@ public final class ReflexNotificationManager: NSObject, UNUserNotificationCenter
             content: content,
             trigger: nil
         )
-        UNUserNotificationCenter.current().add(req) { _ in }
+        center.add(req) { _ in }
     }
 
     private func makeDispatcher() -> (any ReflexApprovalDaemonDispatching)? {
@@ -568,6 +1063,9 @@ public final class ReflexNotificationManager: NSObject, UNUserNotificationCenter
         let userInfo = response.notification.request.content.userInfo
         Task { @MainActor in
             defer { completionHandler() }
+            if actionId == UNNotificationDismissActionIdentifier {
+                return
+            }
             guard let payload = ReflexApprovalNotificationPayload.from(userInfo: userInfo) else {
                 if let rawLink = userInfo["deepLink"] as? String,
                    let url = URL(string: rawLink) {
@@ -576,14 +1074,24 @@ public final class ReflexNotificationManager: NSObject, UNUserNotificationCenter
                 return
             }
 
+            let activeOriginScope = ReflexOriginScope.scope(
+                for: self.store?.serverURLString ?? UserDefaults.standard.string(forKey: "reflex.serverURL") ?? ""
+            )
             let result = await ReflexApprovalActionHandler.execute(
                 actionIdentifier: actionId,
                 payload: payload,
-                dispatcher: self.makeDispatcher()
+                dispatcher: self.makeDispatcher(),
+                currentOriginScope: activeOriginScope
             )
             switch result {
+            case .dismissed:
+                return
             case .openedDeepLink(let link):
                 self.store?.handleDeepLink(link)
+            case .queued(let action, _, let dispatchId):
+                let verb = action == ReflexNotificationIdentifiers.actionApprove ? "Approval" : "Denial"
+                self.store?.statusMessage = dispatchId.map { "\(verb) queued for Mac (#\($0))" } ?? "\(verb) queued for Mac"
+                await self.store?.refreshAll()
             case .confirmed(let action, _):
                 self.store?.statusMessage = action == ReflexNotificationIdentifiers.actionApprove ? "Approved on Mac" : "Denied on Mac"
                 await self.store?.refreshAll()

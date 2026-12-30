@@ -62,8 +62,9 @@ enum DesktopPresentation: Equatable {
 
 /// Formats the `reflex:native-posture` bridge script dispatched into live WKWebViews
 /// without triggering any reload. Normalizes `.unfoldedFlat` to `"landscape"` so the
-/// voxl overlay's `PostureName` contract matches, invokes `window.__reflexNativePosture?.(...)`
-/// so `#desktops` can forward into `#desktopViewer`, and dispatches `reflex:native-posture`.
+/// voxl overlay's `PostureName` contract matches, and uses a SINGLE posture delivery path
+/// (`window.__reflexNativePosture(d)` when present, otherwise `reflex:native-posture` event)
+/// so posture is never delivered twice.
 public struct NativePostureBridgePayload: Equatable, Sendable {
     public let posture: String
     public let aspect: Double
@@ -91,7 +92,7 @@ public struct NativePostureBridgePayload: Equatable, Sendable {
         let transitionJSON = Self.jsonString(transition)
         let angleLiteral: String = hingeAngle.map { String(format: "%.2f", $0) } ?? "null"
         let detail = "{posture:\(postureJSON),aspect:\(aspect),hingeAngle:\(angleLiteral),transition:\(transitionJSON)}"
-        return "(function(d){window.__reflexLastNativePosture=d;window.__reflexNativePosture?.(d);window.dispatchEvent(new CustomEvent('reflex:native-posture',{detail:d}));})(\(detail));"
+        return "(function(d){window.__reflexLastNativePosture=d;if(typeof window.__reflexNativePosture==='function')window.__reflexNativePosture(d);else window.dispatchEvent(new CustomEvent('reflex:native-posture',{detail:d}));})(\(detail));"
     }
 
     static func jsonString(_ value: String) -> String {
@@ -102,6 +103,33 @@ public struct NativePostureBridgePayload: Equatable, Sendable {
     }
 }
 
+/// Pure, testable parsers for desktop WebKit bridge responses and lock/unlock events.
+public enum DesktopBridgeEventParser {
+    /// Returns true ONLY when JS explicitly confirmed `{ ok: true }` (or boolean `true`) with no error.
+    public static func didConfirmDesktopOpen(result: Any?, error: Error?) -> Bool {
+        guard error == nil else { return false }
+        if let dict = result as? [String: Any] {
+            return (dict["ok"] as? Bool) == true
+        }
+        return false
+    }
+
+    public static func lockedValue(from payload: [String: Any]) -> Bool? {
+        if let locked = payload["locked"] as? Bool { return locked }
+        if let hostLocked = payload["hostLocked"] as? Bool { return hostLocked }
+        return nil
+    }
+
+    public static func isUnlockRequest(_ payload: [String: Any]) -> Bool {
+        for key in ["event", "action", "type"] {
+            if (payload[key] as? String) == "unlock-request" {
+                return true
+            }
+        }
+        return false
+    }
+}
+
 /// Live surfaces share the paired Mac’s website data and a session-only cookie.
 struct PairedWebScreen: View {
     let route: PairedRoute
@@ -109,6 +137,7 @@ struct PairedWebScreen: View {
     @ObservedObject var keyDeck: KeyDeckState
     var postureEngine: DuoPostureEngine? = nil
     var pendingDesktopOpenID: String? = nil
+    var unlockFocusToken: Int = 0
     var terminalSelection: Int? = nil
     var split = false
     var onExit: () -> Void
@@ -117,6 +146,7 @@ struct PairedWebScreen: View {
     var onConsumeDesktopOpen: (String) -> Void = { _ in }
     var onActiveDesktopChange: (String?) -> Void = { _ in }
     var onDesktopLockState: (String, Bool) -> Void = { _, _ in }
+    var onDesktopUnlockRequest: (String) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var isEnabled
@@ -152,12 +182,14 @@ struct PairedWebScreen: View {
                               foreground: isEnabled && phase == .active,
                               postureEngine: postureEngine,
                               pendingDesktopOpenID: pendingDesktopOpenID,
+                              unlockFocusToken: unlockFocusToken,
                               terminalSelection: terminalSelection,
                               onExit: onExit, onPane: onPane, onPresentation: onPresentation,
                               onDeepLink: { store.handleDeepLink($0) },
                               onConsumeDesktopOpen: onConsumeDesktopOpen,
                               onActiveDesktopChange: onActiveDesktopChange,
-                              onDesktopLockState: onDesktopLockState) {
+                              onDesktopLockState: onDesktopLockState,
+                              onDesktopUnlockRequest: onDesktopUnlockRequest) {
                     failed = true
                     onPresentation(.closed)
                     onActiveDesktopChange(nil)
@@ -254,6 +286,7 @@ private struct PairedWebView: UIViewRepresentable {
     let foreground: Bool
     let postureEngine: DuoPostureEngine?
     let pendingDesktopOpenID: String?
+    let unlockFocusToken: Int
     let terminalSelection: Int?
     let onExit: () -> Void
     let onPane: (String) -> Void
@@ -262,6 +295,7 @@ private struct PairedWebView: UIViewRepresentable {
     let onConsumeDesktopOpen: (String) -> Void
     let onActiveDesktopChange: (String?) -> Void
     let onDesktopLockState: (String, Bool) -> Void
+    let onDesktopUnlockRequest: (String) -> Void
     let onFailure: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -307,6 +341,7 @@ private struct PairedWebView: UIViewRepresentable {
         guard let web = context.coordinator.webView(in: view) else { return }
         let changed = context.coordinator.parent.foreground != foreground
         let selected = terminalSelection != nil && context.coordinator.parent.terminalSelection != terminalSelection
+        let unlockHandoff = context.coordinator.parent.unlockFocusToken != unlockFocusToken
         context.coordinator.parent = self
         if route == .desktops {
             // Let the list scroll behind the floating bar, including on older
@@ -329,7 +364,12 @@ private struct PairedWebView: UIViewRepresentable {
         }
         if changed { context.coordinator.foregroundChanged(web) }
         if selected { context.coordinator.focusTerminal(web, userInitiated: true) }
-        if route == .desktops { context.coordinator.flushPendingDesktopOpen(web) }
+        if route == .desktops {
+            context.coordinator.flushPendingDesktopOpen(web)
+            if unlockHandoff {
+                context.coordinator.focusDesktopForManualUnlock(web)
+            }
+        }
         applyAppearance(to: web)
     }
 
@@ -617,13 +657,48 @@ private struct PairedWebView: UIViewRepresentable {
             guard lastDispatchedDesktopOpenID != rawID else { return }
             lastDispatchedDesktopOpenID = rawID
             let escaped = NativePostureBridgePayload.jsonString(rawID)
-            web.evaluateJavaScript("window.__reflexOpenDesktop?.(\(escaped))") { [weak self] _, _ in
+            let script = """
+                (function(id){
+                  if (typeof window.__reflexOpenDesktop !== 'function') return { ok: false, reason: 'missing' };
+                  try {
+                    const res = window.__reflexOpenDesktop(id);
+                    if (res && typeof res === 'object') return { ok: res.ok === true, reason: res.reason || null };
+                    return { ok: false, reason: 'unconfirmed' };
+                  } catch (err) {
+                    return { ok: false, reason: String(err) };
+                  }
+                })(\(escaped))
+                """
+            web.evaluateJavaScript(script) { [weak self] result, error in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    self.parent.onConsumeDesktopOpen(rawID)
-                    self.lastDispatchedDesktopOpenID = nil
+                    if DesktopBridgeEventParser.didConfirmDesktopOpen(result: result, error: error) {
+                        self.lastDispatchedDesktopOpenID = nil
+                        self.parent.onConsumeDesktopOpen(rawID)
+                    } else {
+                        // Allow retry once the web view settles without tight-looping on the same frame.
+                        try? await Task.sleep(for: .milliseconds(350))
+                        if self.lastDispatchedDesktopOpenID == rawID {
+                            self.lastDispatchedDesktopOpenID = nil
+                        }
+                    }
                 }
             }
+        }
+
+        func focusDesktopForManualUnlock(_ web: WKWebView) {
+            guard parent.route == .desktops, !stopped, !parent.classic, paired(web.url) else { return }
+            web.becomeFirstResponder()
+            web.evaluateJavaScript("""
+                (function(){
+                  const frame = document.getElementById('desktopViewer');
+                  try {
+                    frame?.focus?.();
+                    frame?.contentWindow?.focus?.();
+                    frame?.contentWindow?.__reflexOverlayApi?.setInputMode?.('mac');
+                  } catch {}
+                })();
+                """, completionHandler: nil)
         }
 
         private static func desktopID(from url: URL?) -> String? {
@@ -729,15 +804,22 @@ private struct PairedWebView: UIViewRepresentable {
                       url.path.hasPrefix("/desktop/") else { return }
                 let streamDesktopID = (payload["machine"] as? String)
                     ?? (payload["desktop"] as? String)
+                    ?? (payload["desktopId"] as? String)
                     ?? Self.desktopID(from: url)
                 if let streamDesktopID, !streamDesktopID.isEmpty, presentation != .closed,
                    activeDesktopID != streamDesktopID {
                     activeDesktopID = streamDesktopID
                     parent.onActiveDesktopChange(streamDesktopID)
                 }
-                if let locked = (payload["locked"] as? Bool) ?? (payload["hostLocked"] as? Bool),
+                if let locked = DesktopBridgeEventParser.lockedValue(from: payload),
                    let targetID = streamDesktopID ?? activeDesktopID, !targetID.isEmpty {
                     parent.onDesktopLockState(targetID, locked)
+                }
+                if DesktopBridgeEventParser.isUnlockRequest(payload),
+                   let targetID = streamDesktopID ?? activeDesktopID, !targetID.isEmpty {
+                    parent.onDesktopLockState(targetID, true)
+                    parent.onDesktopUnlockRequest(targetID)
+                    return
                 }
                 guard payload["action"] as? String == "toggleFullscreen",
                       presentation != .closed else { return }
@@ -823,8 +905,30 @@ private struct PairedWebView: UIViewRepresentable {
                             }
                         }
                     }
-                    if let locked = (payload["locked"] as? Bool) ?? (payload["hostLocked"] as? Bool),
+                    if let locked = DesktopBridgeEventParser.lockedValue(from: payload),
                        let targetID = reportedDesktopID ?? activeDesktopID, !targetID.isEmpty {
+                        parent.onDesktopLockState(targetID, locked)
+                    }
+                }
+            case "unlock-request":
+                if parent.route == .desktops {
+                    let targetID = (payload["desktop"] as? String)
+                        ?? (payload["machine"] as? String)
+                        ?? (payload["desktopId"] as? String)
+                        ?? activeDesktopID
+                    if let targetID, !targetID.isEmpty {
+                        parent.onDesktopLockState(targetID, true)
+                        parent.onDesktopUnlockRequest(targetID)
+                    }
+                }
+            case "lock-state":
+                if parent.route == .desktops,
+                   let locked = DesktopBridgeEventParser.lockedValue(from: payload) {
+                    let targetID = (payload["desktop"] as? String)
+                        ?? (payload["machine"] as? String)
+                        ?? (payload["desktopId"] as? String)
+                        ?? activeDesktopID
+                    if let targetID, !targetID.isEmpty {
                         parent.onDesktopLockState(targetID, locked)
                     }
                 }

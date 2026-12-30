@@ -1,18 +1,19 @@
 import Combine
 import CoreGraphics
 import Foundation
+import ReflexShared
 
-// Opt-in, strictly view-only observer for macOS TCC / System Permission dialogs.
+// Opt-in, strictly view-only, owner-only observer for macOS TCC / System Permission dialogs.
 // Watches CGWindowListCopyWindowInfo for UserNotificationCenter, CoreServicesUIAgent,
-// and SecurityAgent while a local stream or supervised agent is active, deduplicates
-// by kCGWindowNumber, and posts a view-only notice to Reflex's feed linking to
-// `reflex://desktop/this-mac` with a clean "Dismiss" action.
+// and SecurityAgent ONLY while a supervised local desktop stream (`phase == "running"` /
+// active remote viewer) is live. Defaults to owner-only metadata (never leaks window titles
+// into feed posts), rechecks opt-in state after async awaits, and marks a dialog seen ONLY
+// after receiving a confirmed HTTP 2xx response from `/api/feed/post`.
 // NEVER synthesizes clicks or keyboard input on OS security dialogs.
 
 struct TCCDialogNotice: Equatable, Sendable {
     let windowNumber: Int
     let owner: String
-    let title: String
 }
 
 enum TCCWindowClassifier {
@@ -38,22 +39,16 @@ enum TCCWindowClassifier {
                     if rect.width < 120 || rect.height < 60 { continue }
                 }
             }
-            let rawTitle = (info[kCGWindowName as String] as? String ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let safeTitle = sanitizeTitle(rawTitle)
-            notices.append(TCCDialogNotice(windowNumber: windowNumber, owner: owner, title: safeTitle))
+            // Owner-only metadata: intentionally do NOT read or forward kCGWindowName (window titles).
+            notices.append(TCCDialogNotice(windowNumber: windowNumber, owner: owner))
         }
         return notices
     }
 
-    /// Reads strictly non-sensitive window title metadata, collapsing whitespace and capping length.
-    static func sanitizeTitle(_ raw: String) -> String {
-        let collapsed = raw
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        if collapsed.count <= 120 { return collapsed }
-        return String(collapsed.prefix(120)) + "…"
+    static func isSupervisedLocalDesktop(_ desktop: DesktopInfo) -> Bool {
+        guard desktop.local else { return false }
+        let phase = desktop.phase.lowercased()
+        return phase == "running" || phase == "live" || desktop.viewers > 0
     }
 }
 
@@ -87,6 +82,7 @@ final class TCCObserver {
         pollTask?.cancel()
         pollTask = nil
         seenWindowIDs.removeAll()
+        cachedLocalStreamLive = false
     }
 
     private func setEnabled(_ enabled: Bool) {
@@ -94,6 +90,7 @@ final class TCCObserver {
         pollTask = nil
         if !enabled {
             seenWindowIDs.removeAll()
+            cachedLocalStreamLive = false
             return
         }
         pollTask = Task { [weak self] in
@@ -105,8 +102,16 @@ final class TCCObserver {
     }
 
     private func tick() async {
-        guard Settings.shared.watchMacPermissions else { return }
-        guard await hasActiveSupervisedContext() else {
+        guard !Task.isCancelled, Settings.shared.watchMacPermissions else {
+            seenWindowIDs.removeAll()
+            return
+        }
+        guard await hasActiveSupervisedDesktop() else {
+            seenWindowIDs.removeAll()
+            return
+        }
+        // Recheck opt-in setting after async desktop lookup.
+        guard !Task.isCancelled, Settings.shared.watchMacPermissions else {
             seenWindowIDs.removeAll()
             return
         }
@@ -119,30 +124,35 @@ final class TCCObserver {
             return TCCWindowClassifier.extractNotices(from: raw)
         }
 
+        // Recheck opt-in setting after WindowServer inspection before posting.
+        guard !Task.isCancelled, Settings.shared.watchMacPermissions else {
+            seenWindowIDs.removeAll()
+            return
+        }
+
         let activeIDs = Set(notices.map(\.windowNumber))
         seenWindowIDs.formIntersection(activeIDs)
 
         for notice in notices where !seenWindowIDs.contains(notice.windowNumber) {
-            seenWindowIDs.insert(notice.windowNumber)
-            await postViewOnlyNotice(notice)
+            guard !Task.isCancelled, Settings.shared.watchMacPermissions else {
+                seenWindowIDs.removeAll()
+                return
+            }
+            // Only mark as seen after receiving a confirmed HTTP 2xx response from /api/feed/post.
+            if await postViewOnlyNotice(notice) {
+                seenWindowIDs.insert(notice.windowNumber)
+            }
         }
     }
 
-    private func hasActiveSupervisedContext() async -> Bool {
-        let localAgentActive = Store.shared.state.agents.contains { agent in
-            agent.machine.isEmpty && (agent.status == "working" || agent.status == "blocked")
-        }
-        if localAgentActive { return true }
-
+    /// Requires an actual supervised local desktop (`phase == "running"` / `"live"` or active remote viewer),
+    /// never merely a working local terminal agent.
+    private func hasActiveSupervisedDesktop() async -> Bool {
         let now = Date()
         if now.timeIntervalSince(lastDesktopCheck) >= 6 {
             lastDesktopCheck = now
             if let desktops = await Client.local.desktops() {
-                cachedLocalStreamLive = desktops.contains { desktop in
-                    let phase = desktop.phase.lowercased()
-                    let isLive = phase == "running" || phase == "live"
-                    return desktop.local && (isLive || desktop.viewers > 0 || desktop.cua != nil)
-                }
+                cachedLocalStreamLive = desktops.contains(where: TCCWindowClassifier.isSupervisedLocalDesktop)
             } else {
                 cachedLocalStreamLive = false
             }
@@ -150,13 +160,13 @@ final class TCCObserver {
         return cachedLocalStreamLive
     }
 
-    private func postViewOnlyNotice(_ notice: TCCDialogNotice) async {
+    private func postViewOnlyNotice(_ notice: TCCDialogNotice) async -> Bool {
+        guard !Task.isCancelled, Settings.shared.watchMacPermissions else { return false }
         let hostName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
-        let titleSuffix = notice.title.isEmpty ? notice.owner : "\(notice.owner): \(notice.title)"
-        let title = "macOS permission dialog on \(hostName) — \(titleSuffix)"
+        let title = "macOS permission dialog on \(hostName) — \(notice.owner)"
         let body = """
-        macOS is showing a system permission prompt (\(notice.owner)\(notice.title.isEmpty ? "" : " · \(notice.title)")) on \(hostName).
-        This notice is view-only: open the desktop stream to review and respond directly on your Mac.
+        macOS is showing a system permission prompt (\(notice.owner)) on \(hostName).
+        This notice is owner-only and view-only: open the desktop stream to review and respond directly on your Mac.
 
         Open desktop: reflex://desktop/this-mac
         """
@@ -178,6 +188,11 @@ final class TCCObserver {
             ],
         ]
         let req = Client.local.request("/api/feed/post", body: payload, timeout: 8)
-        _ = try? await URLSession.shared.data(for: req)
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else {
+            return false
+        }
+        return true
     }
 }
