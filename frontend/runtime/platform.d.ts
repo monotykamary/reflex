@@ -58,6 +58,8 @@ interface Window {
     code: string,
     mods: Partial<Record<'ctrl' | 'meta' | 'shift' | 'alt' | 'repeat', boolean>>,
   ) => void
+  __reflexNativePosture?: (detail: Record<string, unknown>) => void
+  __reflexOpenDesktop?: (machineId: string) => void
   webkit?: {messageHandlers: {
     reflexNative?: {postMessage(data: unknown): void}
     reflexTerminal?: {postMessage(data: NativeSurfaceEvent): void}
@@ -72,6 +74,7 @@ interface Window {
       setFrontmostApp(appIdOrBundle: string | null, focusGen?: number): void
       setMacMicActive(active: boolean): void
       setLocked(locked: boolean): void
+      setExternalToolbar(enabled: boolean): void
       setMiniPad(enabled: boolean): void
       getMiniPadElement(): HTMLElement | null
       toggleCommandGrid(): boolean

@@ -7328,9 +7328,9 @@ html[data-reflex-host="palette"] #root { display: none; }
   --nimvo-hinge-px: 14px;
 }
 
-.rkbd-well { position: relative; }
-.rkbd-well.cmd-grid-open .rkbd-rows { opacity: 0; pointer-events: none; transition: opacity 180ms var(--out); }
-.rkbd-rows { transition: opacity 180ms var(--out); }
+.rkbd-well { position: relative; box-sizing: border-box; }
+.rkbd-well.cmd-grid-open .rkbd-grid { opacity: 0; pointer-events: none; transition: opacity 180ms var(--out); }
+.rkbd-grid { transition: opacity 180ms var(--out); }
 
 .rkbd-cmd-grid {
   position: absolute;
@@ -7418,7 +7418,6 @@ html[data-reflex-host="palette"] #root { display: none; }
 }
 
 .rkbd.with-minipad.cmd-grid-open .rkbd-minipad-slot { display: none; }
-.rkbd.with-minipad.cmd-grid-open .rkbd-well { min-height: 258px; }
 .rkbd-minipad-slot,
 .rkbd-mini-pad,
 .rx-mini-pad {
@@ -7441,7 +7440,7 @@ html[data-reflex-host="palette"] #root { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rkbd-cmd-grid, .rkbd-rows, .rkbd-cmd-tile, .rkbd-command-tile {
+  .rkbd-cmd-grid, .rkbd-grid, .rkbd-cmd-tile, .rkbd-command-tile {
     transition: none !important;
   }
   .rkbd-cmd-tile:active, .rkbd-command-tile:active {

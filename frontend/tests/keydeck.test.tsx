@@ -535,7 +535,71 @@ test('externalToolbar hides internal accessory bar while preserving dictation ta
     expect(host.querySelector('.rkbd-well')?.classList.contains('cmd-grid-open')).toBe(true)
     expect(gridChanges).toEqual([true])
 
+    // setExternalToolbar(false) restores and re-renders .rkbd-accessory; setExternalToolbar(true) hides it again
+    ctrl.setExternalToolbar(false)
+    expect(host.dataset.externalToolbar).toBe('0')
+    expect(asEl(host.querySelector('.rkbd-accessory')).hidden).toBe(false)
+    expect(host.querySelectorAll('.rkbd-accessory button').length).toBeGreaterThan(0)
+    expect(ctrl.getState().externalToolbar).toBe(false)
+
+    ctrl.setExternalToolbar(true)
+    expect(host.dataset.externalToolbar).toBe('1')
+    expect(asEl(host.querySelector('.rkbd-accessory')).hidden).toBe(true)
+    expect(ctrl.getState().externalToolbar).toBe(true)
+
     ctrl.destroy()
+  })
+})
+
+test('Desktop media-spotlight calls onMediaAction ONCE without double-firing hwKey Cmd+Space, and Clamshell terminal grid button toggles Command Grid', () => {
+  withDom(900, (win) => {
+    const rawHost = win.document.createElement('div')
+    win.document.body.appendChild(rawHost)
+    const host = asEl(rawHost)
+
+    const mediaActions: string[] = []
+    const hwEvents: {type: string; key: string; code: string; metaKey: boolean}[] = []
+    const ctrl = create(host, {
+      variant: 'clamshell',
+      outputMode: 'desktop',
+      onMediaAction: (action) => mediaActions.push(action),
+      onHardwareKey: (type, ev) =>
+        hwEvents.push({type, key: ev.key, code: ev.code, metaKey: ev.metaKey}),
+    })
+
+    // Row 0, cell 4 is Spotlight (media-spotlight)
+    const spotKey = asEl(host.querySelector('[data-key-id="0-4"]'))
+    expect(spotKey).toBeTruthy()
+    const grid = asEl(host.querySelector('.rkbd-grid'))
+    grid.setPointerCapture = () => {}
+    spotKey.getBoundingClientRect = () =>
+      ({left: 200, top: 0, right: 250, bottom: 28, width: 50, height: 28, x: 200, y: 0, toJSON: () => ({})}) as DOMRect
+    grid.getBoundingClientRect = () =>
+      ({left: 0, top: 0, right: 900, bottom: 250, width: 900, height: 250, x: 0, y: 0, toJSON: () => ({})}) as DOMRect
+    grid.dispatchEvent(new win.PointerEvent('pointerdown', {pointerId: 1, clientX: 225, clientY: 14, bubbles: true}) as unknown as Event)
+    grid.dispatchEvent(new win.PointerEvent('pointerup', {pointerId: 1, clientX: 225, clientY: 14, bubbles: true}) as unknown as Event)
+
+    expect(mediaActions).toEqual(['media-spotlight'])
+    expect(hwEvents).toEqual([])
+    ctrl.destroy()
+
+    // Clamshell terminal accessory grid button toggles the in-place Command Grid
+    const rawTermHost = win.document.createElement('div')
+    win.document.body.appendChild(rawTermHost)
+    const termHost = asEl(rawTermHost)
+    const termCtrl = create(termHost, {
+      variant: 'clamshell',
+      outputMode: 'terminal',
+      frontmostApp: 'codex',
+      onData: () => {},
+    })
+    const gridBtn = asEl(termHost.querySelector('[aria-label="App commands & Builder"]'))
+    expect(gridBtn).toBeTruthy()
+    expect(termCtrl.isCommandGridOpen()).toBe(false)
+    gridBtn.click()
+    expect(termCtrl.isCommandGridOpen()).toBe(true)
+    expect(asEl(termHost.querySelector('.rkbd-cmd-grid')).hidden).toBe(false)
+    termCtrl.destroy()
   })
 })
 

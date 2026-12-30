@@ -773,6 +773,28 @@
       bottom: max(4px, env(safe-area-inset-bottom, 0px));
       border-radius: 9999px;
     }
+    #rx-tuck-tab::after {
+      content: '';
+      position: absolute;
+      top: -8px;
+      bottom: -8px;
+      width: 28px;
+      background: transparent;
+    }
+    #rx-tuck-tab[data-edge="right"]::after {
+      right: 0;
+    }
+    #rx-tuck-tab[data-edge="left"]::after {
+      left: 0;
+    }
+    #rx-tuck-tab[data-edge="seam"]::after {
+      left: -8px;
+      right: -8px;
+      width: auto;
+      top: auto;
+      bottom: 0;
+      height: 28px;
+    }
     #rx-tuck-tab .rx-tuck-bar {
       width: 3px;
       height: 22px;
@@ -1550,7 +1572,7 @@
     #rx-keydeck-host .rkbd-sb-tab.on, #rx-keydeck-host .rkbd-sb-key.on { background: var(--rx-tone-working); color: #fff; border-color: transparent; }
     #rx-keydeck-host .rkbd-sb-keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 4px; max-height: 112px; overflow-y: auto; }
     #rx-keydeck-host .rkbd-sb-input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 10px; background: rgba(255,255,255,0.07); border: 1px solid var(--rx-key-rim); color: #fff; font: 500 12.5px/1 -apple-system, system-ui, sans-serif; outline: none; }
-    #rx-keydeck-host .rkbd-well { position: relative; padding: 3px; border-radius: 13px; background: var(--rx-deck-well); border: 0.75px solid var(--rx-deck-well-rim); box-shadow: none; }
+    #rx-keydeck-host .rkbd-well { position: relative; box-sizing: border-box; padding: 3px; border-radius: 13px; background: var(--rx-deck-well); border: 0.75px solid var(--rx-deck-well-rim); box-shadow: none; }
     #rx-keydeck-host .rkbd-grid { display: flex; flex-direction: column; gap: var(--key-gap-y); touch-action: none; }
     #rx-keydeck-host .rkbd-row { display: flex; gap: var(--key-gap-x); align-items: flex-end; }
     @media (max-height: 500px) and (orientation: landscape) {
@@ -1590,9 +1612,9 @@
     #rx-keydeck-host .rkbd-callouts { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
     #rx-keydeck-host .rkbd-callout { position: absolute; transform: translate(-50%, -100%); min-width: 44px; height: 44px; padding: 0 13px; border-radius: 12px; background: var(--rx-key-glow); color: #fff; font: 700 19px/44px var(--rx-rounded); text-align: center; box-shadow: 0 10px 26px rgba(0,0,0,0.42); }
     #rx-keydeck-host .rkbd-dictation-target { flex: none; padding: 3px 8px; border-radius: 999px; background: rgba(92,140,255,0.2); border: 0.75px solid rgba(92,140,255,0.42); color: #b7ceff; font: 600 11px/1 var(--rx-rounded); white-space: nowrap; }
-    #rx-keydeck-host .rkbd-well { position: relative; }
-    #rx-keydeck-host .rkbd-well.cmd-grid-open .rkbd-rows { opacity: 0; pointer-events: none; transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1); }
-    #rx-keydeck-host .rkbd-rows { transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1); }
+    #rx-keydeck-host .rkbd-well { position: relative; box-sizing: border-box; }
+    #rx-keydeck-host .rkbd-well.cmd-grid-open .rkbd-grid { opacity: 0; pointer-events: none; transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1); }
+    #rx-keydeck-host .rkbd-grid { transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1); }
     #rx-keydeck-host .rkbd-cmd-grid { position: absolute; inset: 4px; z-index: 8; display: flex; flex-direction: column; gap: 7px; padding: 4px; border-radius: 12px; background: rgba(16, 19, 27, 0.94); backdrop-filter: blur(18px); opacity: 0; pointer-events: none; transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1); }
     #rx-keydeck-host .rkbd-well.cmd-grid-open .rkbd-cmd-grid:not([hidden]) { opacity: 1; pointer-events: auto; }
     #rx-keydeck-host .rkbd-cmd-bar { display: flex; align-items: center; gap: 6px; flex: none; }
@@ -1607,8 +1629,8 @@
     #rx-keydeck-host .rkbd-cmd-name { font: 600 12.5px/1.15 var(--rx-rounded); color: var(--rx-key-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
     #rx-keydeck-host .rkbd-cmd-chord { font: 600 10.5px/1 ui-monospace, "SF Mono", monospace; color: var(--rx-key-sub); }
     #rx-keydeck-host .rkbd.with-minipad.cmd-grid-open .rkbd-minipad-slot { display: none; }
-    #rx-keydeck-host .rkbd.with-minipad.cmd-grid-open .rkbd-well { min-height: 258px; }
-    #rx-keydeck-host .rkbd.with-minipad { --key-h: 27px; --key-bottom-h: 29px; --key-media-h: 20px; --row-gap: 3px; }
+    #rx-keydeck-host .rkbd.with-minipad,
+    body.reflex-posture-clamshell #rx-keydeck-host .rkbd.with-minipad { --key-h: 27px; --key-bottom-h: 29px; --key-media-h: 20px; --key-gap-y: 2px; }
     #rx-keydeck-host .rkbd-minipad-slot { position: relative; width: 52%; min-width: 196px; max-width: 340px; height: 68px; margin: 6px auto 2px; border-radius: 12px; background: rgba(30, 34, 44, 0.86); border: 1px solid var(--rx-glass-rim); box-shadow: inset 0 1px 8px rgba(0, 0, 0, 0.34); touch-action: none; overflow: hidden; display: flex; align-items: center; justify-content: center; }
     #rx-keydeck-host .rkbd-minipad-slot.drag-locked { border-color: rgba(92, 160, 255, 0.88); box-shadow: inset 0 0 20px rgba(59, 130, 246, 0.28), 0 0 12px rgba(59, 130, 246, 0.45); }
     #rx-keydeck-host .rkbd-minipad-slot::before { content: 'Mini Trackpad · Tap / 2-finger scroll'; font: 500 10px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; color: rgba(244,245,248,0.34); pointer-events: none; }
@@ -1616,7 +1638,7 @@
     @media (prefers-reduced-motion: reduce) {
       .rx-bead, .rx-thinking-line::after { animation: none !important; }
       #rx-keydeck-host .rkbd-key.down, #rx-keydeck-host .rkbd-cmd-tile:active, .rx-hb-btn:active { transform: none !important; }
-      #rx-keydeck-host .rkbd-cmd-grid, #rx-keydeck-host .rkbd-rows { transition: none !important; }
+      #rx-keydeck-host .rkbd-cmd-grid, #rx-keydeck-host .rkbd-grid { transition: none !important; }
     }
   `
   document.head.appendChild(style)
@@ -1886,6 +1908,16 @@
     })
     kbd.addEventListener('blur', () => {
       if (guardInput()) {
+        if (inputMode === 'abc' && abcModTapping) {
+          requestAnimationFrame(() => {
+            if (inputMode === 'abc' && softKbdWanted) {
+              try {
+                kbd.focus({preventScroll: true})
+              } catch {}
+            }
+          })
+          return
+        }
         softKbdWanted = false
         manualSoftKbd = false
         sawSoftKbdShrink = false
@@ -2072,6 +2104,7 @@
         e.preventDefault()
         e.stopImmediatePropagation()
         if (e.type === 'keydown') {
+          lastAbcModKeydownAt = performance.now()
           const code = e.code || charToCode(resolvedKey)
           sendKeyTap(resolvedKey, code, {
             meta: Boolean(e.metaKey || abcMods.meta !== 'off'),
@@ -2112,25 +2145,76 @@
     window.addEventListener('keydown', onPhysicalKey, true)
     window.addEventListener('keyup', onPhysicalKey, true)
 
-    // Catch mobile IME/virtual keyboard character insertions on #kbd when Abc Mac modifiers are latched.
-    const kbdEl = document.getElementById('kbd')
+    // Catch mobile IME/virtual keyboard insertions, Backspace, and Enter on #kbd when Abc Mac modifiers are latched.
+    const kbdEl = document.getElementById('kbd') as HTMLTextAreaElement | HTMLInputElement | null
     if (kbdEl) {
-      kbdEl.addEventListener('beforeinput', (e: Event) => {
-        const ie = e as InputEvent
-        if (inputMode !== 'abc' || !hasActiveAbcMod()) return
-        const data = ie.data
-        if (!data) return
-        e.preventDefault()
-        for (const ch of data) {
-          sendKeyTap(ch, charToCode(ch), {
-            meta: abcMods.meta !== 'off',
-            ctrl: abcMods.ctrl !== 'off',
-            alt: abcMods.alt !== 'off',
-            shift: ch !== ch.toLowerCase() && ch === ch.toUpperCase(),
-          })
-        }
-        consumeOneShotAbcMods()
-      })
+      kbdEl.addEventListener(
+        'beforeinput',
+        (e: Event) => {
+          const ie = e as InputEvent
+          if (inputMode !== 'abc') return
+          if (performance.now() - lastAbcModKeydownAt <= 40) {
+            e.preventDefault()
+            e.stopImmediatePropagation()
+            return
+          }
+          if (!hasActiveAbcMod()) return
+          const inputType = ie.inputType || ''
+          if (inputType === 'deleteContentBackward') {
+            e.preventDefault()
+            e.stopImmediatePropagation()
+            lastAbcModKeydownAt = performance.now()
+            sendKeyTap('Backspace', 'Backspace', {
+              meta: abcMods.meta !== 'off',
+              ctrl: abcMods.ctrl !== 'off',
+              alt: abcMods.alt !== 'off',
+              shift: false,
+            })
+            consumeOneShotAbcMods()
+            return
+          }
+          if (inputType === 'insertLineBreak' || inputType === 'insertParagraph') {
+            e.preventDefault()
+            e.stopImmediatePropagation()
+            lastAbcModKeydownAt = performance.now()
+            sendKeyTap('Enter', 'Enter', {
+              meta: abcMods.meta !== 'off',
+              ctrl: abcMods.ctrl !== 'off',
+              alt: abcMods.alt !== 'off',
+              shift: false,
+            })
+            consumeOneShotAbcMods()
+            return
+          }
+          const data = ie.data
+          if (!data) return
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          lastAbcModKeydownAt = performance.now()
+          for (const ch of data) {
+            sendKeyTap(ch, charToCode(ch), {
+              meta: abcMods.meta !== 'off',
+              ctrl: abcMods.ctrl !== 'off',
+              alt: abcMods.alt !== 'off',
+              shift: ch !== ch.toLowerCase() && ch === ch.toUpperCase(),
+            })
+          }
+          consumeOneShotAbcMods()
+        },
+        true,
+      )
+      kbdEl.addEventListener(
+        'input',
+        (e: Event) => {
+          if (inputMode === 'abc' && performance.now() - lastAbcModKeydownAt <= 40) {
+            e.stopImmediatePropagation()
+            try {
+              kbdEl.value = ''
+            } catch {}
+          }
+        },
+        true,
+      )
     }
   }
 
@@ -2347,11 +2431,46 @@
   let dictatingActive = false
   let dictationLangIdx = 0
   let commandGridOpen = false
+  const LIVE_MIRROR_STORE_KEY = 'reflex.nimvo.liveMirror'
   let liveMirror = false
+  try {
+    liveMirror = localStorage.getItem(LIVE_MIRROR_STORE_KEY) === '1'
+  } catch {}
+
+  function setLiveMirror(enabled: boolean) {
+    liveMirror = Boolean(enabled)
+    try {
+      localStorage.setItem(LIVE_MIRROR_STORE_KEY, liveMirror ? '1' : '0')
+    } catch {}
+    keyDeckCtrl?.setLiveMirror?.(liveMirror)
+  }
 
   // Latchable Mac modifiers for Abc (native OS keyboard) mode
   const abcMods: Record<'meta' | 'ctrl' | 'alt', ModLatch> = {meta: 'off', ctrl: 'off', alt: 'off'}
   const abcModLastTap: Record<'meta' | 'ctrl' | 'alt', number> = {meta: 0, ctrl: 0, alt: 0}
+  let abcModTapping = false
+  let abcModTapClearTimer = 0
+  let lastAbcModKeydownAt = 0
+  let suppressAbcModClick = false
+  let suppressAbcModClickTimer = 0
+
+  function markAbcModTapping() {
+    abcModTapping = true
+    clearTimeout(abcModTapClearTimer)
+    abcModTapClearTimer = window.setTimeout(() => {
+      abcModTapping = false
+      abcModTapClearTimer = 0
+    }, 250)
+  }
+  function refocusKbdForAbc() {
+    if (inputMode !== 'abc') return
+    const kbd = document.getElementById('kbd') as HTMLInputElement | null
+    if (kbd && document.activeElement !== kbd) {
+      try {
+        kbd.focus({preventScroll: true})
+      } catch {}
+    }
+  }
 
   function hasActiveAbcMod() {
     return abcMods.meta !== 'off' || abcMods.ctrl !== 'off' || abcMods.alt !== 'off'
@@ -2857,6 +2976,10 @@
       }
       addRow('Live Stats HUD', showStatsHud ? 'On' : 'Off', showStatsHud, () => {
         toggleStatsHud()
+        openPopover('settings')
+      })
+      addRow('Live Mirror Dictation', liveMirror ? 'On' : 'Off', liveMirror, () => {
+        setLiveMirror(!liveMirror)
         openPopover('settings')
       })
       addRow('Mac Keyboard Mode (⌘=⌘)', swapCmdCtrl ? 'Mac' : 'PC', swapCmdCtrl, () => {
@@ -3740,7 +3863,8 @@
         html: TB_SVG.mac,
       }),
     ]
-    const showMacPad = (window.innerWidth || 1024) >= 520 || resolvedPosture === 'clamshell'
+    const showMacPad =
+      (window.innerHeight || 768) >= 500 && ((window.innerWidth || 1024) >= 520 || resolvedPosture === 'clamshell')
     const macPadBtn = makeTbBtn('mac-pad', {
       title: 'Mac KeyDeck + Mini-Trackpad',
       ariaLabel: 'Mac KeyDeck with Mini-Trackpad',
@@ -3810,9 +3934,7 @@
     toolbarStyle = next
     saveToolbarPrefsForPosture()
     syncHotbarVisuals()
-    if (keyDeckCtrl) {
-      ;(keyDeckCtrl as any)?.setExternalToolbar?.(toolbarStyle === 'slim')
-    }
+    keyDeckCtrl?.setExternalToolbar?.(toolbarStyle === 'slim')
   }
 
   function setToolbarDock(edge: DockEdge, offsetRatio = toolbarPrefs.offsetRatio) {
@@ -3955,22 +4077,21 @@
     toolbarEl.style.transform = ''
     showDockPreview(snap)
   })
-  tbGrip.addEventListener('pointermove', (e) => {
+  const onGripMove = (e: PointerEvent) => {
+    if (!gripDragState || e.pointerId !== gripDragState.pointerId) return
     e.stopPropagation()
     e.preventDefault()
-    if (!gripDragState || e.pointerId !== gripDragState.pointerId) return
     toolbarEl.style.left = `${Math.round(e.clientX - gripDragState.offsetX)}px`
     toolbarEl.style.top = `${Math.round(e.clientY - gripDragState.offsetY)}px`
     const snap = computeSnapLanding(e.clientX, e.clientY)
     gripDragState.snapEdge = snap.edge
     gripDragState.snapRatio = snap.ratio
     showDockPreview(snap)
-  })
+  }
   let snapAnimTimer = 0
-  const endGripDrag = (e: PointerEvent) => {
-    e.stopPropagation()
-    e.preventDefault()
-    if (!gripDragState || e.pointerId !== gripDragState.pointerId) return
+  const finishGripDrag = (pointerId?: number) => {
+    if (!gripDragState) return
+    if (typeof pointerId === 'number' && pointerId !== gripDragState.pointerId) return
     const {snapEdge, snapRatio} = gripDragState
     gripDragState = null
     toolbarEl.classList.remove('dragging')
@@ -3980,8 +4101,19 @@
     snapAnimTimer = window.setTimeout(() => toolbarEl.classList.remove('snapping'), 240)
     setToolbarDock(snapEdge, snapRatio)
   }
+  const endGripDrag = (e: PointerEvent) => {
+    if (!gripDragState || e.pointerId !== gripDragState.pointerId) return
+    e.stopPropagation()
+    e.preventDefault()
+    finishGripDrag(e.pointerId)
+  }
+  tbGrip.addEventListener('pointermove', onGripMove)
   tbGrip.addEventListener('pointerup', endGripDrag)
   tbGrip.addEventListener('pointercancel', endGripDrag)
+  tbGrip.addEventListener('lostpointercapture', (e) => finishGripDrag(e.pointerId))
+  window.addEventListener('pointermove', onGripMove)
+  window.addEventListener('pointerup', endGripDrag)
+  window.addEventListener('pointercancel', endGripDrag)
 
   // ---------- End-Drag Resize Handle (Vertical Rail, 3..16 slots) ----------
   let resizeDrag: {pointerId: number; startY: number; startSlots: number} | null = null
@@ -4000,16 +4132,22 @@
     const next = Math.max(3, Math.min(16, resizeDrag.startSlots + deltaSlots))
     if (next !== toolbarPrefs.maxSlots) setToolbarMaxSlots(next)
   }
+  const finishResizeDrag = (pointerId?: number) => {
+    if (!resizeDrag) return
+    if (typeof pointerId === 'number' && pointerId !== resizeDrag.pointerId) return
+    resizeDrag = null
+    saveToolbarPrefsForPosture()
+  }
   const endResizeDrag = (e: PointerEvent) => {
     if (!resizeDrag || e.pointerId !== resizeDrag.pointerId) return
     e.stopPropagation()
     e.preventDefault()
-    resizeDrag = null
-    saveToolbarPrefsForPosture()
+    finishResizeDrag(e.pointerId)
   }
   tbResize.addEventListener('pointermove', onResizeMove)
   tbResize.addEventListener('pointerup', endResizeDrag)
   tbResize.addEventListener('pointercancel', endResizeDrag)
+  tbResize.addEventListener('lostpointercapture', (e) => finishResizeDrag(e.pointerId))
   window.addEventListener('pointermove', onResizeMove)
   window.addEventListener('pointerup', endResizeDrag)
   window.addEventListener('pointercancel', endResizeDrag)
@@ -4020,6 +4158,16 @@
   let tbHoldTimer = 0
   let tbHoldStart: {id: number; x: number; y: number; tb: string} | null = null
   let suppressNextTbClick = false
+  let suppressNextTbClickTimer = 0
+
+  function armSuppressNextTbClick() {
+    suppressNextTbClick = true
+    clearTimeout(suppressNextTbClickTimer)
+    suppressNextTbClickTimer = window.setTimeout(() => {
+      suppressNextTbClick = false
+      suppressNextTbClickTimer = 0
+    }, 350)
+  }
 
   function clearTbHold() {
     if (tbHoldTimer) {
@@ -4029,13 +4177,48 @@
     tbHoldStart = null
   }
 
+  toolbarEl.addEventListener(
+    'touchstart',
+    (e) => {
+      const modBtn = (e.target as HTMLElement)?.closest?.<HTMLElement>('.rx-tb-abc-mod')
+      if (!modBtn) return
+      e.stopPropagation()
+      e.preventDefault()
+      markAbcModTapping()
+    },
+    {passive: false},
+  )
+  toolbarEl.addEventListener('touchend', (e) => {
+    const modBtn = (e.target as HTMLElement)?.closest?.<HTMLElement>('.rx-tb-abc-mod')
+    if (!modBtn) return
+    e.stopPropagation()
+    e.preventDefault()
+    markAbcModTapping()
+    const tb = modBtn.dataset.tb || ''
+    if (tb === 'abc-mod-meta') tapAbcMod('meta')
+    else if (tb === 'abc-mod-ctrl') tapAbcMod('ctrl')
+    else if (tb === 'abc-mod-alt') tapAbcMod('alt')
+    suppressAbcModClick = true
+    clearTimeout(suppressAbcModClickTimer)
+    suppressAbcModClickTimer = window.setTimeout(() => {
+      suppressAbcModClick = false
+      suppressAbcModClickTimer = 0
+    }, 350)
+    refocusKbdForAbc()
+  })
+
   toolbarEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation()
     // Keep #kbd focused when tapping toolbar controls (especially Abc ⌘/⌃/⌥ modifiers!)
-    if ((e.target as HTMLElement)?.closest?.('.rx-tb-btn')) e.preventDefault()
+    const target = e.target as HTMLElement
+    if (target?.closest?.('.rx-tb-abc-mod')) {
+      e.preventDefault()
+      markAbcModTapping()
+    } else if (target?.closest?.('.rx-tb-btn')) {
+      e.preventDefault()
+    }
     wakeHotbar()
     if (!e.isPrimary) return
-    const target = e.target as HTMLElement
     if (target.closest('.rx-tb-grip, .rx-tb-resize-handle')) return
     tbSwipeStart = {id: e.pointerId, x: e.clientX, y: e.clientY, tucked: false}
     const btn = target.closest<HTMLElement>('[data-tb]')
@@ -4048,7 +4231,7 @@
         if (!tbHoldStart || tbHoldStart.id !== e.pointerId) return
         const heldTb = tbHoldStart.tb
         tbHoldStart = null
-        suppressNextTbClick = true
+        armSuppressNextTbClick()
         try {
           navigator.vibrate?.(10)
         } catch {}
@@ -4074,7 +4257,7 @@
         const outward = toolbarPrefs.edge === 'right' ? dx : -dx
         if (outward > 24 && Math.abs(dx) > Math.abs(dy) * 1.15) {
           tbSwipeStart.tucked = true
-          suppressNextTbClick = true
+          armSuppressNextTbClick()
           clearTbHold()
           setToolbarTucked(true)
         }
@@ -4154,7 +4337,10 @@
         renderPeekSheet(false)
       }
     } else if (action === 'front-app') {
-      if (!holdBarOpen) setInputMode('mac')
+      if (!holdBarOpen || !keyDeckCtrl) {
+        setInputMode('mac', {openCommandGrid: true})
+        return
+      }
       const ctrlAny = keyDeckCtrl as any
       if (typeof ctrlAny?.toggleCommandGrid === 'function') {
         ctrlAny.toggleCommandGrid()
@@ -4175,10 +4361,19 @@
       ;(keyDeckCtrl as any)?.commitDictation?.(false)
       dictatingActive = false
       renderSlimToolbar()
-    } else if (action === 'abc-mod-meta') tapAbcMod('meta')
-    else if (action === 'abc-mod-ctrl') tapAbcMod('ctrl')
-    else if (action === 'abc-mod-alt') tapAbcMod('alt')
-    else if (action === 'dictate') {
+    } else if (action === 'abc-mod-meta' || action === 'abc-mod-ctrl' || action === 'abc-mod-alt') {
+      if (suppressAbcModClick) {
+        suppressAbcModClick = false
+        clearTimeout(suppressAbcModClickTimer)
+        suppressAbcModClickTimer = 0
+        return
+      }
+      markAbcModTapping()
+      if (action === 'abc-mod-meta') tapAbcMod('meta')
+      else if (action === 'abc-mod-ctrl') tapAbcMod('ctrl')
+      else tapAbcMod('alt')
+      refocusKbdForAbc()
+    } else if (action === 'dictate') {
       setInputMode(inputMode === 'mac-pad' ? 'mac-pad' : 'mac', {startDictation: true})
     } else if (action === 'lang') {
       dictationLangIdx = (dictationLangIdx + 1) % DICTATION_LANGS.length
@@ -4224,6 +4419,8 @@
     e.stopPropagation()
     if (suppressNextTbClick) {
       suppressNextTbClick = false
+      clearTimeout(suppressNextTbClickTimer)
+      suppressNextTbClickTimer = 0
       return
     }
     const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-tb]')
@@ -4259,6 +4456,9 @@
     for (const el of [keydeckHost, trackpadDeck, toolbarEl, document.getElementById('surface')]) if (el) observer.observe(el)
   }
   window.addEventListener('resize', () => {
+    if (inputMode === 'mac-pad' && (window.innerHeight || 768) < 500) {
+      setInputMode('mac')
+    }
     renderSlimToolbar()
     fitDeck()
     const segs = window.viewport?.segments
@@ -4352,21 +4552,26 @@
     }, 250)
   }
 
-  // Native iOS Posture Bridge (Worker 4 contract)
-  window.addEventListener('reflex:native-posture', (ev) => {
-    const detail = (ev as CustomEvent<{
-      posture?: PostureName
-      aspect?: number
-      hingeAngle?: number
-      transition?: 'folding' | 'settled'
-    }>).detail
-    if (!detail) return
+  type NativePostureDetail = {
+    posture?: PostureName | 'unfolded' | string
+    aspect?: number
+    hingeAngle?: number
+    transition?: 'folding' | 'settled'
+  }
+  function normalizeNativePosture(raw: unknown): PostureName | undefined {
+    if (raw === 'unfolded' || raw === 'landscape') return 'landscape'
+    if (raw === 'portrait' || raw === 'clamshell' || raw === 'cover') return raw
+    return undefined
+  }
+  function handleNativePostureDetail(detail: NativePostureDetail | null | undefined) {
+    if (!detail || typeof detail !== 'object') return
+    const nextPosture = normalizeNativePosture(detail.posture)
     if (detail.transition === 'folding') {
-      triggerFoldVeil(detail.posture, detail.aspect, detail.hingeAngle)
-    } else if (detail.transition === 'settled') {
+      triggerFoldVeil(nextPosture, detail.aspect, detail.hingeAngle)
+    } else if (detail.transition === 'settled' || nextPosture) {
       clearTimeout(foldVeilTimer)
       foldVeil.classList.remove('show')
-      if (detail.posture) setPosture(detail.posture)
+      if (nextPosture) setPosture(nextPosture)
       if (typeof detail.aspect === 'number' && Number.isFinite(detail.aspect) && detail.aspect > 0) {
         window.dispatchEvent(
           new CustomEvent('reflex:voxl-resize', {
@@ -4376,6 +4581,18 @@
       }
       window.dispatchEvent(new Event('resize'))
       fitDeck()
+    }
+  }
+
+  // Native iOS Posture Bridge (Worker 4 contract — direct CustomEvent + parent iframe postMessage)
+  window.addEventListener('reflex:native-posture', (ev) => {
+    handleNativePostureDetail((ev as CustomEvent<NativePostureDetail>).detail)
+  })
+  window.addEventListener('message', (ev) => {
+    if (ev.origin && ev.origin !== location.origin) return
+    const data = ev.data as {type?: string; detail?: NativePostureDetail} | null
+    if (data && data.type === 'reflex:native-posture' && data.detail) {
+      handleNativePostureDetail(data.detail)
     }
   })
 
@@ -4979,7 +5196,7 @@
     attachDragAndTrackpad(padEl, true)
   }
 
-  function mountKeyDeckNow(startDictationAfter: boolean, withMiniPad: boolean) {
+  function mountKeyDeckNow(startDictationAfter: boolean, withMiniPad: boolean, openCommandGridAfter = false) {
     if (!window.ReflexKeyboard?.create) return
     if (!keyDeckCtrl) {
       const wantVariant = resolvedPosture === 'portrait' || resolvedPosture === 'cover' ? 'compact' : 'clamshell'
@@ -5044,10 +5261,18 @@
       keyDeckCtrl.startDictation()
       renderSlimToolbar()
     }
+    if (openCommandGridAfter && !hostLocked) {
+      keyDeckCtrl.setCommandGridOpen(true)
+      commandGridOpen = Boolean(keyDeckCtrl.isCommandGridOpen?.() ?? true)
+      renderSlimToolbar()
+    }
     fitDeck()
   }
 
-  function setInputMode(next: InputMode, opts?: {startDictation?: boolean}) {
+  function setInputMode(next: InputMode, opts?: {startDictation?: boolean; openCommandGrid?: boolean}) {
+    if (next === 'mac-pad' && (window.innerHeight || 768) < 500) {
+      next = 'mac'
+    }
     if ((next === 'mac' || next === 'mac-pad') && window.reflexHardwareKeyboard) {
       showCamToast(
         opts?.startDictation
@@ -5128,11 +5353,11 @@
     syncHotbarVisuals()
     if (toolEls.holdBtn) toolEls.holdBtn.classList.toggle('on', true)
     if (window.ReflexKeyboard?.create) {
-      mountKeyDeckNow(Boolean(opts?.startDictation), withMiniPad)
+      mountKeyDeckNow(Boolean(opts?.startDictation), withMiniPad, Boolean(opts?.openCommandGrid))
     } else {
       void ensureKeyboardScript().then((ok) => {
         if (!holdBarOpen) return
-        if (ok) mountKeyDeckNow(Boolean(opts?.startDictation), inputMode === 'mac-pad')
+        if (ok) mountKeyDeckNow(Boolean(opts?.startDictation), inputMode === 'mac-pad', Boolean(opts?.openCommandGrid))
         else {
           setInputMode('none')
           showCamToast('Unable to load the keyboard. Try again.')
@@ -5151,6 +5376,8 @@
   window.addEventListener('blur', () => {
     releaseAllHeld()
     releaseAbcMods()
+    finishGripDrag()
+    finishResizeDrag()
     if (dragLockActive) releaseDragLock()
   })
 
@@ -5191,6 +5418,7 @@
     setToolbarTucked,
     setToolbarMaxSlots,
     setToolbarOrder,
+    setLiveMirror,
     togglePinnedBundle,
     pollDesktopContext,
     sendDesktopAction,
@@ -5231,6 +5459,7 @@
         dragLockActive,
         macMicLive,
         dictatingActive,
+        liveMirror,
         commandGridOpen,
         abcMods: {...abcMods},
         hostLocked,

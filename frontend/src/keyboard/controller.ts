@@ -220,8 +220,9 @@ export function create(container: HTMLElement, opts: Options = {}) {
   let activeLayer: KeyDeckLayer = 'primary'
   let frontmostApp: string = opts.frontmostApp ? resolveAppPreset(opts.frontmostApp) : defaultFrontmostApp
   let showCornerFlicks = opts.showCornerFlicks ?? outputMode === 'terminal'
-  const externalToolbar = Boolean(opts.externalToolbar)
-  const showAccessoryBar = externalToolbar ? false : (opts.showAccessoryBar ?? true)
+  const baseShowAccessoryBar = opts.showAccessoryBar ?? true
+  let externalToolbar = Boolean(opts.externalToolbar)
+  let showAccessoryBar = externalToolbar ? false : baseShowAccessoryBar
   let miniPadEnabled = Boolean(opts.miniPad)
   let miniPadEl: HTMLElement | null = null
   let liveMirrorEnabled = Boolean(opts.liveMirror)
@@ -821,6 +822,23 @@ export function create(container: HTMLElement, opts: Options = {}) {
   const setCommandGridOpen = (open: boolean) => {
     const next = Boolean(open) && !hostLocked
     const changed = next !== commandGridOpen
+    if (next && !commandGridOpen) {
+      const wellRect = keywellEl.getBoundingClientRect()
+      let measured = wellRect.height
+      if (miniPadEnabled && miniPadEl) {
+        const padRect = miniPadEl.getBoundingClientRect()
+        if (padRect.height > 0 && wellRect.height > 0) {
+          const padStyle = typeof getComputedStyle === 'function' ? getComputedStyle(miniPadEl) : null
+          const padMarginBottom = padStyle ? parseFloat(padStyle.marginBottom) || 0 : 0
+          measured = Math.max(measured, padRect.bottom + padMarginBottom - wellRect.top)
+        }
+      }
+      if (measured > 0) {
+        keywellEl.style.minHeight = `${Math.round(measured)}px`
+      }
+    } else if (!next) {
+      keywellEl.style.minHeight = ''
+    }
     commandGridOpen = next
     if (next) {
       closePopovers()
@@ -1350,15 +1368,14 @@ export function create(container: HTMLElement, opts: Options = {}) {
 
       const gridBtn = document.createElement('button')
       gridBtn.type = 'button'
-      gridBtn.className = 'rkbd-acc-btn' + (drawerOpen ? ' active' : '')
-      gridBtn.setAttribute('aria-label', 'App shortcuts & Builder')
-      gridBtn.title = 'App shortcuts & Shortcut Builder'
+      gridBtn.className = 'rkbd-acc-btn' + (commandGridOpen ? ' active' : '')
+      gridBtn.setAttribute('aria-label', 'App commands & Builder')
+      gridBtn.setAttribute('aria-pressed', commandGridOpen ? 'true' : 'false')
+      gridBtn.title = 'App commands & Shortcut Builder'
       gridBtn.innerHTML = ICONS.grid
       gridBtn.addEventListener('click', (e) => {
         e.stopPropagation()
-        drawerOpen = !drawerOpen
-        renderDrawer()
-        renderAccessoryBar()
+        toggleCommandGrid()
       })
 
       const retBtn = document.createElement('button')
@@ -1950,7 +1967,11 @@ export function create(container: HTMLElement, opts: Options = {}) {
 
     const eff = effectiveMods()
     if (action.startsWith('media-') && !isOn(eff.function)) {
-      onMediaAction(action)
+      if (opts.onMediaAction) {
+        onMediaAction(action)
+        consumeOneShot()
+        return
+      }
       if (outputMode === 'desktop' && emitHw && cell) {
         const hw = buildHardwareKeyForSpecial(cell, eff)
         if (hw) {
@@ -2419,6 +2440,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
   }
 
   const onWindowResize = () => {
+    keywellEl.style.minHeight = ''
     if (variantPref === 'auto') {
       const detected = detectAutoVariant(container)
       if (detected !== activeVariant) setVariant('auto')
@@ -2486,6 +2508,13 @@ export function create(container: HTMLElement, opts: Options = {}) {
         releaseAllModifiers()
       }
     },
+    setExternalToolbar(enabled: boolean) {
+      externalToolbar = Boolean(enabled)
+      showAccessoryBar = externalToolbar ? false : baseShowAccessoryBar
+      container.dataset.externalToolbar = externalToolbar ? '1' : '0'
+      accessoryEl.hidden = !showAccessoryBar
+      if (showAccessoryBar) renderAccessoryBar()
+    },
     setMiniPad(enabled: boolean) {
       miniPadEnabled = Boolean(enabled)
       syncMiniPad()
@@ -2529,6 +2558,7 @@ export function create(container: HTMLElement, opts: Options = {}) {
         frontmostApp,
         focusGen: currentFocusGen,
         hostLocked,
+        externalToolbar,
         commandGridOpen,
         miniPad: miniPadEnabled,
         liveMirror: liveMirrorEnabled,

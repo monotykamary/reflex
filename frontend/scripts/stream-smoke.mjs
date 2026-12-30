@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright-core'
 
 const browser = await chromium.launch({executablePath: process.env.CHROME_PATH})
+let failed = false
 try {
   // macOS: a stream losing focus must never re-focus its hidden textarea.
   const mac = await browser.newPage({viewport: {width: 1600, height: 900}})
@@ -429,9 +430,48 @@ try {
     await page.locator('#rx-toolbar [data-tb=front-app]').waitFor()
     assert.equal(await page.locator('#rx-unlock-pill.show').count(), 0)
 
+    // 1b. Cold tap on [data-tb="front-app"] BEFORE KeyDeck is mounted loads /keyboard.js and opens .rkbd-cmd-grid (NOT #rx-quick),
+    // and fades .rkbd-grid to opacity: 0 / pointer-events: none!
+    assert.equal(await page.evaluate(() => window.__reflexOverlayApi.getKeyDeck()), null)
+    await page.locator('#rx-toolbar [data-tb=front-app]').tap()
+    await page.locator('#rx-keydeck-host .rkbd-cmd-grid:not([hidden])').waitFor()
+    assert.equal(await page.locator('#rx-quick').isVisible(), false, 'Cold front-app tap must open Command Grid, not #rx-quick')
+    await page.waitForFunction(() => {
+      const g = document.querySelector('#rx-keydeck-host .rkbd-grid')
+      if (!g) return false
+      const cs = getComputedStyle(g)
+      return cs.opacity === '0' && cs.pointerEvents === 'none'
+    })
+    assert.ok(
+      (await page.locator('#rx-keydeck-host .rkbd-cmd-tile').count()) >= 4,
+      'Cold Command Grid renders curated Safari command tiles',
+    )
+    // Close Command Grid
+    await page.locator('#rx-toolbar [data-tb=front-app]').tap()
+    await page.locator('#rx-keydeck-host .rkbd-cmd-grid[hidden]').waitFor({state: 'attached'})
+
+    // 1c. Switching Toolbar Style Slim -> Classic -> Slim while KeyDeck is mounted cleanly toggles .rkbd-accessory!
+    assert.equal(await page.locator('#rx-keydeck-host .rkbd-accessory').isVisible(), false)
+    await page.locator('#rx-toolbar [data-tb=settings]').tap()
+    await page.locator('#rx-popover').getByText('Toolbar Style', {exact: true}).tap()
+    await page.locator('#rx-keydeck-host .rkbd-accessory').waitFor()
+    assert.equal(await page.locator('#rx-keydeck-host .rkbd').getAttribute('data-external-toolbar'), '0')
+    assert.ok((await page.locator('#rx-keydeck-host .rkbd-accessory button').count()) > 0)
+    await page.evaluate(() => window.__reflexOverlayApi.openPopover('settings'))
+    await page.locator('#rx-popover').getByText('Toolbar Style', {exact: true}).tap()
+    assert.equal(await page.locator('#rx-keydeck-host .rkbd-accessory').isVisible(), false)
+    assert.equal(await page.locator('#rx-keydeck-host .rkbd').getAttribute('data-external-toolbar'), '1')
+    // Toggle Live Mirror Dictation in Settings (defaults false -> true -> false)
+    assert.equal(await page.evaluate(() => window.__reflexOverlayApi.getState().liveMirror), false)
+    await page.locator('#rx-toolbar [data-tb=settings]').tap()
+    await page.locator('#rx-popover').getByText('Live Mirror Dictation', {exact: true}).tap()
+    assert.equal(await page.evaluate(() => window.__reflexOverlayApi.getState().liveMirror), true)
+    assert.equal(await page.evaluate(() => window.__reflexOverlayApi.getKeyDeck().getState().liveMirror), true)
+    await page.locator('#rx-toolbar [data-tb=settings]').tap()
+    await page.locator('#rx-popover').getByText('Live Mirror Dictation', {exact: true}).tap()
+    assert.equal(await page.evaluate(() => window.__reflexOverlayApi.getState().liveMirror), false)
+
     // 2. Toolbar persists when KeyDeck opens & Mac vs Mac+Mini-Pad keeps #surface height invariant!
-    await page.locator('#rx-toolbar [data-tb=mac]').tap()
-    await page.locator('#rx-keydeck-host .rkbd').waitFor()
     assert.equal(await toolbar.isVisible(), true, 'Slim toolbar persists when KeyDeck opens')
     const macSurfaceBox = await page.locator('#surface').boundingBox()
     await page.locator('#rx-toolbar [data-tb=mac-pad]').tap()
@@ -456,7 +496,7 @@ try {
     )
     await page.locator('#rx-toolbar [data-tb=front-app]').tap()
 
-    // 3. Abc mode injects latchable ⌘ ⌃ ⌥ modifiers into Zone 2 and fires real Mac chords!
+    // 3. Abc mode injects latchable ⌘ ⌃ ⌥ modifiers into Zone 2 and fires real Mac chords (including beforeinput deleteContentBackward)!
     await page.locator('#rx-toolbar [data-tb=abc]').tap()
     await page.locator('#rx-toolbar [data-tb=abc-mod-meta]').waitFor()
     await page.locator('#rx-toolbar [data-tb=abc-mod-ctrl]').waitFor()
@@ -467,6 +507,22 @@ try {
     await page.keyboard.press('c')
     const sentKeys = await page.evaluate(() => window.surfaceKeys)
     assert.ok(sentKeys.some((k) => k.code === 'KeyC' && k.meta === true), `Expected Cmd+C chord, got ${JSON.stringify(sentKeys)}`)
+    assert.equal(await page.locator('#rx-toolbar [data-tb=abc-mod-meta]').getAttribute('data-mod-state'), 'off')
+    // beforeinput deleteContentBackward with ⌘ active dispatches ⌘Backspace!
+    await page.waitForTimeout(50)
+    await page.locator('#rx-toolbar [data-tb=abc-mod-meta]').tap()
+    assert.equal(await page.locator('#rx-toolbar [data-tb=abc-mod-meta]').getAttribute('data-mod-state'), 'one-shot')
+    await page.evaluate(() => {
+      window.surfaceKeys.length = 0
+      document.getElementById('kbd').dispatchEvent(
+        new InputEvent('beforeinput', {inputType: 'deleteContentBackward', bubbles: true, cancelable: true}),
+      )
+    })
+    const backKeys = await page.evaluate(() => window.surfaceKeys)
+    assert.ok(
+      backKeys.some((k) => k.code === 'Backspace' && k.meta === true),
+      `Expected Cmd+Backspace from beforeinput deleteContentBackward, got ${JSON.stringify(backKeys)}`,
+    )
     assert.equal(await page.locator('#rx-toolbar [data-tb=abc-mod-meta]').getAttribute('data-mod-state'), 'off')
     await page.locator('#rx-toolbar [data-tb=abc]').tap()
 
@@ -527,20 +583,50 @@ try {
     assert.equal(await page.locator('#rx-toolbar [data-tb=front-app]').count(), 0)
     assert.equal(await page.locator('#rx-toolbar [data-tb=lock]').count(), 0)
 
-    // 8. 250ms Dark Slate Hinge-Fold Veil on reflex:native-posture folding transition
+    // 8. 250ms Dark Slate Hinge-Fold Veil on postMessage reflex:native-posture folding transition + unfolded normalization
     await page.evaluate(() => {
-      window.dispatchEvent(new CustomEvent('reflex:native-posture', {
-        detail: {posture: 'clamshell', aspect: 1.33, hingeAngle: 110, transition: 'folding'},
-      }))
+      window.postMessage(
+        {
+          type: 'reflex:native-posture',
+          detail: {posture: 'clamshell', aspect: 1.33, hingeAngle: 110, transition: 'folding'},
+        },
+        location.origin,
+      )
     })
-    assert.equal(await page.locator('#rx-fold-veil.show').isVisible(), true)
+    await page.locator('#rx-fold-veil.show').waitFor()
     await page.waitForFunction(() => !document.getElementById('rx-fold-veil').classList.contains('show'))
     assert.equal(await page.evaluate(() => window.__reflexOverlayApi.getState().posture), 'clamshell')
+    await page.evaluate(() => {
+      window.postMessage(
+        {
+          type: 'reflex:native-posture',
+          detail: {posture: 'unfolded', transition: 'settled'},
+        },
+        location.origin,
+      )
+    })
+    await page.waitForFunction(() => window.__reflexOverlayApi.getState().posture === 'landscape')
+    assert.equal(await page.evaluate(() => window.__reflexOverlayApi.getState().posture), 'landscape')
 
     assert.deepEqual(errors, [])
     console.log('Meniscus x Nimvo 1.14 overlay tests passed')
     await page.close()
   }
+} catch (err) {
+  failed = true
+  console.error(err)
 } finally {
-  await browser.close()
+  let closeTimer
+  await Promise.race([
+    browser.close().catch(() => {}),
+    new Promise((resolve) => {
+      closeTimer = setTimeout(resolve, 1500)
+      closeTimer.unref?.()
+    }),
+  ])
+  clearTimeout(closeTimer)
+  try {
+    browser.process?.()?.kill?.('SIGKILL')
+  } catch {}
+  process.exit(failed ? 1 : 0)
 }

@@ -1033,6 +1033,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       if (revision !== stateRevision) return
       authed = true
       state = applyIncomingState(next)
+      if (pendingDesktopOpen) openDesktopDeepLink(pendingDesktopOpen)
       offline = false
       const nextRev = next?.feed && typeof next.feed.rev === 'number' ? next.feed.rev : -1
       if (nextRev >= 0 && nextRev !== lastFeedRev) {
@@ -4655,8 +4656,17 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     dock.hidden = false
     if (menuBtn) menuBtn.textContent = 'Hide Code Keys'
     const activeAgent = openPane ? state?.agents.find((x) => x.pane === openPane) : null
+    const agentKind = activeAgent?.kind || ''
     const frontmostApp =
-      activeAgent && (activeAgent.kind === 'claude' || activeAgent.kind === 'codex') ? 'claude' : 'terminal'
+      agentKind === 'codex'
+        ? 'codex'
+        : agentKind === 'pi' || agentKind === 'pi-fabric'
+          ? 'pi'
+          : agentKind === 'agy'
+            ? 'agy'
+            : agentKind === 'claude'
+              ? 'claude'
+              : 'terminal'
     oskCtrl = ui.createKeyboard(
       {
         onData: (seq) => termCtrl?.sendInput(seq),
@@ -4744,6 +4754,51 @@ function startReflex(ui: import('../src/main').BrowserViews) {
   }
 
   let streamFrame: HTMLIFrameElement | null = null
+  let lastNativePosture: Record<string, unknown> | null = null
+  let pendingDesktopOpen = ''
+
+  function forwardNativePosture(detail: Record<string, unknown> | null | undefined) {
+    if (!detail || typeof detail !== 'object') return
+    lastNativePosture = detail
+    const targetWin = streamFrame?.contentWindow
+    if (!targetWin) return
+    try {
+      targetWin.postMessage({type: 'reflex:native-posture', detail}, location.origin)
+    } catch {}
+  }
+
+  function openDesktopDeepLink(machineId: string) {
+    const id = typeof machineId === 'string' ? machineId.trim() : ''
+    if (!id) return
+    if (!authed) {
+      pendingDesktopOpen = id
+      return
+    }
+    pendingDesktopOpen = ''
+    if (!host) switchTab('desktops')
+    if (streamFrame) {
+      const targetPath = `/desktop/${encodeURIComponent(id)}/`
+      try {
+        if (new URL(streamFrame.src, location.href).pathname === targetPath) {
+          streamFrame.focus()
+          return
+        }
+      } catch {}
+      closeStream()
+    }
+    if (startingMachines.has(id)) return
+    void startDesktop(id)
+  }
+
+  window.__reflexOpenDesktop = openDesktopDeepLink
+  window.__reflexNativePosture = detail => {
+    if (!detail || typeof detail !== 'object') return
+    window.dispatchEvent(new CustomEvent('reflex:native-posture', {detail}))
+  }
+  window.addEventListener('reflex:native-posture', ev => {
+    const detail = (ev as CustomEvent<Record<string, unknown>>).detail
+    if (detail && typeof detail === 'object') forwardNativePosture(detail)
+  })
   window.reflexSetHardwareKeyboard = connected => {
     window.reflexHardwareKeyboard = connected
     commandPalette?.keyboard()
@@ -4780,6 +4835,14 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       }
       // The native host expands the scene before the iframe finishes loading.
       if (window.webkit?.messageHandlers?.reflexNative) frame.contentWindow?.__reflexNativeFullscreen?.(true, false)
+      if (lastNativePosture) {
+        try {
+          frame.contentWindow?.postMessage(
+            {type: 'reflex:native-posture', detail: {...lastNativePosture, transition: 'settled'}},
+            location.origin,
+          )
+        } catch {}
+      }
       frame.focus()
     }
     streamFrame = frame
@@ -6878,8 +6941,23 @@ function startReflex(ui: import('../src/main').BrowserViews) {
 
   // Hash routing (#feed, #desktops, #desktop/<machine>)
   function handleHash() {
-    if (!authed || host) return
+    if (!authed) return
     const h = location.hash
+    if (host) {
+      if (host === 'desktops' && h.startsWith('#desktop/')) {
+        let m: string
+        try {
+          m = decodeURIComponent(h.slice('#desktop/'.length))
+        } catch {
+          return
+        }
+        if (m) {
+          history.replaceState(null, '', '#desktops')
+          openDesktopDeepLink(m)
+        }
+      }
+      return
+    }
     if (terminalOnly) {
       let pane = ''
       if (h.startsWith(terminalPrefix)) {
@@ -6987,6 +7065,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         void refreshDesktops(true)
       }
       handleHash()
+      if (pendingDesktopOpen) openDesktopDeepLink(pendingDesktopOpen)
     } else if (embedded) {
       hostEvent('exit')
       return
