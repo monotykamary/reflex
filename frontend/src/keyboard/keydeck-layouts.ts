@@ -123,6 +123,8 @@ export type ShortcutPreset = {
   label: string
   title?: string
   steps: ShortcutStep[]
+  destructive?: boolean
+  category?: 'nav' | 'edit' | 'view' | 'system'
 }
 
 export type AppPreset = {
@@ -679,6 +681,47 @@ export const CLAMSHELL_FULL_LAYOUT: KeyDeckLayout = {
   ],
 }
 
+function browserShortcuts(prefix: string): ShortcutPreset[] {
+  return [
+    {id: `${prefix}-url`, label: '⌘L', title: 'Address bar', category: 'nav', steps: [{key: 'l', code: 'KeyL', output: '\x1bl', mods: ['command']}]},
+    {id: `${prefix}-tab`, label: '⌘T', title: 'New tab', category: 'nav', steps: [{key: 't', code: 'KeyT', output: '\x1bt', mods: ['command']}]},
+    {id: `${prefix}-reopen`, label: '⇧⌘T', title: 'Reopen tab', category: 'nav', steps: [{key: 't', code: 'KeyT', output: '\x1bT', mods: ['shift', 'command']}]},
+    {id: `${prefix}-back`, label: '⌘[', title: 'Back', category: 'nav', steps: [{key: '[', code: 'BracketLeft', output: '\x1b[', mods: ['command']}]},
+    {id: `${prefix}-fwd`, label: '⌘]', title: 'Forward', category: 'nav', steps: [{key: ']', code: 'BracketRight', output: '\x1b]', mods: ['command']}]},
+    {id: `${prefix}-reload`, label: '⌘R', title: 'Reload', category: 'view', steps: [{key: 'r', code: 'KeyR', output: '\x1br', mods: ['command']}]},
+    {id: `${prefix}-find`, label: '⌘F', title: 'Find', category: 'edit', steps: [{key: 'f', code: 'KeyF', output: '\x1bf', mods: ['command']}]},
+    {id: `${prefix}-close`, label: '⌘W', title: 'Close tab', category: 'system', steps: [{key: 'w', code: 'KeyW', output: '\x1bw', mods: ['command']}]},
+    {id: `${prefix}-devtools`, label: '⌥⌘I', title: 'DevTools', category: 'view', steps: [{key: 'i', code: 'KeyI', output: '\x1bi', mods: ['alternate', 'command']}]},
+  ]
+}
+
+function editorShortcuts(prefix: string): ShortcutPreset[] {
+  return [
+    {id: `${prefix}-file`, label: '⌘P', title: 'Quick Open', category: 'nav', steps: [{key: 'p', code: 'KeyP', output: '\x1bp', mods: ['command']}]},
+    {id: `${prefix}-cmd`, label: '⇧⌘P', title: 'Command Palette', category: 'system', steps: [{key: 'p', code: 'KeyP', output: '\x1bP', mods: ['shift', 'command']}]},
+    {id: `${prefix}-save`, label: '⌘S', title: 'Save', category: 'edit', steps: [{key: 's', code: 'KeyS', output: '\x1bs', mods: ['command']}]},
+    {id: `${prefix}-side`, label: '⌘B', title: 'Toggle Sidebar', category: 'view', steps: [{key: 'b', code: 'KeyB', output: '\x1bb', mods: ['command']}]},
+    {id: `${prefix}-find-files`, label: '⇧⌘F', title: 'Find in Files', category: 'nav', steps: [{key: 'f', code: 'KeyF', output: '\x1bF', mods: ['shift', 'command']}]},
+    {id: `${prefix}-term`, label: '⌃`', title: 'Terminal', category: 'view', steps: [{key: '`', code: 'Backquote', output: '\x00', mods: ['control']}]},
+    {id: `${prefix}-symbol`, label: '⇧⌘O', title: 'Go to Symbol', category: 'nav', steps: [{key: 'o', code: 'KeyO', output: '\x1bO', mods: ['shift', 'command']}]},
+    {id: `${prefix}-format`, label: '⇧⌥F', title: 'Format', category: 'edit', steps: [{key: 'f', code: 'KeyF', output: '\x1bF', mods: ['shift', 'alternate']}]},
+  ]
+}
+
+function agentTerminalShortcuts(prefix: string): ShortcutPreset[] {
+  return [
+    {id: `${prefix}-plan`, label: '⇧Tab', title: 'Plan mode', category: 'nav', steps: [{key: 'Tab', code: 'Tab', output: ESC + '[Z', mods: ['shift']}]},
+    {id: `${prefix}-sigint`, label: '⌃C', title: 'Interrupt', category: 'system', steps: [{key: 'c', code: 'KeyC', output: '\x03', mods: ['control']}]},
+    {id: `${prefix}-eof`, label: '⌃D', title: 'EOF', category: 'system', steps: [{key: 'd', code: 'KeyD', output: '\x04', mods: ['control']}]},
+    {id: `${prefix}-compact`, label: '/compact', title: 'Compact', category: 'system', steps: [{key: 'Enter', code: 'Enter', output: '/compact\r', mods: []}]},
+    {id: `${prefix}-clear`, label: '/clear', title: 'Clear', category: 'edit', steps: [{key: 'Enter', code: 'Enter', output: '/clear\r', mods: []}]},
+    {id: `${prefix}-status`, label: 'git status', title: 'Git status', category: 'view', steps: [{key: 'Enter', code: 'Enter', output: 'git status\r', mods: []}]},
+    {id: `${prefix}-diff`, label: 'git diff', title: 'Diff', category: 'view', steps: [{key: 'Enter', code: 'Enter', output: 'git diff\r', mods: []}]},
+    {id: `${prefix}-paste`, label: '⌘V', title: 'Paste', category: 'edit', steps: [{key: 'v', code: 'KeyV', output: '\x1bv', mods: ['command']}]},
+    {id: `${prefix}-esc`, label: 'Esc', title: 'Esc', category: 'nav', steps: [{key: 'Escape', code: 'Escape', output: ESC, mods: []}]},
+  ]
+}
+
 export const APP_SHORTCUT_PRESETS: Record<string, AppPreset> = {
   terminal: {
     id: 'terminal',
@@ -687,12 +730,19 @@ export const APP_SHORTCUT_PRESETS: Record<string, AppPreset> = {
     accent: '#5c8cff',
     icon: 'terminal',
     shortcuts: [
-      {id: 'term-new-tab', label: '⌘T', title: 'New tab', steps: [{key: 't', code: 'KeyT', output: '\x1bt', mods: ['command']}]},
-      {id: 'term-close', label: '⌘W', title: 'Close pane', steps: [{key: 'w', code: 'KeyW', output: '\x1bw', mods: ['command']}]},
-      {id: 'term-clear', label: '⌘K', title: 'Clear scrollback', steps: [{key: 'k', code: 'KeyK', output: '\x0c', mods: ['command']}]},
-      {id: 'term-sigint', label: '⌃C', title: 'Interrupt', steps: [{key: 'c', code: 'KeyC', output: '\x03', mods: ['control']}]},
-      {id: 'term-shift-tab', label: '⇧⇥', title: 'Mode cycle', steps: [{key: 'Tab', code: 'Tab', output: ESC + '[Z', mods: ['shift']}]},
+      {id: 'term-new-tab', label: '⌘T', title: 'New tab', category: 'nav', steps: [{key: 't', code: 'KeyT', output: '\x1bt', mods: ['command']}]},
+      {id: 'term-close', label: '⌘W', title: 'Close pane', category: 'system', steps: [{key: 'w', code: 'KeyW', output: '\x1bw', mods: ['command']}]},
+      {id: 'term-clear-scroll', label: '⌘K', title: 'Clear scrollback', category: 'view', steps: [{key: 'k', code: 'KeyK', output: '\x0c', mods: ['command']}]},
+      ...agentTerminalShortcuts('term'),
     ],
+  },
+  ghostty: {
+    id: 'ghostty',
+    name: 'Ghostty',
+    badge: '>_',
+    accent: '#5c8cff',
+    icon: 'terminal',
+    shortcuts: agentTerminalShortcuts('gh'),
   },
   claude: {
     id: 'claude',
@@ -700,12 +750,31 @@ export const APP_SHORTCUT_PRESETS: Record<string, AppPreset> = {
     badge: '✳',
     accent: '#d97857',
     icon: 'claude',
-    shortcuts: [
-      {id: 'cl-clear', label: '/clear', title: 'Clear context', steps: [{key: 'Enter', code: 'Enter', output: '/clear\r', mods: []}]},
-      {id: 'cl-mode', label: '⇧⇥', title: 'Cycle permission mode', steps: [{key: 'Tab', code: 'Tab', output: ESC + '[Z', mods: ['shift']}]},
-      {id: 'cl-esc', label: 'Esc', title: 'Cancel turn', steps: [{key: 'Escape', code: 'Escape', output: ESC, mods: []}]},
-      {id: 'cl-sigint', label: '⌃C', title: 'Interrupt', steps: [{key: 'c', code: 'KeyC', output: '\x03', mods: ['control']}]},
-    ],
+    shortcuts: agentTerminalShortcuts('cl'),
+  },
+  codex: {
+    id: 'codex',
+    name: 'Codex',
+    badge: '>_',
+    accent: '#40d187',
+    icon: 'terminal',
+    shortcuts: agentTerminalShortcuts('cx'),
+  },
+  pi: {
+    id: 'pi',
+    name: 'Pi',
+    badge: 'π',
+    accent: '#9e7aff',
+    icon: 'terminal',
+    shortcuts: agentTerminalShortcuts('pi'),
+  },
+  agy: {
+    id: 'agy',
+    name: 'Antigravity',
+    badge: '✦',
+    accent: '#5c8cff',
+    icon: 'terminal',
+    shortcuts: agentTerminalShortcuts('agy'),
   },
   xcode: {
     id: 'xcode',
@@ -714,10 +783,14 @@ export const APP_SHORTCUT_PRESETS: Record<string, AppPreset> = {
     accent: '#3b82f6',
     icon: 'xcode',
     shortcuts: [
-      {id: 'xc-run', label: '⌘R', title: 'Run', steps: [{key: 'r', code: 'KeyR', output: '\x1br', mods: ['command']}]},
-      {id: 'xc-build', label: '⌘B', title: 'Build', steps: [{key: 'b', code: 'KeyB', output: '\x1bb', mods: ['command']}]},
-      {id: 'xc-open', label: '⌘⇧O', title: 'Open Quickly', steps: [{key: 'o', code: 'KeyO', output: '\x1bO', mods: ['command', 'shift']}]},
-      {id: 'xc-stop', label: '⌘.', title: 'Stop', steps: [{key: '.', code: 'Period', output: '\x1b.', mods: ['command']}]},
+      {id: 'xc-open', label: '⇧⌘O', title: 'Open Quickly', category: 'nav', steps: [{key: 'o', code: 'KeyO', output: '\x1bO', mods: ['shift', 'command']}]},
+      {id: 'xc-build', label: '⌘B', title: 'Build', category: 'system', steps: [{key: 'b', code: 'KeyB', output: '\x1bb', mods: ['command']}]},
+      {id: 'xc-run', label: '⌘R', title: 'Run', category: 'system', steps: [{key: 'r', code: 'KeyR', output: '\x1br', mods: ['command']}]},
+      {id: 'xc-test', label: '⌘U', title: 'Test', category: 'system', steps: [{key: 'u', code: 'KeyU', output: '\x1bu', mods: ['command']}]},
+      {id: 'xc-stop', label: '⌘.', title: 'Stop', category: 'system', steps: [{key: '.', code: 'Period', output: '\x1b.', mods: ['command']}]},
+      {id: 'xc-nav', label: '⌘0', title: 'Navigator', category: 'view', steps: [{key: '0', code: 'Digit0', output: '\x1b0', mods: ['command']}]},
+      {id: 'xc-insp', label: '⌥⌘0', title: 'Inspector', category: 'view', steps: [{key: '0', code: 'Digit0', output: '\x1b0', mods: ['alternate', 'command']}]},
+      {id: 'xc-clean', label: '⇧⌘K', title: 'Clean', category: 'system', steps: [{key: 'k', code: 'KeyK', output: '\x1bK', mods: ['shift', 'command']}]},
     ],
   },
   vscode: {
@@ -726,12 +799,15 @@ export const APP_SHORTCUT_PRESETS: Record<string, AppPreset> = {
     badge: '</>',
     accent: '#29b3c7',
     icon: 'vscode',
-    shortcuts: [
-      {id: 'vs-file', label: '⌘P', title: 'Quick Open', steps: [{key: 'p', code: 'KeyP', output: '\x1bp', mods: ['command']}]},
-      {id: 'vs-cmd', label: '⌘⇧P', title: 'Command Palette', steps: [{key: 'p', code: 'KeyP', output: '\x1bP', mods: ['command', 'shift']}]},
-      {id: 'vs-save', label: '⌘S', title: 'Save', steps: [{key: 's', code: 'KeyS', output: '\x1bs', mods: ['command']}]},
-      {id: 'vs-side', label: '⌘B', title: 'Toggle Sidebar', steps: [{key: 'b', code: 'KeyB', output: '\x1bb', mods: ['command']}]},
-    ],
+    shortcuts: editorShortcuts('vs'),
+  },
+  cursor: {
+    id: 'cursor',
+    name: 'Cursor',
+    badge: '</>',
+    accent: '#29b3c7',
+    icon: 'vscode',
+    shortcuts: editorShortcuts('cur'),
   },
   safari: {
     id: 'safari',
@@ -739,12 +815,23 @@ export const APP_SHORTCUT_PRESETS: Record<string, AppPreset> = {
     badge: '🧭',
     accent: '#40d187',
     icon: 'safari',
-    shortcuts: [
-      {id: 'sf-url', label: '⌘L', title: 'Address bar', steps: [{key: 'l', code: 'KeyL', output: '\x1bl', mods: ['command']}]},
-      {id: 'sf-reload', label: '⌘R', title: 'Reload', steps: [{key: 'r', code: 'KeyR', output: '\x1br', mods: ['command']}]},
-      {id: 'sf-back', label: '⌘[', title: 'Back', steps: [{key: '[', code: 'BracketLeft', output: '\x1b[', mods: ['command']}]},
-      {id: 'sf-tab', label: '⌘T', title: 'New tab', steps: [{key: 't', code: 'KeyT', output: '\x1bt', mods: ['command']}]},
-    ],
+    shortcuts: browserShortcuts('sf'),
+  },
+  chrome: {
+    id: 'chrome',
+    name: 'Chrome',
+    badge: '◎',
+    accent: '#4285f4',
+    icon: 'safari',
+    shortcuts: browserShortcuts('ch'),
+  },
+  arc: {
+    id: 'arc',
+    name: 'Arc',
+    badge: '◠',
+    accent: '#7c6cff',
+    icon: 'safari',
+    shortcuts: browserShortcuts('arc'),
   },
   finder: {
     id: 'finder',
@@ -753,9 +840,17 @@ export const APP_SHORTCUT_PRESETS: Record<string, AppPreset> = {
     accent: '#5c8cff',
     icon: 'finder',
     shortcuts: [
-      {id: 'fn-new', label: '⌘N', title: 'New window', steps: [{key: 'n', code: 'KeyN', output: '\x1bn', mods: ['command']}]},
-      {id: 'fn-trash', label: '⌘⌫', title: 'Move to Trash', steps: [{key: 'Backspace', code: 'Backspace', output: '\x15', mods: ['command']}]},
-      {id: 'fn-quick', label: 'Space', title: 'Quick Look', steps: [{key: ' ', code: 'Space', output: ' ', mods: []}]},
+      {id: 'fn-back', label: '⌘[', title: 'Back', category: 'nav', steps: [{key: '[', code: 'BracketLeft', output: '\x1b[', mods: ['command']}]},
+      {id: 'fn-fwd', label: '⌘]', title: 'Forward', category: 'nav', steps: [{key: ']', code: 'BracketRight', output: '\x1b]', mods: ['command']}]},
+      {id: 'fn-new', label: '⌘N', title: 'New window', category: 'system', steps: [{key: 'n', code: 'KeyN', output: '\x1bn', mods: ['command']}]},
+      {id: 'fn-folder', label: '⇧⌘N', title: 'New folder', category: 'edit', steps: [{key: 'n', code: 'KeyN', output: '\x1bN', mods: ['shift', 'command']}]},
+      {id: 'fn-tab', label: '⌘T', title: 'New tab', category: 'nav', steps: [{key: 't', code: 'KeyT', output: '\x1bt', mods: ['command']}]},
+      {id: 'fn-quick', label: 'Space', title: 'Quick Look', category: 'view', steps: [{key: ' ', code: 'Space', output: ' ', mods: []}]},
+      {id: 'fn-info', label: '⌘I', title: 'Get Info', category: 'view', steps: [{key: 'i', code: 'KeyI', output: '\x1bi', mods: ['command']}]},
+      {id: 'fn-go', label: '⇧⌘G', title: 'Go to folder', category: 'nav', steps: [{key: 'g', code: 'KeyG', output: '\x1bG', mods: ['shift', 'command']}]},
+      {id: 'fn-copy-path', label: '⌥⌘C', title: 'Copy path', category: 'edit', steps: [{key: 'c', code: 'KeyC', output: '\x1bc', mods: ['alternate', 'command']}]},
+      {id: 'fn-hidden', label: '⇧⌘.', title: 'Hidden files', category: 'view', steps: [{key: '.', code: 'Period', output: '\x1b.', mods: ['shift', 'command']}]},
+      {id: 'fn-trash', label: '⌘⌫', title: 'Move to Trash', category: 'edit', destructive: true, steps: [{key: 'Backspace', code: 'Backspace', output: '\x15', mods: ['command']}]},
     ],
   },
   desktop: {
@@ -765,12 +860,46 @@ export const APP_SHORTCUT_PRESETS: Record<string, AppPreset> = {
     accent: '#5c8cff',
     icon: 'desktop',
     shortcuts: [
-      {id: 'mac-homerow', label: '⌘⇧␣', title: 'Homerow', steps: [{key: ' ', code: 'Space', output: ' ', mods: ['command', 'shift']}]},
-      {id: 'mac-spot', label: '⌘␣', title: 'Spotlight', steps: [{key: ' ', code: 'Space', output: ' ', mods: ['command']}]},
-      {id: 'mac-mc', label: '⌃↑', title: 'Mission Control', steps: [{key: 'ArrowUp', code: 'ArrowUp', output: ESC + '[A', mods: ['control']}]},
-      {id: 'mac-tab', label: '⌘⇥', title: 'Switch App', steps: [{key: 'Tab', code: 'Tab', output: TAB, mods: ['command']}]},
+      {id: 'mac-homerow', label: '⌘⇧␣', title: 'Homerow', category: 'nav', steps: [{key: ' ', code: 'Space', output: ' ', mods: ['command', 'shift']}]},
+      {id: 'mac-spot', label: '⌘␣', title: 'Spotlight', category: 'nav', steps: [{key: ' ', code: 'Space', output: ' ', mods: ['command']}]},
+      {id: 'mac-mc', label: '⌃↑', title: 'Mission Control', category: 'view', steps: [{key: 'ArrowUp', code: 'ArrowUp', output: ESC + '[A', mods: ['control']}]},
+      {id: 'mac-tab', label: '⌘⇥', title: 'Switch App', category: 'nav', steps: [{key: 'Tab', code: 'Tab', output: TAB, mods: ['command']}]},
     ],
   },
+}
+
+const BUNDLE_ID_MAP: Record<string, string> = {
+  'com.apple.finder': 'finder',
+  'com.apple.safari': 'safari',
+  'com.apple.safaritechnologypreview': 'safari',
+  'com.google.chrome': 'chrome',
+  'com.google.chrome.canary': 'chrome',
+  'com.google.chrome.beta': 'chrome',
+  'com.brave.browser': 'chrome',
+  'com.microsoft.edgemac': 'chrome',
+  'company.thebrowser.browser': 'arc',
+  'com.microsoft.vscode': 'vscode',
+  'com.microsoft.vscodeinsiders': 'vscode',
+  'com.vscodium': 'vscode',
+  'com.todesktop.230313mzl4w4u92': 'cursor',
+  'com.apple.dt.xcode': 'xcode',
+  'com.mitchellh.ghostty': 'terminal',
+  'com.apple.terminal': 'terminal',
+  'com.googlecode.iterm2': 'terminal',
+  'dev.warp.warp-stable': 'terminal',
+  'net.kovidgoyal.kitty': 'terminal',
+  'io.alacritty': 'terminal',
+  'com.github.wez.wezterm': 'terminal',
+  'com.anthropic.claudefordesktop': 'claude',
+}
+
+export function bundleIdToAppPreset(bundleId: string | null | undefined): string {
+  if (!bundleId) return 'desktop'
+  const normalized = bundleId.trim().toLowerCase()
+  if (!normalized) return 'desktop'
+  if (BUNDLE_ID_MAP[normalized]) return BUNDLE_ID_MAP[normalized]
+  if (APP_SHORTCUT_PRESETS[normalized]) return normalized
+  return 'desktop'
 }
 
 export const CLAMSHELL_TERMINAL_ACTIONS: ShortcutPreset[] = [

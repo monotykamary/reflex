@@ -69,8 +69,17 @@ interface Window {
       setScale(scale: string): void
       setVariant(variant: string): void
       setLayer(layer: string): void
-      setFrontmostApp(appId: string): void
+      setFrontmostApp(appIdOrBundle: string | null, focusGen?: number): void
       setMacMicActive(active: boolean): void
+      setLocked(locked: boolean): void
+      setMiniPad(enabled: boolean): void
+      getMiniPadElement(): HTMLElement | null
+      toggleCommandGrid(): boolean
+      setCommandGridOpen(open: boolean): void
+      isCommandGridOpen(): boolean
+      setTargetLabel(label: string): void
+      setLiveMirror(enabled: boolean): void
+      cycleDictationLanguage(): string
       startDictation(initialText?: string): void
       setDictationTranscript(text: string): void
       commitDictation(sendReturn: boolean): string
@@ -79,6 +88,7 @@ interface Window {
       closeShortcutBuilder(): void
       getState(): Record<string, unknown>
       resetModifiers(): void
+      releaseAllModifiers(): void
       destroy(): void
     }
   }

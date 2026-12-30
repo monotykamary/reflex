@@ -3,6 +3,7 @@ import {Window} from 'happy-dom'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import {create} from '../src/keyboard/controller'
+import {APP_SHORTCUT_PRESETS, bundleIdToAppPreset} from '../src/keyboard/keydeck-layouts'
 import {
   COMPACT_PORTRAIT_LAYOUT,
   COMPACT_SYMBOL_LAYOUT,
@@ -443,4 +444,238 @@ test('modified navigation keeps shift and combines it with other modifiers', () 
   expect(buildCharOutput('\x1b[C', {shift: 'oneShot', control: 'oneShot'})).toBe('\x1b[1;6C')
   expect(buildCharOutput('\x1b[A', {shift: 'oneShot', function: 'oneShot'})).toBe('\x1b[5;2~')
   expect(buildCharOutput('\x1b[C', {alternate: 'oneShot'})).toBe('\x1bf')
+})
+
+test('bundleIdToAppPreset maps macOS bundle IDs accurately and APP_SHORTCUT_PRESETS includes expanded app & harness presets', () => {
+  expect(bundleIdToAppPreset('com.apple.finder')).toBe('finder')
+  expect(bundleIdToAppPreset('com.apple.Safari')).toBe('safari')
+  expect(bundleIdToAppPreset('com.google.Chrome')).toBe('chrome')
+  expect(bundleIdToAppPreset('company.thebrowser.Browser')).toBe('arc')
+  expect(bundleIdToAppPreset('com.microsoft.VSCode')).toBe('vscode')
+  expect(bundleIdToAppPreset('com.todesktop.230313mzl4w4u92')).toBe('cursor')
+  expect(bundleIdToAppPreset('com.apple.dt.Xcode')).toBe('xcode')
+  expect(bundleIdToAppPreset('com.mitchellh.ghostty')).toBe('terminal')
+  expect(bundleIdToAppPreset('com.apple.Terminal')).toBe('terminal')
+  expect(bundleIdToAppPreset('com.unknown.SomeApp')).toBe('desktop')
+  expect(bundleIdToAppPreset(null)).toBe('desktop')
+  expect(bundleIdToAppPreset(undefined)).toBe('desktop')
+
+  // Direct preset keys also resolve cleanly
+  expect(bundleIdToAppPreset('ghostty')).toBe('ghostty')
+  expect(bundleIdToAppPreset('codex')).toBe('codex')
+  expect(bundleIdToAppPreset('pi')).toBe('pi')
+  expect(bundleIdToAppPreset('agy')).toBe('agy')
+
+  // Expanded presets & metadata
+  const finderTrash = APP_SHORTCUT_PRESETS.finder.shortcuts.find((s) => s.id === 'fn-trash')
+  expect(finderTrash?.destructive).toBe(true)
+  expect(finderTrash?.label).toBe('⌘⌫')
+  expect(APP_SHORTCUT_PRESETS.finder.shortcuts.length).toBeGreaterThanOrEqual(11)
+  expect(APP_SHORTCUT_PRESETS.chrome.shortcuts.some((s) => s.label === '⌥⌘I')).toBe(true)
+  expect(APP_SHORTCUT_PRESETS.arc.shortcuts.some((s) => s.label === '⇧⌘T')).toBe(true)
+  expect(APP_SHORTCUT_PRESETS.cursor.shortcuts.some((s) => s.label === '⇧⌥F')).toBe(true)
+  expect(APP_SHORTCUT_PRESETS.xcode.shortcuts.some((s) => s.label === '⇧⌘K')).toBe(true)
+  for (const key of ['terminal', 'ghostty', 'claude', 'codex', 'pi', 'agy']) {
+    expect(APP_SHORTCUT_PRESETS[key]).toBeTruthy()
+    expect(APP_SHORTCUT_PRESETS[key].shortcuts.some((s) => s.label === '/compact')).toBe(true)
+    expect(APP_SHORTCUT_PRESETS[key].shortcuts.some((s) => s.label === 'git diff')).toBe(true)
+  }
+})
+
+test('externalToolbar hides internal accessory bar while preserving dictation target pill, miniPad slot, and command grid', () => {
+  withDom(900, (win) => {
+    const rawHost = win.document.createElement('div')
+    win.document.body.appendChild(rawHost)
+    const host = asEl(rawHost)
+
+    const gridChanges: boolean[] = []
+    const dictStates: {active: boolean; text: string; language: string}[] = []
+    const ctrl = create(host, {
+      variant: 'clamshell',
+      outputMode: 'desktop',
+      externalToolbar: true,
+      targetLabel: 'Notes',
+      onCommandGridChange: (open) => gridChanges.push(open),
+      onDictationStateChange: (s) => dictStates.push(s),
+    })
+
+    // Internal accessory bar is hidden
+    expect(asEl(host.querySelector('.rkbd-accessory')).hidden).toBe(true)
+    expect(host.dataset.externalToolbar).toBe('1')
+
+    // MiniPad starts disabled, then mounts .rkbd-minipad-slot and adds .with-minipad on setMiniPad(true)
+    expect(ctrl.getMiniPadElement()).toBeNull()
+    expect(host.classList.contains('with-minipad')).toBe(false)
+    ctrl.setMiniPad(true)
+    const slot = ctrl.getMiniPadElement()
+    expect(slot).toBeTruthy()
+    expect(slot?.classList.contains('rkbd-minipad-slot')).toBe(true)
+    expect(host.querySelector('.rkbd-minipad-slot')).toBe(slot)
+    expect(host.classList.contains('with-minipad')).toBe(true)
+    ctrl.setMiniPad(false)
+    expect(ctrl.getMiniPadElement()).toBeNull()
+    expect(host.classList.contains('with-minipad')).toBe(false)
+
+    // Floating dictation pill displays subtle target chip and updates on setTargetLabel + cycleDictationLanguage
+    ctrl.startDictation('draft note')
+    const targetEl = asEl(host.querySelector('.rkbd-dictation-target'))
+    expect(targetEl.hidden).toBe(false)
+    expect(targetEl.textContent).toBe('→ Notes')
+    ctrl.setTargetLabel('claude[tom]')
+    expect(targetEl.textContent).toBe('→ claude[tom]')
+
+    const nextLang = ctrl.cycleDictationLanguage()
+    expect(nextLang).toBe('Español')
+    expect(dictStates.at(-1)).toEqual({active: true, text: 'draft note', language: 'Español'})
+
+    // Command grid toggles cleanly even when externalToolbar hides internal accessory
+    expect(ctrl.isCommandGridOpen()).toBe(false)
+    expect(ctrl.toggleCommandGrid()).toBe(true)
+    expect(host.dataset.cmdGridOpen).toBe('1')
+    expect(host.querySelector('.rkbd-well')?.classList.contains('cmd-grid-open')).toBe(true)
+    expect(gridChanges).toEqual([true])
+
+    ctrl.destroy()
+  })
+})
+
+test('In-place command grid supports live search, focus validation rejection, bundleId switching, terminal badge toggle, and setLocked(true) gating', () => {
+  withDom(393, (win) => {
+    const rawHost = win.document.createElement('div')
+    win.document.body.appendChild(rawHost)
+    const host = asEl(rawHost)
+
+    let focusValid = true
+    const hwEvents: {type: string; code: string; metaKey: boolean}[] = []
+    const ctrl = create(host, {
+      variant: 'compact',
+      outputMode: 'desktop',
+      frontmostApp: 'com.apple.finder',
+      onValidateFocus: () => focusValid,
+      onHardwareKey: (type, ev) => hwEvents.push({type, code: ev.code, metaKey: ev.metaKey}),
+    })
+
+    expect(ctrl.getState().frontmostApp).toBe('finder')
+
+    // Tapping .rkbd-app-ico toggles the in-place command grid
+    const appIco = asEl(host.querySelector('.rkbd-app-ico'))
+    appIco.click()
+    expect(ctrl.isCommandGridOpen()).toBe(true)
+    expect(host.dataset.cmdGridOpen).toBe('1')
+
+    // 4-column tile grid renders Finder commands + "+ New shortcut" tile
+    const allTiles = host.querySelectorAll('.rkbd-cmd-tile')
+    expect(allTiles.length).toBe(APP_SHORTCUT_PRESETS.finder.shortcuts.length + 1)
+    expect(host.querySelector('[data-shortcut-id="fn-trash"]')?.classList.contains('destructive')).toBe(true)
+
+    // Live search filters tiles without dropping "+ New shortcut"
+    const searchInput = host.querySelector('.rkbd-cmd-search') as HTMLInputElement
+    searchInput.value = 'trash'
+    searchInput.dispatchEvent(new win.Event('input') as unknown as Event)
+    const filteredTiles = host.querySelectorAll('.rkbd-cmd-tile:not(.add)')
+    expect(filteredTiles.length).toBe(1)
+    expect(asEl(filteredTiles[0]).dataset.shortcutId).toBe('fn-trash')
+
+    // Focus validation rejection blocks command dispatch
+    focusValid = false
+    asEl(filteredTiles[0]).click()
+    expect(hwEvents.length).toBe(0)
+
+    // Valid focus dispatches the command chord
+    focusValid = true
+    asEl(filteredTiles[0]).click()
+    expect(hwEvents.map((e) => `${e.type}:${e.code}`)).toEqual([
+      'keydown:MetaLeft',
+      'keydown:Backspace',
+      'keyup:Backspace',
+      'keyup:MetaLeft',
+    ])
+    hwEvents.length = 0
+
+    // '···' button opens Shortcut Builder
+    asEl(host.querySelector('.rkbd-cmd-more')).click()
+    expect(asEl(host.querySelector('.rkbd-shortcut-builder')).hidden).toBe(false)
+    ctrl.closeShortcutBuilder()
+
+    // setFrontmostApp switches preset by bundle ID; null resets to generic desktop and closes grid
+    ctrl.setFrontmostApp('com.microsoft.VSCode', 42)
+    expect(ctrl.getState().frontmostApp).toBe('vscode')
+    expect(ctrl.getState().focusGen).toBe(42)
+    ctrl.setFrontmostApp(null)
+    expect(ctrl.getState().frontmostApp).toBe('desktop')
+    expect(ctrl.isCommandGridOpen()).toBe(false)
+
+    // setLocked(true) auto-closes grid, releases modifiers, and suppresses dictation history
+    ctrl.setCommandGridOpen(true)
+    expect(ctrl.isCommandGridOpen()).toBe(true)
+    ctrl.setLocked(true)
+    expect(ctrl.isCommandGridOpen()).toBe(false)
+    expect(ctrl.toggleCommandGrid()).toBe(false)
+
+    ctrl.startDictation('secret unlock password')
+    ctrl.commitDictation(false)
+    ctrl.startDictation('another secret')
+    ctrl.cancelDictation()
+    expect(ctrl.getState().dictationHistory).toEqual([])
+
+    ctrl.setLocked(false)
+    ctrl.startDictation('normal dictation')
+    ctrl.commitDictation(false)
+    expect(ctrl.getState().dictationHistory).toEqual(['normal dictation'])
+
+    ctrl.destroy()
+  })
+})
+
+test('liveMirror streams incremental desktop dictation diffs and rolls back with paired backspaces on cancelDictation()', () => {
+  withDom(740, (win) => {
+    const rawHost = win.document.createElement('div')
+    win.document.body.appendChild(rawHost)
+    const host = asEl(rawHost)
+
+    const mirroredTexts: string[] = []
+    const hwEvents: {type: string; code: string}[] = []
+    const ctrl = create(host, {
+      variant: 'clamshell',
+      outputMode: 'desktop',
+      liveMirror: true,
+      onDesktopText: (text) => mirroredTexts.push(text),
+      onHardwareKey: (type, ev) => hwEvents.push({type, code: ev.code}),
+    })
+
+    // Incremental append + mid-phrase revision + cancel rollback
+    ctrl.startDictation()
+    ctrl.setDictationTranscript('hello')
+    expect(mirroredTexts).toEqual(['hello'])
+    expect(hwEvents).toEqual([])
+
+    ctrl.setDictationTranscript('hello world')
+    expect(mirroredTexts).toEqual(['hello', ' world'])
+    expect(hwEvents).toEqual([])
+
+    // Revise "world" -> "there" sends 5 backspaces + "there"
+    ctrl.setDictationTranscript('hello there')
+    const revisionBackspaces = hwEvents.filter((e) => e.type === 'keydown' && e.code === 'Backspace').length
+    expect(revisionBackspaces).toBe(5)
+    expect(mirroredTexts).toEqual(['hello', ' world', 'there'])
+    hwEvents.length = 0
+
+    // cancelDictation() sends paired backspaces for the entire mirrored length ("hello there" = 11 chars)
+    ctrl.cancelDictation()
+    const rollbackDowns = hwEvents.filter((e) => e.type === 'keydown' && e.code === 'Backspace').length
+    const rollbackUps = hwEvents.filter((e) => e.type === 'keyup' && e.code === 'Backspace').length
+    expect(rollbackDowns).toBe(11)
+    expect(rollbackUps).toBe(11)
+
+    // commitDictation(true) does not duplicate already-mirrored text and sends Enter
+    mirroredTexts.length = 0
+    hwEvents.length = 0
+    ctrl.startDictation('ship it')
+    expect(mirroredTexts).toEqual(['ship it'])
+    ctrl.commitDictation(true)
+    expect(mirroredTexts).toEqual(['ship it'])
+    expect(hwEvents.map((e) => `${e.type}:${e.code}`)).toEqual(['keydown:Enter', 'keyup:Enter'])
+
+    ctrl.destroy()
+  })
 })
