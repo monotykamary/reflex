@@ -213,6 +213,7 @@ pub fn watch(me: &str, quiet: bool) -> Result<()> {
     let every = ms("TICK_MS", 600000);
     let mut daemons: BTreeMap<String, Daemon> = BTreeMap::new();
     let mut heal = Heal::default();
+    let mut receiver_sync: BTreeMap<String, (u64, u64, u8)> = BTreeMap::new();
     let mut prev = now();
     let mut last = 0;
     l.emit(&format!(
@@ -231,9 +232,39 @@ pub fn watch(me: &str, quiet: bool) -> Result<()> {
         }
         let mut lines = vec![];
         match ops::tick(me, !full, &mut lines) {
-            Ok(()) if full => last = now(),
+            Ok(()) if full => {
+                last = now();
+                receiver_sync.clear();
+            }
             Err(e) => l.emit(&format!("watch: {e}")),
             _ => {}
+        }
+        if !full {
+            let pending: Vec<_> = ops::receiver_behind(me)
+                .into_iter()
+                .filter(|(k, e, g)| {
+                    receiver_sync
+                        .get(k)
+                        .is_none_or(|&(pe, pg, n)| (pe, pg) != (*e, *g) || n < 2)
+                })
+                .collect();
+            if !pending.is_empty() {
+                sleep(ms("SETTLE_MS", 2000));
+                if !STOP.load(Ordering::Relaxed) {
+                    if let Err(e) = ops::sync_receiver_acks(me) {
+                        l.emit(&format!("watch: {e}"));
+                    } else {
+                        for (k, e, g) in pending {
+                            let count = receiver_sync
+                                .get(&k)
+                                .filter(|&&(pe, pg, _)| (pe, pg) == (e, g))
+                                .map_or(0, |&(_, _, n)| n)
+                                + 1;
+                            receiver_sync.insert(k, (e, g, count));
+                        }
+                    }
+                }
+            }
         }
         for line in lines {
             l.emit(&line)

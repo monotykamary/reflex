@@ -180,11 +180,11 @@ pub(super) fn has_read_prohibition(messages: &[String], rules: &[String]) -> boo
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
-struct Word {
-    text: String,
-    has_subst: bool,
-    has_var: bool,
-    substs: Vec<String>,
+pub(super) struct Word {
+    pub(super) text: String,
+    pub(super) has_subst: bool,
+    pub(super) has_var: bool,
+    pub(super) substs: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -195,25 +195,25 @@ struct Redir {
 }
 
 #[derive(Clone, Debug)]
-struct SimpleCmd {
+pub(super) struct SimpleCmd {
     assignments: Vec<(String, String)>,
-    assign_substs: Vec<(String, String)>,
-    words: Vec<Word>,
+    pub(super) assign_substs: Vec<(String, String)>,
+    pub(super) words: Vec<Word>,
     redirs: Vec<Redir>,
     heredocs: Vec<(bool, String)>, // (quoted, body)
     piped_in: bool,
     piped_out: bool,
 }
 
-struct ParsedShell {
-    commands: Vec<SimpleCmd>,
+pub(super) struct ParsedShell {
+    pub(super) commands: Vec<SimpleCmd>,
     opaque: bool,
     opaque_reason: Option<&'static str>,
 }
 
 const MAX_DEPTH: usize = 4;
 
-fn parse_shell(input: &str) -> ParsedShell {
+pub(super) fn parse_shell(input: &str) -> ParsedShell {
     let bytes = input.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
@@ -489,7 +489,7 @@ fn parse_shell(input: &str) -> ParsedShell {
     }
 }
 
-fn split_assignment(word: &str) -> Option<(&str, &str)> {
+pub(super) fn split_assignment(word: &str) -> Option<(&str, &str)> {
     let (k, v) = word.split_once('=')?;
     if k.is_empty() {
         return None;

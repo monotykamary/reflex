@@ -1060,14 +1060,15 @@ impl Gate {
         } else {
             None
         };
-        if let Some(body) = script.as_deref() {
-            hard = guard(body)
+        if let Some(inspected) = script.as_ref() {
+            hard = guard(&inspected.body)
         }
         let external = mode == "harmless"
-            && (script::external(cmd) || script.as_deref().is_some_and(script::external));
+            && (script::external(cmd)
+                || script.as_ref().is_some_and(|s| script::external(&s.body)));
         let clipped = yes(&b["truncated"])
             || cmd.is_empty()
-            || script.as_ref().is_some_and(|s| s.len() > 65536);
+            || script.as_ref().is_some_and(|s| s.clipped);
         let permission = !tui || b["isPermPrompt"] != false;
         let once = !tui || b["hasOneTimeYes"] != false;
         let (
@@ -1238,7 +1239,7 @@ impl Gate {
                         &images,
                         &rules,
                         tui,
-                        script.as_deref(),
+                        script.as_ref().map(|s| s.body.as_str()),
                         proposal.as_deref(),
                         delegation.as_ref(),
                         &analysis,

@@ -125,6 +125,53 @@ fn atomic_and_locks() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn receive_updates_sender_ack() -> Result<()> {
+    if !fixture("receive_updates_sender_ack", "file")? {
+        return Ok(());
+    }
+    let me = "air-id";
+    let holder = "mini2-id";
+    save(
+        &root().join("peers.json"),
+        &json!({
+            "mini2": {"id": holder, "os": "darwin", "at": now()},
+            "mini": {"id": "mini-id", "os": "darwin", "at": now()}
+        }),
+    )?;
+    let p = Profile::parse("agy[t]")?;
+    let c = json!({"token":{"access_token":"tok1","expiry":"2030-01-01T00:00:00Z"}});
+    let encoded = json!({"value":format!("go-keyring-base64:{}", STANDARD.encode(c.to_string()))});
+    let payload1 = json!({
+        "v": 1, "kind": "copy", "from": holder, "spec": "agy[t]",
+        "stamp": {"epoch": 2, "holder": holder, "gen": 10, "full": false},
+        "content": encoded
+    });
+    assert_eq!(ops::receive(&payload1, me)?["kind"], "apply");
+    let mut st = p.load()?;
+    st.acked.insert(
+        "mini-id".into(),
+        json!({"name": "mini", "epoch": 2, "gen": 10, "at": now()}),
+    );
+    p.save(&st)?;
+    assert!(ops::receiver_behind(me).is_empty());
+
+    let c2 = json!({"token":{"access_token":"tok2","expiry":"2030-01-01T00:00:00Z"}});
+    let encoded2 = json!({"value":format!("go-keyring-base64:{}", STANDARD.encode(c2.to_string()))});
+    let payload2 = json!({
+        "v": 1, "kind": "copy", "from": holder, "spec": "agy[t]",
+        "stamp": {"epoch": 2, "holder": holder, "gen": 11, "full": false},
+        "content": encoded2
+    });
+    assert_eq!(ops::receive(&payload2, me)?["kind"], "apply");
+    let st2 = p.load()?;
+    assert_eq!(n(&st2.acked[holder], "gen"), 11);
+    assert_eq!(s(&st2.acked[holder], "name"), "mini2");
+    // Sibling mini is still at gen 10, so watch knows to trigger a catch-up survey.
+    assert_eq!(ops::receiver_behind(me), vec![("agy[t]".into(), 2, 11)]);
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn temporary_keychains() -> Result<()> {

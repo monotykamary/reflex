@@ -203,6 +203,24 @@ pub fn receive(v: &V, me: &str) -> Result<V> {
     let mut next = stamp.lease;
     next.gen = next.gen.max(st.lease.gen);
     st.lease = next;
+    let from = s(v, "from");
+    if !from.is_empty() && from != me {
+        let known_name = st
+            .acked
+            .get(from)
+            .and_then(|a| a["name"].as_str())
+            .map(String::from)
+            .or_else(|| {
+                peers()
+                    .ok()
+                    .and_then(|seen| name_of(from, &seen).map(String::from))
+            });
+        if let Some(name) = known_name {
+            let a = json!({"name":name,"epoch":st.lease.epoch,"gen":st.lease.gen,"at":now()});
+            st.acked.retain(|_, v| v["name"] != name);
+            st.acked.insert(from.into(), a);
+        }
+    }
     let current = p.read()?;
     st.fingerprint(&p, &current);
     p.save(&st)?;
@@ -640,6 +658,45 @@ pub fn tick(me: &str, fast: bool, lines: &mut Lines) -> Result<()> {
         }
     }
     Ok(())
+}
+pub fn sync_receiver_acks(me: &str) -> Result<()> {
+    let metas = survey(me)?;
+    for p in known() {
+        let Ok(st) = p.load() else {
+            continue;
+        };
+        if st.lease.epoch == 0 || st.lease.holder == me {
+            continue;
+        }
+        for (name, m) in &metas {
+            let id = s(m, "id");
+            if id.is_empty() || id == me {
+                continue;
+            }
+            let other = at(m, &p);
+            let _ = ack(&p, name, id, &other, None);
+        }
+    }
+    Ok(())
+}
+pub fn receiver_behind(me: &str) -> Vec<(String, u64, u64)> {
+    let mut out = Vec::new();
+    for p in known() {
+        let Ok(st) = p.load() else {
+            continue;
+        };
+        if st.lease.epoch == 0 || st.lease.holder == me {
+            continue;
+        }
+        let stale = st
+            .acked
+            .values()
+            .any(|a| (n(a, "epoch"), n(a, "gen")) < (st.lease.epoch, st.lease.gen));
+        if stale {
+            out.push((p.key, st.lease.epoch, st.lease.gen));
+        }
+    }
+    out
 }
 pub fn status(me: &str) -> Result<Vec<V>> {
     let list = machines();
