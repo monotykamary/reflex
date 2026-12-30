@@ -33,6 +33,14 @@ function toBase64(bytes) {
   return out
 }
 
+function isAccessibilityTrusted() {
+  try {
+    return Boolean($.AXIsProcessTrusted())
+  } catch {
+    return false
+  }
+}
+
 function auxEventData(keyCode, down) {
   const buf = new Uint8Array(128)
   // NXEventData.compound.subType (offset 2, SInt16) = NX_SUBTYPE_AUX_CONTROL_BUTTONS (8)
@@ -50,42 +58,46 @@ function auxEventData(keyCode, down) {
 }
 
 function postAuxKey(keyCode) {
-  ObjC.bindFunction('dlopen', ['void*', ['string', 'int']])
-  $.dlopen('/System/Library/Frameworks/IOKit.framework/IOKit', 1)
-  ObjC.bindFunction('IOServiceMatching', ['void*', ['string']])
-  ObjC.bindFunction('IOServiceGetMatchingService', ['unsigned int', ['unsigned int', 'void*']])
-  ObjC.bindFunction('IOServiceOpen', ['int', ['unsigned int', 'unsigned int', 'unsigned int', 'unsigned int*']])
-  ObjC.bindFunction('IOServiceClose', ['int', ['unsigned int']])
-  ObjC.bindFunction('IOObjectRelease', ['int', ['unsigned int']])
-  ObjC.bindFunction('mach_task_self', ['unsigned int', []])
-  ObjC.bindFunction('IOHIDPostEvent', ['int', ['unsigned int', 'unsigned int', 'unsigned int', 'void*', 'unsigned int', 'unsigned int', 'unsigned int']])
-
-  const service = $.IOServiceGetMatchingService(0, $.IOServiceMatching('IOHIDSystem'))
-  if (!service) return false
-  const connect = Ref()
-  const opened = $.IOServiceOpen(service, $.mach_task_self(), 1, connect)
-  if (opened !== 0 || !connect[0]) {
-    $.IOObjectRelease(service)
-    return false
+  if (!isAccessibilityTrusted()) {
+    return { ok: false, error: ACCESSIBILITY_ERROR }
   }
-  const conn = connect[0]
   try {
-    const down = auxEventData(keyCode, true)
-    const up = auxEventData(keyCode, false)
-    const r1 = $.IOHIDPostEvent(conn, 14, 0, down.bytes, 2, 0, 0)
-    const r2 = $.IOHIDPostEvent(conn, 14, 0, up.bytes, 2, 0, 0)
-    return r1 === 0 && r2 === 0
-  } finally {
-    $.IOServiceClose(conn)
-    $.IOObjectRelease(service)
-  }
-}
+    ObjC.bindFunction('dlopen', ['void*', ['string', 'int']])
+    $.dlopen('/System/Library/Frameworks/IOKit.framework/IOKit', 1)
+    ObjC.bindFunction('IOServiceMatching', ['void*', ['string']])
+    ObjC.bindFunction('IOServiceGetMatchingService', ['unsigned int', ['unsigned int', 'void*']])
+    ObjC.bindFunction('IOServiceOpen', ['int', ['unsigned int', 'unsigned int', 'unsigned int', 'unsigned int*']])
+    ObjC.bindFunction('IOServiceClose', ['int', ['unsigned int']])
+    ObjC.bindFunction('IOObjectRelease', ['int', ['unsigned int']])
+    ObjC.bindFunction('mach_task_self', ['unsigned int', []])
+    ObjC.bindFunction('IOHIDPostEvent', ['int', ['unsigned int', 'unsigned int', 'unsigned int', 'void*', 'unsigned int', 'unsigned int', 'unsigned int']])
 
-function isAccessibilityTrusted() {
-  try {
-    return Boolean($.AXIsProcessTrusted())
-  } catch {
-    return false
+    const service = $.IOServiceGetMatchingService(0, $.IOServiceMatching('IOHIDSystem'))
+    if (!service) {
+      return { ok: false, error: 'IOHIDSystem service unavailable' }
+    }
+    const connect = Ref()
+    const opened = $.IOServiceOpen(service, $.mach_task_self(), 1, connect)
+    if (opened !== 0 || !connect[0]) {
+      $.IOObjectRelease(service)
+      return { ok: false, error: 'Failed to open IOHIDSystem (' + opened + ')' }
+    }
+    const conn = connect[0]
+    try {
+      const down = auxEventData(keyCode, true)
+      const up = auxEventData(keyCode, false)
+      const r1 = $.IOHIDPostEvent(conn, 14, 0, down.bytes, 2, 0, 0)
+      const r2 = $.IOHIDPostEvent(conn, 14, 0, up.bytes, 2, 0, 0)
+      if (r1 !== 0 || r2 !== 0) {
+        return { ok: false, error: 'IOHIDPostEvent failed (' + r1 + ', ' + r2 + ')' }
+      }
+      return { ok: true }
+    } finally {
+      $.IOServiceClose(conn)
+      $.IOObjectRelease(service)
+    }
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e || 'Failed to post HID event') }
   }
 }
 
@@ -93,18 +105,22 @@ function postKey(virtualKey, flags) {
   if (!isAccessibilityTrusted()) {
     return { ok: false, error: ACCESSIBILITY_ERROR }
   }
-  const down = $.CGEventCreateKeyboardEvent(null, virtualKey, true)
-  const up = $.CGEventCreateKeyboardEvent(null, virtualKey, false)
-  if (!down || !up) {
-    return { ok: false, error: 'Failed to create keyboard event' }
+  try {
+    const down = $.CGEventCreateKeyboardEvent(null, virtualKey, true)
+    const up = $.CGEventCreateKeyboardEvent(null, virtualKey, false)
+    if (!down || !up) {
+      return { ok: false, error: 'Failed to create keyboard event' }
+    }
+    if (flags) {
+      $.CGEventSetFlags(down, flags)
+      $.CGEventSetFlags(up, flags)
+    }
+    $.CGEventPost(HID_TAP, down)
+    $.CGEventPost(HID_TAP, up)
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e || 'Failed to post keyboard event') }
   }
-  if (flags) {
-    $.CGEventSetFlags(down, flags)
-    $.CGEventSetFlags(up, flags)
-  }
-  $.CGEventPost(HID_TAP, down)
-  $.CGEventPost(HID_TAP, up)
-  return { ok: true }
 }
 
 function symbolicHotKey(id) {
@@ -124,32 +140,43 @@ function symbolicHotKey(id) {
 }
 
 function runTask(launchPath, args) {
-  const task = $.NSTask.alloc.init
-  task.launchPath = $(launchPath)
-  task.arguments = $(args)
-  const pipe = $.NSPipe.pipe
-  task.standardOutput = pipe
-  task.standardError = $.NSPipe.pipe
-  task.launch
-  task.waitUntilExit
-  const data = pipe.fileHandleForReading.readDataToEndOfFile
-  const out = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)) || ''
-  return { status: Number(task.terminationStatus), stdout: out }
+  try {
+    const task = $.NSTask.alloc.init
+    task.launchPath = $(launchPath)
+    task.arguments = $(args)
+    const outPipe = $.NSPipe.pipe
+    const errPipe = $.NSPipe.pipe
+    task.standardOutput = outPipe
+    task.standardError = errPipe
+    task.launch
+    task.waitUntilExit
+    const outData = outPipe.fileHandleForReading.readDataToEndOfFile
+    const errData = errPipe.fileHandleForReading.readDataToEndOfFile
+    const out = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(outData, $.NSUTF8StringEncoding)) || ''
+    const stderr = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(errData, $.NSUTF8StringEncoding)) || ''
+    return { status: Number(task.terminationStatus), stdout: out, stderr }
+  } catch (e) {
+    return { status: -1, stdout: '', stderr: String((e && e.message) || e || 'Task launch failed') }
+  }
 }
 
 function adjustVolume(action) {
-  const app = Application.currentApplication()
-  app.includeStandardAdditions = true
-  const s = app.getVolumeSettings()
-  const current = Number(s.outputVolume) || 0
-  if (action === 'volume-mute') {
-    app.setVolume(null, { outputMuted: !Boolean(s.outputMuted) })
-    return true
+  try {
+    const app = Application.currentApplication()
+    app.includeStandardAdditions = true
+    const s = app.getVolumeSettings()
+    const current = Number(s.outputVolume) || 0
+    if (action === 'volume-mute') {
+      app.setVolume(null, { outputMuted: !Boolean(s.outputMuted) })
+      return { ok: true }
+    }
+    const delta = action === 'volume-up' ? 6 : -6
+    const next = Math.max(0, Math.min(100, current + delta))
+    app.setVolume(null, { outputVolume: next, outputMuted: next === 0 && action === 'volume-down' })
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e || 'Volume adjustment failed') }
   }
-  const delta = action === 'volume-up' ? 6 : -6
-  const next = Math.max(0, Math.min(100, current + delta))
-  app.setVolume(null, { outputVolume: next, outputMuted: next === 0 && action === 'volume-down' })
-  return true
 }
 
 function toggleDnd() {
@@ -190,20 +217,24 @@ function toggleDnd() {
           }
         }
       }
-    } catch {}
+    } catch (e) {
+      if (!err) err = String((e && e.message) || e || '')
+    }
   } else if (!err) {
     err = ACCESSIBILITY_ERROR
   }
 
   // Try a user-installed Focus / Do Not Disturb shortcut if available.
-  try {
-    const listed = runTask('/usr/bin/shortcuts', ['list'])
-    if (listed.status === 0) {
-      const names = listed.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-      const match = names.find(n => /^(toggle )?do not disturb$/i.test(n))
-      if (match && runTask('/usr/bin/shortcuts', ['run', match]).status === 0) return { ok: true }
+  const listed = runTask('/usr/bin/shortcuts', ['list'])
+  if (listed.status === 0) {
+    const names = listed.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    const match = names.find(n => /^(toggle )?do not disturb$/i.test(n))
+    if (match) {
+      const ran = runTask('/usr/bin/shortcuts', ['run', match])
+      if (ran.status === 0) return { ok: true }
+      if (!err && ran.stderr.trim()) err = ran.stderr.trim()
     }
-  } catch {}
+  }
 
   return {
     ok: false,
@@ -216,16 +247,15 @@ function lockScreen() {
     ObjC.bindFunction('dlopen', ['void*', ['string', 'int']])
     ObjC.bindFunction('dlsym', ['void*', ['void*', 'string']])
     const handle = $.dlopen('/System/Library/PrivateFrameworks/login.framework/Versions/Current/login', 1)
-    if (handle && $.dlsym(handle, 'SACLockScreenImmediate')) {
-      ObjC.bindFunction('SACLockScreenImmediate', ['void', []])
-      $.SACLockScreenImmediate()
-      return { ok: true }
+    if (!handle || !$.dlsym(handle, 'SACLockScreenImmediate')) {
+      return { ok: false, error: 'SACLockScreenImmediate unavailable on this Mac' }
     }
-  } catch {}
-  const keyRes = postKey(12, FLAG_COMMAND | FLAG_CONTROL)
-  if (keyRes.ok) return { ok: true }
-  if (runTask('/usr/bin/pmset', ['displaysleepnow']).status === 0) return { ok: true }
-  return { ok: false, error: keyRes.error || 'Failed to lock screen' }
+    ObjC.bindFunction('SACLockScreenImmediate', ['void', []])
+    $.SACLockScreenImmediate()
+    return { ok: true, requested: true, verified: false }
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e || 'Failed to invoke SACLockScreenImmediate') }
+  }
 }
 
 function run(args) {
@@ -235,43 +265,70 @@ function run(args) {
   switch (action) {
     case 'volume-mute':
     case 'volume-down':
-    case 'volume-up':
-      ok = adjustVolume(action)
+    case 'volume-up': {
+      const res = adjustVolume(action)
+      ok = res.ok
+      err = res.error || ''
       break
+    }
     case 'brightness-up': {
-      ok = postAuxKey(NX_KEYTYPE_BRIGHTNESS_UP)
-      if (!ok) {
+      const aux = postAuxKey(NX_KEYTYPE_BRIGHTNESS_UP)
+      if (aux.ok) {
+        ok = true
+      } else if (aux.error === ACCESSIBILITY_ERROR) {
+        ok = false
+        err = aux.error
+      } else {
         const res = postKey(144, 0)
         ok = res.ok
-        err = res.error || ''
+        err = res.error || aux.error || ''
       }
       break
     }
     case 'brightness-down': {
-      ok = postAuxKey(NX_KEYTYPE_BRIGHTNESS_DOWN)
-      if (!ok) {
+      const aux = postAuxKey(NX_KEYTYPE_BRIGHTNESS_DOWN)
+      if (aux.ok) {
+        ok = true
+      } else if (aux.error === ACCESSIBILITY_ERROR) {
+        ok = false
+        err = aux.error
+      } else {
         const res = postKey(145, 0)
         ok = res.ok
-        err = res.error || ''
+        err = res.error || aux.error || ''
       }
       break
     }
-    case 'media-play':
-      ok = postAuxKey(NX_KEYTYPE_PLAY)
+    case 'media-play': {
+      const res = postAuxKey(NX_KEYTYPE_PLAY)
+      ok = res.ok
+      err = res.error || ''
       break
-    case 'media-next':
-      ok = postAuxKey(NX_KEYTYPE_NEXT)
+    }
+    case 'media-next': {
+      const res = postAuxKey(NX_KEYTYPE_NEXT)
+      ok = res.ok
+      err = res.error || ''
       break
-    case 'media-prev':
-      ok = postAuxKey(NX_KEYTYPE_PREVIOUS)
+    }
+    case 'media-prev': {
+      const res = postAuxKey(NX_KEYTYPE_PREVIOUS)
+      ok = res.ok
+      err = res.error || ''
       break
+    }
     case 'mission-control': {
-      const ws = $.NSWorkspace.sharedWorkspace
-      ok = Boolean(ws.openURL($.NSURL.fileURLWithPath($('/System/Applications/Mission Control.app'))))
+      try {
+        const ws = $.NSWorkspace.sharedWorkspace
+        ok = Boolean(ws.openURL($.NSURL.fileURLWithPath($('/System/Applications/Mission Control.app'))))
+      } catch (e) {
+        ok = false
+        err = String((e && e.message) || e || '')
+      }
       if (!ok) {
         const res = postKey(126, FLAG_CONTROL)
         ok = res.ok
-        err = res.error || ''
+        err = res.error || err || ''
       }
       break
     }
@@ -290,13 +347,31 @@ function run(args) {
     }
     case 'lock': {
       const res = lockScreen()
-      ok = res.ok
-      err = res.error || ''
-      break
+      if (res.ok) {
+        return JSON.stringify({
+          ok: true,
+          action,
+          requested: Boolean(res.requested),
+          verified: Boolean(res.verified),
+        })
+      }
+      return JSON.stringify({
+        ok: false,
+        action,
+        error: res.error || 'Failed to lock screen',
+      })
     }
-    case 'sleep':
-      ok = runTask('/usr/bin/pmset', ['sleepnow']).status === 0
-      break
+    case 'sleep': {
+      const res = runTask('/usr/bin/pmset', ['sleepnow'])
+      if (res.status === 0) {
+        return JSON.stringify({ ok: true, action: 'system-sleep', requested: true })
+      }
+      return JSON.stringify({
+        ok: false,
+        action: 'system-sleep',
+        error: (res.stderr || res.stdout || '').trim() || 'Failed to put Mac to sleep',
+      })
+    }
     default:
       return JSON.stringify({ ok: false, error: 'Unsupported action' })
   }

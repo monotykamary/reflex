@@ -15,26 +15,43 @@ function stringOrNull(value) {
   }
 }
 
-function isScreenLocked() {
+function probeScreenLock() {
   try {
     const raw = $.CGSessionCopyCurrentDictionary()
-    if (!raw) return false
+    if (!raw) return { locked: null, lockUnknown: true }
     const dict = ObjC.castRefToObject(raw)
-    const session = ObjC.deepUnwrap(dict) || {}
-    return Boolean(session.CGSSessionScreenIsLocked)
+    if (!dict || (typeof dict.isNil === 'function' && dict.isNil())) {
+      return { locked: null, lockUnknown: true }
+    }
+    const session = ObjC.deepUnwrap(dict)
+    if (!session || typeof session !== 'object') {
+      return { locked: null, lockUnknown: true }
+    }
+    return { locked: Boolean(session.CGSSessionScreenIsLocked), lockUnknown: false }
   } catch {
-    return false
+    return { locked: null, lockUnknown: true }
   }
 }
 
 function run() {
-  const locked = isScreenLocked()
-  if (locked) {
+  const lockProbe = probeScreenLock()
+  if (lockProbe.locked === true) {
     return JSON.stringify({
       ok: true,
       bundleId: null,
       appName: null,
       locked: true,
+      lockUnknown: false,
+      supported: true,
+    })
+  }
+  if (lockProbe.lockUnknown) {
+    return JSON.stringify({
+      ok: true,
+      bundleId: null,
+      appName: null,
+      locked: null,
+      lockUnknown: true,
       supported: true,
     })
   }
@@ -52,6 +69,7 @@ function run() {
     bundleId,
     appName,
     locked: false,
+    lockUnknown: false,
     supported: true,
   })
 }

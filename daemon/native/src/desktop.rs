@@ -64,12 +64,16 @@ struct FocusTracker {
     initialized: bool,
     gen: u64,
     bundle_id: Option<String>,
-    locked: bool,
+    locked: Option<bool>,
 }
 
 impl FocusTracker {
-    fn record(&mut self, bundle_id: Option<String>, locked: bool) -> u64 {
-        let normalized_bundle = if locked { None } else { bundle_id };
+    fn record(&mut self, bundle_id: Option<String>, locked: Option<bool>) -> u64 {
+        let normalized_bundle = if locked == Some(false) {
+            bundle_id
+        } else {
+            None
+        };
         if !self.initialized
             || self.bundle_id != normalized_bundle
             || self.locked != locked
@@ -282,6 +286,18 @@ impl Manager {
         viewer_resize: Option<&Value>,
         reset: bool,
     ) -> Result<Arc<Upstream>> {
+        self.start_with_upgrade(app, id, mode, viewer_resize, reset, false)
+            .await
+    }
+    async fn start_with_upgrade(
+        &self,
+        app: &Shared,
+        id: &str,
+        mode: Option<bool>,
+        viewer_resize: Option<&Value>,
+        reset: bool,
+        allow_upgrade: bool,
+    ) -> Result<Arc<Upstream>> {
         ensure!(valid(id), "Invalid machine");
         let mut list = machines();
         if id != LOCAL && !list.iter().any(|m| m["id"] == id && m["online"] == true) {
@@ -312,10 +328,17 @@ impl Manager {
         let base = self.settings(app, None).await?;
         let settings = settings::for_viewer(&base["settings"], viewer_resize);
         if let Some(up) = &e.up {
+            let requested_ro = mode.unwrap_or(up.readonly);
+            // Never silently stop and restart an already-running read-only desktop
+            // into writable mode unless the caller explicitly requests an upgrade.
+            if up.readonly && !requested_ro && !allow_upgrade {
+                up.life.event(Event::Touch);
+                return Ok(up.clone());
+            }
             let changed = !up.readonly
                 && m["os"] == "macos"
                 && up.viewer_resize != settings::viewer_resize(&settings);
-            if mode.unwrap_or(up.readonly) == up.readonly && !changed {
+            if requested_ro == up.readonly && !changed {
                 up.life.event(Event::Touch);
                 return Ok(up.clone());
             }
@@ -329,9 +352,7 @@ impl Manager {
             e.life.event(Event::Reset);
         }
         ensure!(e.life.phase() == Phase::Stopped, "Desktop is in backoff");
-        if let Some(ro) = mode {
-            e.readonly = ro
-        }
+        e.readonly = mode.unwrap_or(false);
         if e.readonly {
             app.broker.read_only(id).await
         } else {
@@ -451,7 +472,17 @@ impl Manager {
         ALLOWED_ACTIONS.contains(&action)
     }
 
+    #[cfg(test)]
     fn record_focus(&self, id: &str, bundle_id: Option<String>, locked: bool) -> u64 {
+        self.record_focus_state(id, bundle_id, Some(locked))
+    }
+
+    fn record_focus_state(
+        &self,
+        id: &str,
+        bundle_id: Option<String>,
+        locked: Option<bool>,
+    ) -> u64 {
         let mut map = self.focus.lock().unwrap();
         map.entry(id.to_owned())
             .or_default()
@@ -463,6 +494,7 @@ impl Manager {
         map.get(id).map_or(0, FocusTracker::current)
     }
 
+    #[cfg(test)]
     fn check_focus_gen(&self, id: &str, expected: u64) -> Result<(), u64> {
         if expected == 0 {
             return Ok(());
@@ -470,6 +502,250 @@ impl Manager {
         let current = self.current_focus_gen(id);
         if current != expected {
             return Err(current);
+        }
+        Ok(())
+    }
+
+    fn parse_context_output(&self, id: &str, parsed: &Value) -> Result<Value> {
+        ensure!(
+            parsed.is_object() && parsed["ok"] == true,
+            "Invalid Mac context output"
+        );
+        let lock_unknown = parsed["lockUnknown"] == true || !parsed["locked"].is_boolean();
+        let locked = if lock_unknown {
+            None
+        } else {
+            parsed["locked"].as_bool()
+        };
+        let bundle_id = if locked == Some(false) {
+            parsed["bundleId"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        let app_name = if locked == Some(false) {
+            parsed["appName"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        let focus_gen = self.record_focus_state(id, bundle_id.clone(), locked);
+        Ok(json!({
+            "ok": true,
+            "bundleId": bundle_id,
+            "appName": app_name,
+            "locked": locked,
+            "lockUnknown": lock_unknown,
+            "focusGen": focus_gen,
+            "supported": true
+        }))
+    }
+
+    fn parse_action_output(&self, id: &str, action: &str, stdout: &[u8]) -> (StatusCode, Value) {
+        let Ok(parsed) = serde_json::from_slice::<Value>(stdout) else {
+            return (
+                StatusCode::BAD_GATEWAY,
+                json!({"ok": false, "action": action, "error": "Invalid action output"}),
+            );
+        };
+        if !parsed.is_object() {
+            return (
+                StatusCode::BAD_GATEWAY,
+                json!({"ok": false, "action": action, "error": "Invalid action output"}),
+            );
+        }
+        let Some(ok) = parsed.get("ok").and_then(Value::as_bool) else {
+            return (
+                StatusCode::BAD_GATEWAY,
+                json!({"ok": false, "action": action, "error": "Invalid action output"}),
+            );
+        };
+        let reported_action = parsed["action"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(action);
+        if ok {
+            let mut resp = json!({
+                "ok": true,
+                "action": reported_action,
+                "focusGen": self.current_focus_gen(id),
+            });
+            if let Some(requested) = parsed.get("requested").and_then(Value::as_bool) {
+                resp["requested"] = json!(requested);
+            }
+            if let Some(verified) = parsed.get("verified").and_then(Value::as_bool) {
+                resp["verified"] = json!(verified);
+            }
+            (StatusCode::OK, resp)
+        } else {
+            let msg = parsed["error"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Action failed");
+            (
+                StatusCode::OK,
+                json!({"ok": false, "action": reported_action, "error": msg}),
+            )
+        }
+    }
+
+    fn validate_cached_focus(
+        &self,
+        id: &str,
+        expected_gen: Option<u64>,
+        expected_bundle: Option<&str>,
+    ) -> Result<(), (StatusCode, Value)> {
+        let map = self.focus.lock().unwrap();
+        let current = map.get(id).map_or(0, FocusTracker::current);
+        if let Some(tracker) = map.get(id) {
+            if tracker.initialized {
+                if tracker.locked == Some(true) {
+                    return Err((
+                        StatusCode::LOCKED,
+                        json!({
+                            "ok": false,
+                            "locked": true,
+                            "stale": true,
+                            "focusGen": current,
+                            "error": "Desktop is locked"
+                        }),
+                    ));
+                }
+                if tracker.locked.is_none() {
+                    return Err((
+                        StatusCode::LOCKED,
+                        json!({
+                            "ok": false,
+                            "lockUnknown": true,
+                            "stale": true,
+                            "focusGen": current,
+                            "error": "Desktop lock state unknown"
+                        }),
+                    ));
+                }
+            }
+        }
+        if let Some(exp) = expected_gen {
+            if current != exp {
+                return Err((
+                    StatusCode::CONFLICT,
+                    json!({
+                        "ok": false,
+                        "stale": true,
+                        "focusGen": current,
+                        "error": "Desktop focus generation mismatch"
+                    }),
+                ));
+            }
+        }
+        if let Some(exp_bundle) = expected_bundle {
+            if let Some(tracker) = map.get(id).filter(|t| t.initialized) {
+                if tracker.bundle_id.as_deref() != Some(exp_bundle) {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        json!({
+                            "ok": false,
+                            "stale": true,
+                            "focusGen": current,
+                            "bundleId": tracker.bundle_id,
+                            "error": "Frontmost application changed"
+                        }),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_live_focus(
+        &self,
+        id: &str,
+        expected_gen: Option<u64>,
+        expected_bundle: Option<&str>,
+        fresh_ctx: Result<Value>,
+    ) -> Result<(), (StatusCode, Value)> {
+        let ctx = match fresh_ctx {
+            Ok(v) if v.is_object() && v["ok"] == true => v,
+            Ok(_) => {
+                return Err((
+                    StatusCode::CONFLICT,
+                    json!({
+                        "ok": false,
+                        "stale": true,
+                        "error": "Unable to verify desktop focus"
+                    }),
+                ));
+            }
+            Err(e) => {
+                return Err((
+                    StatusCode::CONFLICT,
+                    json!({
+                        "ok": false,
+                        "stale": true,
+                        "error": format!("Unable to verify desktop focus: {e}")
+                    }),
+                ));
+            }
+        };
+        let live_gen = ctx["focusGen"]
+            .as_u64()
+            .unwrap_or_else(|| self.current_focus_gen(id));
+        if ctx["locked"] == true {
+            return Err((
+                StatusCode::LOCKED,
+                json!({
+                    "ok": false,
+                    "locked": true,
+                    "stale": true,
+                    "focusGen": live_gen,
+                    "error": "Desktop is locked"
+                }),
+            ));
+        }
+        if ctx["lockUnknown"] == true || !ctx["locked"].is_boolean() {
+            return Err((
+                StatusCode::LOCKED,
+                json!({
+                    "ok": false,
+                    "lockUnknown": true,
+                    "stale": true,
+                    "focusGen": live_gen,
+                    "error": "Desktop lock state unknown"
+                }),
+            ));
+        }
+        if let Some(exp) = expected_gen {
+            if live_gen != exp {
+                return Err((
+                    StatusCode::CONFLICT,
+                    json!({
+                        "ok": false,
+                        "stale": true,
+                        "focusGen": live_gen,
+                        "bundleId": ctx["bundleId"],
+                        "error": "Desktop focus generation mismatch"
+                    }),
+                ));
+            }
+        }
+        if let Some(exp_bundle) = expected_bundle {
+            let live_bundle = ctx["bundleId"].as_str().filter(|s| !s.is_empty());
+            if live_bundle != Some(exp_bundle) {
+                return Err((
+                    StatusCode::CONFLICT,
+                    json!({
+                        "ok": false,
+                        "stale": true,
+                        "focusGen": live_gen,
+                        "bundleId": ctx["bundleId"],
+                        "error": "Frontmost application changed"
+                    }),
+                ));
+            }
         }
         Ok(())
     }
@@ -482,6 +758,7 @@ impl Manager {
                 "bundleId": Value::Null,
                 "appName": Value::Null,
                 "locked": false,
+                "lockUnknown": false,
                 "focusGen": 0,
                 "supported": false
             }));
@@ -513,32 +790,7 @@ impl Manager {
         let out = timeout(Duration::from_secs(5), cmd.kill_on_drop(true).output()).await??;
         ensure!(out.status.success(), "Mac context unavailable");
         let parsed: Value = serde_json::from_slice(&out.stdout)?;
-        let locked = parsed["locked"] == true;
-        let bundle_id = if locked {
-            None
-        } else {
-            parsed["bundleId"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-        };
-        let app_name = if locked {
-            None
-        } else {
-            parsed["appName"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-        };
-        let focus_gen = self.record_focus(id, bundle_id.clone(), locked);
-        Ok(json!({
-            "ok": true,
-            "bundleId": bundle_id,
-            "appName": app_name,
-            "locked": locked,
-            "focusGen": focus_gen,
-            "supported": true
-        }))
+        self.parse_context_output(id, &parsed)
     }
 
     async fn action_for(
@@ -567,10 +819,18 @@ impl Manager {
                 json!({"ok": false, "error": "Unknown desktop action"}),
             );
         }
-        let expected = b
+        let expected_gen = b
             .get("expectedFocusGen")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0);
+            .or_else(|| b.get("expectedGeneration"))
+            .or_else(|| b.get("expected_generation"))
+            .and_then(Value::as_u64)
+            .filter(|&g| g != 0);
+        let expected_bundle = b
+            .get("expectedBundleId")
+            .or_else(|| b.get("expected_bundle_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         if up.relay {
             let Some(cred) = up.life.credential() else {
                 return (
@@ -579,8 +839,11 @@ impl Manager {
                 );
             };
             let mut payload = json!({"machine": LOCAL, "action": action});
-            if expected != 0 {
+            if let Some(expected) = expected_gen {
                 payload["expectedFocusGen"] = json!(expected);
+            }
+            if let Some(bundle) = expected_bundle {
+                payload["expectedBundleId"] = json!(bundle);
             }
             match CLIENT
                 .post(format!("http://127.0.0.1:{}/api/desktops/action", up.port))
@@ -606,21 +869,15 @@ impl Manager {
                 }
             }
         }
-        if expected != 0 {
-            if let Err(current) = self.check_focus_gen(id, expected) {
-                return (
-                    StatusCode::OK,
-                    json!({"ok": false, "stale": true, "focusGen": current}),
-                );
+        if expected_gen.is_some() || expected_bundle.is_some() {
+            if let Err(err_resp) = self.validate_cached_focus(id, expected_gen, expected_bundle) {
+                return err_resp;
             }
-            if let Ok(ctx) = self.context_for(app, id, up).await {
-                let live = ctx["focusGen"].as_u64().unwrap_or_else(|| self.current_focus_gen(id));
-                if live != expected {
-                    return (
-                        StatusCode::OK,
-                        json!({"ok": false, "stale": true, "focusGen": live}),
-                    );
-                }
+            let fresh = self.context_for(app, id, up).await;
+            if let Err(err_resp) =
+                self.validate_live_focus(id, expected_gen, expected_bundle, fresh)
+            {
+                return err_resp;
             }
         }
         let script = format!(
@@ -665,29 +922,20 @@ impl Manager {
                 json!({"ok": false, "action": action, "error": "Mac action failed"}),
             );
         }
-        let parsed: Value = serde_json::from_slice(&out.stdout)
-            .unwrap_or_else(|_| json!({"ok": false, "error": "Invalid action output"}));
-        if parsed["ok"] == true {
-            (
-                StatusCode::OK,
-                json!({"ok": true, "action": action, "focusGen": self.current_focus_gen(id)}),
-            )
-        } else {
-            let msg = parsed["error"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Action failed");
-            (
-                StatusCode::OK,
-                json!({"ok": false, "action": action, "error": msg}),
-            )
-        }
+        self.parse_action_output(id, action, &out.stdout)
     }
 
     pub async fn control_api(&self, app: &Shared, path: &str, b: &Value) -> Response {
         let id = normalize(text(b, "machine"));
         if !valid(id) {
             return error(StatusCode::BAD_REQUEST, "Invalid desktop machine");
+        }
+        if path == "/api/desktops/control" {
+            let (status, value) = app
+                .broker
+                .control_status(id, text(b, "id"), text(b, "action"), b)
+                .await;
+            return (status, Json(value)).into_response();
         }
         let Some(up) = self.running(id).await else {
             return error(StatusCode::SERVICE_UNAVAILABLE, "Desktop stopped");
@@ -725,27 +973,27 @@ impl Manager {
                     .control(id, text(b, "id"), text(b, "action"), b)
                     .await
             }
-            "/api/desktops/start" => match self
-                .start(
-                    app,
-                    id,
-                    Some(settings::truth(&b["readOnly"]).unwrap_or(false)),
-                    b.get("viewerResize"),
-                    true,
-                )
-                .await
-            {
-                Ok(_) => json!({"ok":true,"machine":id,"url":format!("/desktop/{id}/")}),
-                Err(err) => {
-                    let slot = self.slots().await.remove(id);
-                    let code = if let Some(s) = slot {
-                        s.lock().await.code.clone()
-                    } else {
-                        "start_failed".into()
-                    };
-                    json!({"ok":false,"code":code,"error":err.to_string()})
+            "/api/desktops/start" => {
+                let mode = settings::truth(&b["readOnly"]);
+                let allow_upgrade = settings::truth(&b["upgrade"])
+                    .or_else(|| settings::truth(&b["allowUpgrade"]))
+                    .unwrap_or(false);
+                match self
+                    .start_with_upgrade(app, id, mode, b.get("viewerResize"), true, allow_upgrade)
+                    .await
+                {
+                    Ok(up) => json!({"ok":true,"machine":id,"readOnly":up.readonly,"url":format!("/desktop/{id}/")}),
+                    Err(err) => {
+                        let slot = self.slots().await.remove(id);
+                        let code = if let Some(s) = slot {
+                            s.lock().await.code.clone()
+                        } else {
+                            "start_failed".into()
+                        };
+                        json!({"ok":false,"code":code,"error":err.to_string()})
+                    }
                 }
-            },
+            }
             "/api/desktops/stop" => {
                 let stopped = self.stop(id).await;
                 app.broker.writable(id).await;
@@ -813,9 +1061,10 @@ impl Manager {
                                 id,
                             )
                         };
+                    let running_ro = self.running(id).await.is_some_and(|u| u.readonly);
                     let clean = format!("{base}/desktop/{target}/");
                     let mut url = format!("{clean}?g={grant}");
-                    if mode == "direct" {
+                    if mode == "direct" && !running_ro {
                         // The grant redirect preserves sizing parameters. Never put the
                         // full settings object or a change of access mode into a URL.
                         let config = self.settings(app, None).await?;
@@ -826,7 +1075,7 @@ impl Manager {
                             url.push_str("&rxResize=off");
                         }
                     }
-                    json!({"ok":true,"mode":mode,"machine":id,"baseUrl":base,"cleanUrl":clean,"url":url})
+                    json!({"ok":true,"mode":mode,"machine":id,"readOnly":running_ro,"baseUrl":base,"cleanUrl":clean,"url":url})
                 }
             }
             "/api/machine/pausing" => {
@@ -979,6 +1228,7 @@ mod tests {
                 "bundleId": Value::Null,
                 "appName": Value::Null,
                 "locked": false,
+                "lockUnknown": false,
                 "focusGen": 0,
                 "supported": false
             })
@@ -1010,7 +1260,7 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body["ok"], false);
 
-        // Stale expectedFocusGen returns {ok: false, stale: true, focusGen: current} without executing.
+        // Stale expectedFocusGen returns 409 Conflict without executing osascript.
         let current = app
             .desktop
             .record_focus(LOCAL, Some("com.apple.Terminal".into()), false);
@@ -1024,8 +1274,232 @@ mod tests {
                 &json!({"action": "lock", "expectedFocusGen": 99}),
             )
             .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["stale"], true);
+        assert_eq!(body["focusGen"], 1);
+
+        // Mismatched expectedBundleId returns 409 Conflict without executing osascript.
+        let (status, body) = app
+            .desktop
+            .action_for(
+                &app,
+                LOCAL,
+                &rw,
+                &json!({"action": "volume-up", "expectedBundleId": "com.apple.Safari"}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["stale"], true);
+
+        // Locked host returns 423 Locked without executing osascript.
+        let locked_gen = app.desktop.record_focus(LOCAL, None, true);
+        let (status, body) = app
+            .desktop
+            .action_for(
+                &app,
+                LOCAL,
+                &rw,
+                &json!({"action": "volume-up", "expectedGeneration": locked_gen}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::LOCKED);
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["locked"], true);
+    }
+
+    #[test]
+    fn live_focus_validation_rejects_errors_locked_unknown_and_mismatches() {
+        let manager = Manager::default();
+        let g = manager.record_focus(LOCAL, Some("com.apple.Terminal".into()), false);
+        assert_eq!(g, 1);
+
+        // Context read failure fails closed with 409 Conflict (never proceeds).
+        let (status, body) = manager
+            .validate_live_focus(
+                LOCAL,
+                Some(1),
+                Some("com.apple.Terminal"),
+                Err(anyhow::anyhow!("context read failed")),
+            )
+            .unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["ok"], false);
+
+        // Locked host fails closed with 423 Locked.
+        let (status, body) = manager
+            .validate_live_focus(
+                LOCAL,
+                Some(1),
+                None,
+                Ok(json!({"ok": true, "locked": true, "lockUnknown": false, "focusGen": 1, "bundleId": null})),
+            )
+            .unwrap_err();
+        assert_eq!(status, StatusCode::LOCKED);
+        assert_eq!(body["locked"], true);
+
+        // Unknown lock state fails closed with 423 Locked.
+        let (status, body) = manager
+            .validate_live_focus(
+                LOCAL,
+                Some(1),
+                None,
+                Ok(json!({"ok": true, "locked": null, "lockUnknown": true, "focusGen": 1, "bundleId": null})),
+            )
+            .unwrap_err();
+        assert_eq!(status, StatusCode::LOCKED);
+        assert_eq!(body["lockUnknown"], true);
+
+        // Bundle mismatch fails with 409 Conflict.
+        let (status, body) = manager
+            .validate_live_focus(
+                LOCAL,
+                Some(1),
+                Some("com.apple.Safari"),
+                Ok(json!({"ok": true, "locked": false, "lockUnknown": false, "focusGen": 1, "bundleId": "com.apple.Terminal"})),
+            )
+            .unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["stale"], true);
+
+        // Generation mismatch fails with 409 Conflict.
+        let (status, body) = manager
+            .validate_live_focus(
+                LOCAL,
+                Some(1),
+                Some("com.apple.Terminal"),
+                Ok(json!({"ok": true, "locked": false, "lockUnknown": false, "focusGen": 2, "bundleId": "com.apple.Terminal"})),
+            )
+            .unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["focusGen"], 2);
+
+        // Exact match succeeds.
+        assert!(manager
+            .validate_live_focus(
+                LOCAL,
+                Some(1),
+                Some("com.apple.Terminal"),
+                Ok(json!({"ok": true, "locked": false, "lockUnknown": false, "focusGen": 1, "bundleId": "com.apple.Terminal"})),
+            )
+            .is_ok());
+    }
+
+    #[test]
+    fn context_and_action_parsers_enforce_honest_outputs() {
+        let manager = Manager::default();
+
+        // context.js lockUnknown preserves locked: null and never coerces to false.
+        let unknown = manager
+            .parse_context_output(
+                LOCAL,
+                &json!({"ok": true, "bundleId": "com.apple.Safari", "appName": "Safari", "locked": null, "lockUnknown": true}),
+            )
+            .unwrap();
+        assert!(unknown["locked"].is_null());
+        assert_eq!(unknown["lockUnknown"], true);
+        assert!(unknown["bundleId"].is_null());
+
+        // Malformed / missing-ok action output is rejected with 502 Bad Gateway.
+        for bad in [
+            b"not json".as_slice(),
+            b"[]".as_slice(),
+            b"{\"action\":\"lock\"}".as_slice(),
+            b"{\"ok\":\"yes\"}".as_slice(),
+        ] {
+            let (status, body) = manager.parse_action_output(LOCAL, "lock", bad);
+            assert_eq!(status, StatusCode::BAD_GATEWAY);
+            assert_eq!(body["ok"], false);
+        }
+
+        // Honest lock output preserves requested/verified flags.
+        let (status, body) = manager.parse_action_output(
+            LOCAL,
+            "lock",
+            br#"{"ok":true,"action":"lock","requested":true,"verified":false}"#,
+        );
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!({"ok": false, "stale": true, "focusGen": 1}));
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["requested"], true);
+        assert_eq!(body["verified"], false);
+
+        // Honest sleep output preserves system-sleep + requested: true.
+        let (status, body) = manager.parse_action_output(
+            LOCAL,
+            "sleep",
+            br#"{"ok":true,"action":"system-sleep","requested":true}"#,
+        );
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["action"], "system-sleep");
+        assert_eq!(body["requested"], true);
+    }
+
+    #[test]
+    fn desktop_jxa_scripts_respect_safety_invariants() {
+        let action_js = include_str!("desktop/action.js");
+        assert!(
+            !action_js.contains("displaysleepnow"),
+            "lock must never fall back to pmset displaysleepnow"
+        );
+        assert!(action_js.contains("SACLockScreenImmediate"));
+        assert!(action_js.contains("verified: false"));
+        assert!(action_js.contains("system-sleep"));
+        // postAuxKey must verify Accessibility trust before touching IOHIDSystem.
+        let aux_section = action_js
+            .split("function postAuxKey")
+            .nth(1)
+            .expect("postAuxKey present");
+        let aux_body = aux_section
+            .split("function postKey")
+            .next()
+            .expect("postKey follows postAuxKey");
+        assert!(aux_body.contains("isAccessibilityTrusted()"));
+        assert!(aux_body.contains("ACCESSIBILITY_ERROR"));
+
+        let context_js = include_str!("desktop/context.js");
+        assert!(context_js.contains("lockUnknown: true"));
+        assert!(context_js.contains("locked: null"));
+    }
+
+    #[tokio::test]
+    async fn start_preserves_running_readonly_stream_without_explicit_upgrade() {
+        let (_dir, app) = test_app().await;
+        let ro = Arc::new(running_upstream("macos", true));
+        {
+            let slot = app
+                .desktop
+                .entries
+                .lock()
+                .await
+                .entry(LOCAL.into())
+                .or_default()
+                .clone();
+            let mut e = slot.lock().await;
+            e.life = ro.life.clone();
+            e.readonly = true;
+            e.up = Some(ro.clone());
+        }
+
+        // Calling /api/desktops/start with omitted readOnly or readOnly: false (no upgrade flag)
+        // preserves the existing read-only upstream without stopping/kicking viewers.
+        for payload in [
+            json!({"machine": LOCAL}),
+            json!({"machine": LOCAL, "readOnly": false}),
+        ] {
+            let reply = app
+                .desktop
+                .api(&app, "/api/desktops/start", &payload)
+                .await
+                .unwrap();
+            assert_eq!(reply["ok"], true, "{payload} -> {reply}");
+            assert_eq!(reply["readOnly"], true, "{payload} -> {reply}");
+            let current = app.desktop.running(LOCAL).await.unwrap();
+            assert!(Arc::ptr_eq(&current, &ro));
+            assert!(current.readonly);
+            assert_eq!(current.life.phase(), Phase::Running);
+        }
     }
 
     #[tokio::test]

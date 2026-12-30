@@ -54,6 +54,25 @@ fn text<'a>(v: &'a Value, k: &str) -> &'a str {
 fn error(code: StatusCode, msg: &str) -> Response {
     (code, Json(json!({"ok":false,"error":msg}))).into_response()
 }
+#[derive(Debug)]
+struct HttpError {
+    status: StatusCode,
+    message: String,
+}
+impl HttpError {
+    fn new(status: StatusCode, message: impl Into<String>) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            status,
+            message: message.into(),
+        })
+    }
+}
+impl std::fmt::Display for HttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for HttpError {}
 struct Config {
     data: PathBuf,
     web: PathBuf,
@@ -216,7 +235,7 @@ async fn api(
             return media::serve(&app, &body, &headers, method == Method::HEAD).await
         }
         "/api/upload" => return media::upload(&app, &body).await,
-        "/api/desktops/context" | "/api/desktops/action" => {
+        "/api/desktops/context" | "/api/desktops/action" | "/api/desktops/control" => {
             return app.desktop.control_api(&app, &path, &body).await
         }
         _ => {}
@@ -252,7 +271,13 @@ async fn api(
     };
     match result {
         Ok(v) => Json(v).into_response(),
-        Err(e) => error(StatusCode::BAD_REQUEST, &e.to_string()),
+        Err(e) => {
+            if let Some(http) = e.downcast_ref::<HttpError>() {
+                error(http.status, &http.message)
+            } else {
+                error(StatusCode::BAD_REQUEST, &e.to_string())
+            }
+        }
     }
 }
 async fn websocket(

@@ -2,6 +2,7 @@
 // API can supervise leases, but never accepts tool arguments.
 use crate::{gate::Gate, text};
 use anyhow::{bail, ensure, Context, Result};
+use axum::http::StatusCode;
 
 use reflex_policies::{
     Admission, AdmissionInput, LockScreenApprovalPolicy, LockScreenApprovalPolicyInput,
@@ -446,11 +447,13 @@ struct Owner {
 }
 struct Lease {
     id: String,
+    nonce: String,
     owner: Owner,
     target: String,
     access: Access,
     state: &'static str,
     last: Instant,
+    expires_at_ms: Option<u64>,
     tool: String,
     busy: bool,
     window: Option<(u64, u64)>,
@@ -464,7 +467,18 @@ impl Lease {
         } else {
             &self.owner.pane
         };
-        json!({"id":self.id,"state":self.state,"observe":self.access.observe,"existingProfile":self.access.profile,"foreground":self.access.foreground,"controller":format!("{source} · {}",self.owner.name),"tool":self.tool,"busy":self.busy})
+        json!({
+            "id": self.id,
+            "requestNonce": self.nonce,
+            "state": self.state,
+            "observe": self.access.observe,
+            "existingProfile": self.access.profile,
+            "foreground": self.access.foreground,
+            "controller": format!("{source} · {}", self.owner.name),
+            "tool": self.tool,
+            "busy": self.busy,
+            "expiresAtMs": self.expires_at_ms,
+        })
     }
     fn marker(&self, remove: bool) {
         if let Some(dir) = signed() {
@@ -524,8 +538,13 @@ impl Sessions {
     }
     fn expire(&mut self) {
         let mut newly_expired = Vec::new();
+        let now_ms = crate::now();
         self.current.retain(|machine, l| {
-            if l.last.elapsed().as_secs() >= if l.state == "pending" { 120 } else { 300 } {
+            let timed_out = l.last.elapsed().as_secs()
+                >= if l.state == "pending" { 120 } else { 300 };
+            let past_deadline = l.state == "pending"
+                && l.expires_at_ms.is_some_and(|exp| now_ms > exp);
+            if timed_out || past_deadline {
                 self.expired.insert(machine.clone(), l.owner.clone());
                 newly_expired.push(l.id.clone());
                 false
@@ -539,6 +558,7 @@ impl Sessions {
     }
 }
 pub struct Broker {
+    boot_id: String,
     gate: Arc<Gate>,
     sessions: Mutex<Sessions>,
 }
@@ -560,6 +580,7 @@ impl Broker {
         let listener = UnixListener::bind(&path)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         let service = Arc::new(Self {
+            boot_id: Uuid::new_v4().simple().to_string(),
             gate,
             sessions: Mutex::default(),
         });
@@ -620,13 +641,64 @@ impl Broker {
             .retain(|_, l| l.owner.pane != pane)
     }
     pub async fn control(&self, machine: &str, id: &str, action: &str, meta: &Value) -> Value {
+        self.control_status(machine, id, action, meta).await.1
+    }
+    pub async fn control_status(
+        &self,
+        machine: &str,
+        id: &str,
+        action: &str,
+        meta: &Value,
+    ) -> (StatusCode, Value) {
+        let body_id = id.trim();
+        let req_id = meta
+            .get("requestId")
+            .or_else(|| meta.get("request_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let req_nonce = meta
+            .get("requestNonce")
+            .or_else(|| meta.get("request_nonce"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if !body_id.is_empty() && req_id.is_some_and(|r| r != body_id) {
+            return (StatusCode::CONFLICT, fail("Mismatched desktop request ID"));
+        }
+        let effective_id = if !body_id.is_empty() {
+            body_id
+        } else {
+            req_id.unwrap_or("")
+        };
+
         let mut st = self.sessions.lock().await;
         st.expire();
         let read_only = st.read_only.contains(machine);
         let is_lockscreen = matches!(
-            text(meta, "source").to_ascii_lowercase().as_str(),
+            text(meta, "source").trim().to_ascii_lowercase().as_str(),
             "lockscreen" | "lock_screen" | "notification"
         );
+        if is_lockscreen {
+            if meta.get("authenticated").and_then(Value::as_bool) != Some(true) {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    fail("Authentication required for approval"),
+                );
+            }
+            if effective_id.is_empty() {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    fail("Missing pending desktop request ID"),
+                );
+            }
+            if action == "stop" {
+                return (
+                    StatusCode::CONFLICT,
+                    fail("Use deny for pending notification approvals"),
+                );
+            }
+        }
         let has_policy_fields = is_lockscreen
             || [
                 "authenticated",
@@ -641,15 +713,36 @@ impl Broker {
             ]
             .iter()
             .any(|k| meta.get(*k).is_some());
-        let current_state = st
-            .current
-            .get(machine)
-            .filter(|l| l.id == id)
-            .map(|l| l.state);
+
+        let matching_lease = st.current.get(machine).filter(|l| l.id == effective_id);
+        let current_state = matching_lease.map(|l| l.state);
+        let host_expired = matching_lease.is_some_and(|l| {
+            l.state == "pending" && l.expires_at_ms.is_some_and(|exp| crate::now() > exp)
+        });
+        let nonce_mismatch = req_nonce.is_some_and(|nonce| {
+            matching_lease.is_some_and(|l| l.nonce != nonce)
+        });
+        if nonce_mismatch {
+            return (StatusCode::CONFLICT, fail("Desktop request nonce mismatch"));
+        }
+
+        // Pending-only "deny" must NEVER terminate an active or paused session.
+        if action == "deny" && matches!(current_state, Some("active" | "paused")) {
+            return (
+                StatusCode::CONFLICT,
+                fail("Cannot deny an already active desktop lease"),
+            );
+        }
+        // Keep "stop" solely for explicit Stop of active/paused sessions.
+        if action == "stop" && current_state == Some("pending") {
+            return (
+                StatusCode::CONFLICT,
+                fail("Use deny for pending desktop approval requests"),
+            );
+        }
+
         let lease_is_pending = current_state == Some("pending");
-        let is_approval_action = matches!(action, "approve" | "deny")
-            || (action == "stop" && (lease_is_pending || has_policy_fields))
-            || has_policy_fields;
+        let is_approval_action = matches!(action, "approve" | "deny") || has_policy_fields;
 
         let mut mark_resolved = false;
         if is_approval_action {
@@ -657,15 +750,17 @@ impl Broker {
                 Some(v) => v.as_bool() == Some(true),
                 None => !is_lockscreen,
             };
-            let expired = meta["expired"] == true
+            let expired = host_expired
+                || meta["expired"] == true
                 || meta["expiresAtMs"]
                     .as_u64()
                     .is_some_and(|exp| crate::now() > exp)
                 || meta["expiresAt"]
                     .as_u64()
                     .is_some_and(|exp| crate::now() > exp)
-                || st.expired_ids.iter().any(|x| x == id);
-            let resolved = st.resolved_ids.iter().any(|x| x == id)
+                || (!effective_id.is_empty() && st.expired_ids.iter().any(|x| x == effective_id));
+            let resolved = (!effective_id.is_empty()
+                && st.resolved_ids.iter().any(|x| x == effective_id))
                 || meta["alreadyResolved"] == true
                 || meta["resolved"] == true;
             let pending = lease_is_pending && meta["pending"] != false;
@@ -676,7 +771,7 @@ impl Broker {
             let deny_intent = meta
                 .get("denyIntent")
                 .and_then(Value::as_bool)
-                .unwrap_or(matches!(action, "deny" | "stop"));
+                .unwrap_or(action == "deny");
             let decision = LockScreenApprovalPolicy::run(&LockScreenApprovalPolicyInput {
                 authenticated,
                 pending,
@@ -687,58 +782,88 @@ impl Broker {
             });
             let permitted = match action {
                 "approve" => decision.approve,
-                "deny" | "stop" => decision.deny,
+                "deny" => decision.deny,
                 _ => decision.approve || decision.deny,
             };
             if !permitted {
                 if !authenticated {
-                    return fail("Authentication required for approval");
+                    return (
+                        StatusCode::UNAUTHORIZED,
+                        fail("Authentication required for approval"),
+                    );
                 }
                 if expired {
-                    return fail("Expired desktop request");
+                    return (StatusCode::CONFLICT, fail("Expired desktop request"));
                 }
                 if resolved {
-                    return fail("Approval request already resolved");
+                    return (
+                        StatusCode::CONFLICT,
+                        fail("Approval request already resolved"),
+                    );
                 }
                 if !pending {
-                    return fail(if current_state.is_some() {
-                        "Desktop state changed"
-                    } else {
-                        "Expired desktop request"
-                    });
+                    return (
+                        StatusCode::CONFLICT,
+                        fail(if current_state.is_some() {
+                            "Desktop state changed"
+                        } else {
+                            "Expired desktop request"
+                        }),
+                    );
                 }
-                return fail("Invalid approval intent");
+                return (StatusCode::BAD_REQUEST, fail("Invalid approval intent"));
             }
             mark_resolved = decision.next_resolved;
         }
 
-        let Some(l) = st.current.get_mut(machine).filter(|l| l.id == id) else {
-            return fail("Expired desktop request");
+        let Some(l) = st.current.get_mut(machine).filter(|l| l.id == effective_id) else {
+            return (StatusCode::CONFLICT, fail("Expired desktop request"));
         };
         let owner = l.owner.clone();
         match (action, l.state) {
-            ("stop", _) | ("deny", "pending") => {
+            ("deny", "pending") => {
                 st.stopped.insert(machine.into(), owner.clone());
                 st.current.remove(machine);
                 if mark_resolved {
-                    st.record_resolved(id.to_owned());
+                    st.record_resolved(effective_id.to_owned());
                 }
             }
+            ("stop", "active" | "paused") => {
+                st.stopped.insert(machine.into(), owner.clone());
+                st.current.remove(machine);
+            }
             ("pause", "active") => l.pause(),
-            ("approve", "pending") | ("resume", "paused") => {
+            ("approve", "pending") => {
                 if (read_only && !l.access.observe) || !self.gate.desktop_allowed(&owner.pane).await
                 {
-                    return fail("Permission Guard or a read-only desktop blocks control");
+                    return (
+                        StatusCode::FORBIDDEN,
+                        fail("Permission Guard or a read-only desktop blocks control"),
+                    );
+                }
+                l.state = "active";
+                l.expires_at_ms = None;
+                l.stop = watch::channel(false).0;
+                l.last = Instant::now();
+                l.marker(false);
+                if mark_resolved {
+                    st.record_resolved(effective_id.to_owned());
+                }
+            }
+            ("resume", "paused") => {
+                if (read_only && !l.access.observe) || !self.gate.desktop_allowed(&owner.pane).await
+                {
+                    return (
+                        StatusCode::FORBIDDEN,
+                        fail("Permission Guard or a read-only desktop blocks control"),
+                    );
                 }
                 l.state = "active";
                 l.stop = watch::channel(false).0;
                 l.last = Instant::now();
                 l.marker(false);
-                if mark_resolved {
-                    st.record_resolved(id.to_owned());
-                }
             }
-            _ => return fail("Desktop state changed"),
+            _ => return (StatusCode::CONFLICT, fail("Desktop state changed")),
         }
         self.gate
             .audit_desktop(
@@ -752,11 +877,14 @@ impl Broker {
                 },
             )
             .await;
-        success(
-            st.current
-                .get(machine)
-                .map(Lease::status)
-                .unwrap_or_default(),
+        (
+            StatusCode::OK,
+            success(
+                st.current
+                    .get(machine)
+                    .map(Lease::status)
+                    .unwrap_or_default(),
+            ),
         )
     }
     async fn request(&self, b: &Value) -> Result<Value> {
@@ -909,13 +1037,20 @@ impl Broker {
                 || machines
                     .iter()
                     .any(|m| m["id"] == origin && m["online"] != false && m["os"] == "macos");
+            let lease_id = Uuid::new_v4().to_string();
             let l = Lease {
-                id: Uuid::new_v4().to_string(),
+                nonce: format!("{}-{lease_id}", self.boot_id),
+                id: lease_id,
                 owner: identity.clone(),
                 target: text(target, "target").into(),
                 access,
                 state: if trusted { "active" } else { "pending" },
                 last: Instant::now(),
+                expires_at_ms: if trusted {
+                    None
+                } else {
+                    Some(crate::now().saturating_add(120_000))
+                },
                 tool: tool.into(),
                 busy: false,
                 window: None,
@@ -1116,6 +1251,7 @@ mod tests {
                 machine.to_owned(),
                 Lease {
                     id: lease_id.to_owned(),
+                    nonce: format!("{}-{lease_id}", broker.boot_id),
                     owner: Owner {
                         origin: "foreign-lane".into(),
                         pane: "p-lock".into(),
@@ -1125,6 +1261,7 @@ mod tests {
                     access: Access::default(),
                     state: "pending",
                     last: Instant::now(),
+                    expires_at_ms: Some(crate::now().saturating_add(120_000)),
                     tool: "request".into(),
                     busy: false,
                     window: None,
@@ -1255,6 +1392,116 @@ mod tests {
             text(&replay, "error").contains("already resolved"),
             "{replay}"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pending_only_deny_never_stops_active_lease_and_enforces_host_deadline() -> Result<()> {
+        let (_dir, broker) = test_broker_with_pending_lease("this-mac", "lease-active").await?;
+        let nonce = broker.status("this-mac").await["requestNonce"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // "stop" is rejected on a pending lease (must use "deny").
+        let (stop_pending_status, stop_pending_body) = broker
+            .control_status("this-mac", "lease-active", "stop", &json!({}))
+            .await;
+        assert_eq!(stop_pending_status, StatusCode::CONFLICT);
+        assert_eq!(stop_pending_body["ok"], false);
+        assert_eq!(broker.status("this-mac").await["state"], "pending");
+
+        // Notification source without authenticated: true fails with 401.
+        let (unauth_status, _) = broker
+            .control_status(
+                "this-mac",
+                "",
+                "approve",
+                &json!({"source": "notification", "requestId": "lease-active", "requestNonce": nonce}),
+            )
+            .await;
+        assert_eq!(unauth_status, StatusCode::UNAUTHORIZED);
+
+        // Wrong requestNonce fails with 409 Conflict.
+        let (bad_nonce_status, _) = broker
+            .control_status(
+                "this-mac",
+                "",
+                "approve",
+                &json!({"source": "notification", "authenticated": true, "requestId": "lease-active", "requestNonce": "wrong-nonce"}),
+            )
+            .await;
+        assert_eq!(bad_nonce_status, StatusCode::CONFLICT);
+
+        // Matching requestId + requestNonce + authenticated approves cleanly.
+        let (approve_status, approve_body) = broker
+            .control_status(
+                "this-mac",
+                "",
+                "approve",
+                &json!({"source": "notification", "authenticated": true, "requestId": "lease-active", "requestNonce": nonce}),
+            )
+            .await;
+        assert_eq!(approve_status, StatusCode::OK, "{approve_body}");
+        assert_eq!(approve_body["result"]["state"], "active");
+
+        // Pending-only "deny" against an already-active lease returns 409 Conflict and NEVER terminates it!
+        let (deny_active_status, deny_active_body) = broker
+            .control_status(
+                "this-mac",
+                "lease-active",
+                "deny",
+                &json!({"source": "notification", "authenticated": true}),
+            )
+            .await;
+        assert_eq!(deny_active_status, StatusCode::CONFLICT, "{deny_active_body}");
+        assert_eq!(deny_active_body["ok"], false);
+        assert_eq!(broker.status("this-mac").await["state"], "active");
+
+        // Notification "stop" against active lease is also rejected with 409 without killing active lease.
+        let (notif_stop_status, _) = broker
+            .control_status(
+                "this-mac",
+                "lease-active",
+                "stop",
+                &json!({"source": "notification", "authenticated": true}),
+            )
+            .await;
+        assert_eq!(notif_stop_status, StatusCode::CONFLICT);
+        assert_eq!(broker.status("this-mac").await["state"], "active");
+
+        // Explicit in-app "stop" on active lease succeeds.
+        let (stop_status, stop_body) = broker
+            .control_status("this-mac", "lease-active", "stop", &json!({}))
+            .await;
+        assert_eq!(stop_status, StatusCode::OK, "{stop_body}");
+        assert!(broker.status("this-mac").await.is_null());
+
+        // Authoritative host deadline on pending lease rejects BOTH approve and deny even without client expiresAtMs.
+        let (_dir2, broker2) = test_broker_with_pending_lease("this-mac", "lease-exp").await?;
+        broker2
+            .sessions
+            .lock()
+            .await
+            .current
+            .get_mut("this-mac")
+            .unwrap()
+            .expires_at_ms = Some(1);
+        for action in ["approve", "deny"] {
+            let (st, body) = broker2
+                .control_status(
+                    "this-mac",
+                    "lease-exp",
+                    action,
+                    &json!({"source": "notification", "authenticated": true}),
+                )
+                .await;
+            assert_eq!(st, StatusCode::CONFLICT, "{action}: {body}");
+            assert!(
+                text(&body, "error").contains("Expired"),
+                "{action}: {body}"
+            );
+        }
         Ok(())
     }
 }

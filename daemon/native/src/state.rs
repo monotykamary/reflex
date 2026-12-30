@@ -3,7 +3,11 @@ use anyhow::{bail, ensure, Context};
 use axum::extract::ws::{Message, WebSocket};
 use gdp_wired_macros::gdp_fun;
 use reflex_policies::{LockScreenApprovalPolicy, LockScreenApprovalPolicyInput};
-use std::{collections::VecDeque, time::Instant};
+use std::{
+    collections::{HashSet, VecDeque},
+    time::Instant,
+};
+use uuid::Uuid;
 
 gdp_fun! {
  pub fn Transition {
@@ -66,13 +70,15 @@ struct Queued {
     data: Value,
     clock: Dispatch,
 }
-#[derive(Default)]
 pub struct Model {
     pub agents: Vec<Value>,
     pub machines: std::collections::BTreeMap<String, String>,
     pub folders: Vec<Value>,
+    boot_id: String,
+    nonce_seq: u64,
     inbox: Vec<Value>,
     pending: Vec<Queued>,
+    pending_approvals: HashSet<u64>,
     resolved_approvals: VecDeque<u64>,
     dispatch: Arc<tokio::sync::Notify>,
     pub changed: Arc<tokio::sync::Notify>,
@@ -80,6 +86,27 @@ pub struct Model {
     next: u64,
     online: bool,
     started: Option<Instant>,
+}
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            agents: Vec::new(),
+            machines: std::collections::BTreeMap::new(),
+            folders: Vec::new(),
+            boot_id: Uuid::new_v4().simple().to_string(),
+            nonce_seq: 0,
+            inbox: Vec::new(),
+            pending: Vec::new(),
+            pending_approvals: HashSet::new(),
+            resolved_approvals: VecDeque::new(),
+            dispatch: Arc::new(tokio::sync::Notify::new()),
+            changed: Arc::new(tokio::sync::Notify::new()),
+            receipts: Vec::new(),
+            next: 0,
+            online: false,
+            started: None,
+        }
+    }
 }
 fn find<'a>(agents: &'a [Value], pane: &str) -> Option<&'a Value> {
     agents.iter().find(|a| a["pane"] == pane)
@@ -110,8 +137,21 @@ impl Model {
     }
     pub fn post(&mut self, mut i: Value) -> u64 {
         let id = self.id();
+        self.nonce_seq += 1;
+        let approval_nonce = format!("{}-{id}-{}", self.boot_id, self.nonce_seq);
+        let (approve_key, deny_key) = if i["followUp"] == true {
+            (None, None)
+        } else {
+            i["options"]
+                .as_array()
+                .map(|opts| classify_binary_options(opts))
+                .unwrap_or((None, None))
+        };
         i["id"] = json!(id);
         i["at"] = json!(self.time());
+        i["approvalNonce"] = json!(approval_nonce);
+        i["approveKey"] = json!(approve_key);
+        i["denyKey"] = json!(deny_key);
         self.changed.notify_one();
         self.inbox.insert(0, i);
         self.inbox.truncate(60);
@@ -203,8 +243,21 @@ impl Model {
         self.agents = agents
     }
     fn enqueue(&mut self, action: Value, label: String, item: u64, undo: u64) -> Value {
+        self.enqueue_with_veto(action, label, item, undo, None)
+    }
+    fn enqueue_with_veto(
+        &mut self,
+        action: Value,
+        label: String,
+        item: u64,
+        undo: u64,
+        veto_pane: Option<String>,
+    ) -> Value {
         let due = self.time().saturating_add(undo);
-        let d = json!({"ok":true,"id":self.id(),"label":label,"item":item,"action":action,"due":due,"left":undo});
+        let mut d = json!({"ok":true,"queued":true,"id":self.id(),"label":label,"item":item,"action":action,"due":due,"left":undo});
+        if let Some(pane) = veto_pane.filter(|p| !p.is_empty()) {
+            d["_vetoPane"] = json!(pane);
+        }
         self.dispatch.notify_one();
         self.changed.notify_one();
         self.pending.push(Queued {
@@ -218,44 +271,205 @@ impl Model {
     }
     fn drain_at(&mut self, cancel: Option<u64>, now: u64) -> Vec<Value> {
         let mut due = vec![];
+        let mut resolved = vec![];
+        let mut released = vec![];
         self.pending.retain_mut(|entry| {
             let d = &mut entry.data;
             let left = d["due"].as_u64().unwrap().saturating_sub(now);
             d["left"] = json!(left);
             let id = d["item"].as_u64().unwrap_or_default();
+            let cancelled = cancel.is_some_and(|c| d["id"] == c);
             entry
                 .clock
                 .step(DispatchInput {
                     now,
                     tick: cancel.is_none(),
-                    cancelled: cancel.is_some_and(|c| d["id"] == c),
+                    cancelled,
                     current: id == 0 || self.inbox.iter().any(|i| i["id"] == id),
                 })
                 .expect("bounded dispatch transition");
             if entry.clock.state().fire {
                 due.push(d.clone());
                 self.inbox.retain(|i| i["id"] != id);
+                if id != 0 {
+                    resolved.push(id);
+                }
+            } else if !entry.clock.state().pending && id != 0 {
+                released.push(id);
             }
             entry.clock.state().pending
         });
+        for id in released {
+            self.pending_approvals.remove(&id);
+        }
+        for id in resolved {
+            self.pending_approvals.remove(&id);
+            self.record_resolved_approval(id);
+        }
         due
     }
 }
 
-fn is_deny_label(label: &str) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OptionRole {
+    Approve,
+    Deny,
+    Other,
+}
+
+fn tokenize_label(label: &str) -> Vec<String> {
+    let normalized = label.replace(['’', '‘', '`'], "'");
+    normalized
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .map(|tok| tok.trim_matches('\'').to_ascii_lowercase())
+        .filter(|tok| !tok.is_empty())
+        .collect()
+}
+
+fn is_persistent_grant(tokens: &[String]) -> bool {
+    if tokens.iter().any(|t| {
+        matches!(
+            t.as_str(),
+            "always"
+                | "forever"
+                | "permanent"
+                | "permanently"
+                | "remember"
+                | "session"
+                | "workspace"
+                | "project"
+                | "repo"
+                | "repository"
+                | "directory"
+                | "folder"
+                | "all"
+                | "trust"
+                | "auto"
+                | "every"
+                | "whenever"
+                | "again"
+                | "future"
+                | "persist"
+                | "persistent"
+        )
+    }) {
+        return true;
+    }
+    for pair in tokens.windows(2) {
+        if matches!(
+            (pair[0].as_str(), pair[1].as_str()),
+            ("don't", "ask") | ("dont", "ask") | ("never", "ask") | ("this", "session")
+        ) {
+            return true;
+        }
+    }
+    for triple in tokens.windows(3) {
+        if triple[0] == "do" && triple[1] == "not" && triple[2] == "ask" {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_approve_token(t: &str) -> bool {
+    matches!(t, "yes" | "allow" | "approve" | "accept" | "confirm" | "permit")
+}
+
+fn is_deny_token(t: &str) -> bool {
     matches!(
-        label
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .trim_end_matches(',')
-            .to_lowercase()
-            .as_str(),
-        "no" | "reject" | "deny" | "cancel" | "decline"
+        t,
+        "no" | "deny"
+            | "denied"
+            | "reject"
+            | "rejected"
+            | "decline"
+            | "declined"
+            | "cancel"
+            | "cancelled"
+            | "canceled"
+            | "refuse"
+            | "refused"
+            | "disallow"
+            | "forbid"
+            | "block"
+            | "abort"
     )
 }
 
+fn is_negation_token(t: &str) -> bool {
+    matches!(t, "not" | "don't" | "dont" | "never")
+}
+
+fn classify_option_label(label: &str) -> OptionRole {
+    let tokens = tokenize_label(label);
+    if tokens.is_empty() || is_persistent_grant(&tokens) {
+        return OptionRole::Other;
+    }
+    if (tokens.len() >= 2 && tokens[0] == "do" && tokens[1] == "not")
+        || is_negation_token(&tokens[0])
+    {
+        return OptionRole::Deny;
+    }
+    if is_deny_token(&tokens[0]) {
+        let has_unnegated_approve = tokens[1..].iter().enumerate().any(|(idx, tok)| {
+            if !is_approve_token(tok) {
+                return false;
+            }
+            let prev = tokens.get(idx).map(String::as_str);
+            let prev2 = idx
+                .checked_sub(1)
+                .and_then(|i| tokens.get(i))
+                .map(String::as_str);
+            !(prev.is_some_and(is_negation_token)
+                || (prev == Some("not") && prev2 == Some("do")))
+        });
+        if has_unnegated_approve {
+            return OptionRole::Other;
+        }
+        return OptionRole::Deny;
+    }
+    if is_approve_token(&tokens[0]) {
+        if tokens[1..].iter().any(|t| {
+            is_deny_token(t) || is_negation_token(t) || matches!(t.as_str(), "skip" | "stop")
+        }) {
+            return OptionRole::Other;
+        }
+        return OptionRole::Approve;
+    }
+    OptionRole::Other
+}
+
+fn classify_binary_options(options: &[Value]) -> (Option<String>, Option<String>) {
+    if options.len() != 2 {
+        return (None, None);
+    }
+    let k0 = text(&options[0], "key").trim();
+    let k1 = text(&options[1], "key").trim();
+    if k0.is_empty() || k1.is_empty() || k0 == k1 {
+        return (None, None);
+    }
+    let a0 = text(&options[0]["action"], "key").trim();
+    let a1 = text(&options[1]["action"], "key").trim();
+    if !a0.is_empty() && !a1.is_empty() && a0 == a1 {
+        return (None, None);
+    }
+    let r0 = classify_option_label(text(&options[0], "label"));
+    let r1 = classify_option_label(text(&options[1], "label"));
+    match (r0, r1) {
+        (OptionRole::Approve, OptionRole::Deny) => (Some(k0.to_owned()), Some(k1.to_owned())),
+        (OptionRole::Deny, OptionRole::Approve) => (Some(k1.to_owned()), Some(k0.to_owned())),
+        _ => (None, None),
+    }
+}
+
+fn is_deny_label(label: &str) -> bool {
+    classify_option_label(label) == OptionRole::Deny
+}
+
 fn public_dispatch(mut d: Value) -> Value {
+    if let Some(o) = d.as_object_mut() {
+        o.remove("_vetoPane");
+    }
     if let Some(a) = d["action"].as_object_mut() {
         a.remove("expectedQuestion");
     }
@@ -511,6 +725,14 @@ pub fn start(app: Shared) {
             for d in due {
                 let app = app.clone();
                 tokio::spawn(async move {
+                    if let Some(veto_pane) = d
+                        .get("_vetoPane")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    {
+                        app.gate.veto(veto_pane).await;
+                        app.broker.revoke_pane(veto_pane).await;
+                    }
                     let outcome = execute(&app, &d).await;
                     let ok = outcome.is_ok();
                     let detail = outcome.unwrap_or_else(|e| e.to_string());
@@ -574,40 +796,120 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
         }
         "/api/answer" => {
             let inbox_item = s.inbox.iter().find(|i| i["id"] == item).cloned();
+            let req_pane = b
+                .get("pane")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|p| !p.is_empty());
+            let req_nonce = b
+                .get("approvalNonce")
+                .or_else(|| b.get("approval_nonce"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|n| !n.is_empty());
+            let req_key = b.get("key").and_then(Value::as_str).map(str::trim);
+            let source = b
+                .get("source")
+                .and_then(Value::as_str)
+                .map(|v| v.trim().to_ascii_lowercase());
+            let is_lockscreen = matches!(
+                source.as_deref(),
+                Some("lockscreen" | "lock_screen" | "notification")
+            );
+            let intent = match b.get("intent") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(raw)) => match raw.trim().to_ascii_lowercase().as_str() {
+                    "approve" => Some("approve"),
+                    "deny" => Some("deny"),
+                    _ => {
+                        return Err(HttpError::new(
+                            StatusCode::BAD_REQUEST,
+                            "invalid approval intent",
+                        ))
+                    }
+                },
+                Some(_) => {
+                    return Err(HttpError::new(
+                        StatusCode::BAD_REQUEST,
+                        "invalid approval intent",
+                    ))
+                }
+            };
+            let requires_strict_auth = is_lockscreen || intent.is_some();
+            let authenticated = match b.get("authenticated") {
+                Some(v) => v.as_bool() == Some(true),
+                None => !requires_strict_auth,
+            };
+            if !authenticated {
+                return Err(HttpError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "approval requires authentication",
+                ));
+            }
+            if let (Some(expected_pane), Some(live_item)) = (req_pane, inbox_item.as_ref()) {
+                if text(live_item, "pane") != expected_pane {
+                    return Err(HttpError::new(
+                        StatusCode::CONFLICT,
+                        "approval pane mismatch",
+                    ));
+                }
+            }
+            if let (Some(expected_nonce), Some(live_item)) = (req_nonce, inbox_item.as_ref()) {
+                if text(live_item, "approvalNonce") != expected_nonce {
+                    return Err(HttpError::new(
+                        StatusCode::CONFLICT,
+                        "approval nonce mismatch",
+                    ));
+                }
+            }
             let opt = inbox_item.as_ref().and_then(|i| {
                 i["options"]
                     .as_array()
                     .and_then(|os| os.iter().find(|o| o["key"] == b["key"]))
                     .cloned()
             });
-            let already_queued = s.pending.iter().any(|d| d.data["item"] == item);
-            let already_resolved = already_queued
+            let already_pending = s.pending_approvals.contains(&item)
+                || s.pending.iter().any(|d| d.data["item"] == item);
+            let already_resolved = already_pending
                 || s.resolved_approvals.contains(&item)
                 || b["alreadyResolved"] == true
                 || b["resolved"] == true;
             let pending = inbox_item.is_some() && b["pending"] != false;
-            let is_lockscreen = matches!(
-                text(b, "source").to_ascii_lowercase().as_str(),
-                "lockscreen" | "lock_screen" | "notification"
-            );
-            let authenticated = match b.get("authenticated") {
-                Some(v) => v.as_bool() == Some(true),
-                None => !is_lockscreen,
-            };
-            let expired = b["expired"] == true
+            let host_expired = inbox_item
+                .as_ref()
+                .and_then(|i| {
+                    i["expiresAtMs"]
+                        .as_u64()
+                        .or_else(|| i["expires_at_ms"].as_u64())
+                })
+                .is_some_and(|exp| now() > exp);
+            let expired = host_expired
+                || b["expired"] == true
                 || b["expiresAtMs"].as_u64().is_some_and(|exp| now() > exp)
                 || b["expiresAt"].as_u64().is_some_and(|exp| now() > exp);
             let inferred_deny = opt
                 .as_ref()
                 .is_some_and(|o| is_deny_label(text(o, "label")));
-            let approve_intent = b
-                .get("approveIntent")
-                .and_then(Value::as_bool)
-                .unwrap_or(!inferred_deny);
-            let deny_intent = b
-                .get("denyIntent")
-                .and_then(Value::as_bool)
-                .unwrap_or(inferred_deny);
+            let (approve_intent, deny_intent) = match intent {
+                Some("approve") => (
+                    true,
+                    b.get("denyIntent").and_then(Value::as_bool).unwrap_or(false),
+                ),
+                Some("deny") => (
+                    b.get("approveIntent")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    true,
+                ),
+                _ => (
+                    b.get("approveIntent")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(!inferred_deny),
+                    b.get("denyIntent")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(inferred_deny),
+                ),
+            };
 
             let decision = LockScreenApprovalPolicy::run(&LockScreenApprovalPolicyInput {
                 authenticated,
@@ -619,21 +921,60 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
             });
             if !(decision.approve || decision.deny) {
                 if !authenticated {
-                    bail!("approval requires authentication");
+                    return Err(HttpError::new(
+                        StatusCode::UNAUTHORIZED,
+                        "approval requires authentication",
+                    ));
                 }
                 if expired {
-                    bail!("approval request expired");
+                    return Err(HttpError::new(
+                        StatusCode::CONFLICT,
+                        "approval request expired",
+                    ));
                 }
                 if already_resolved {
-                    bail!("approval request already resolved");
+                    return Err(HttpError::new(
+                        StatusCode::CONFLICT,
+                        "approval request already resolved",
+                    ));
                 }
                 if !pending {
-                    bail!("stale item");
+                    return Err(HttpError::new(StatusCode::CONFLICT, "stale item"));
                 }
-                bail!("invalid approval intent");
+                return Err(HttpError::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid approval intent",
+                ));
             }
-            let i = inbox_item.context("stale item")?;
-            let opt = opt.context("invalid choice")?;
+            let i = inbox_item
+                .ok_or_else(|| HttpError::new(StatusCode::CONFLICT, "stale item"))?;
+            if requires_strict_auth {
+                let Some(approve_key) = i["approveKey"].as_str().filter(|k| !k.is_empty()) else {
+                    return Err(HttpError::new(
+                        StatusCode::CONFLICT,
+                        "prompt does not support binary approval",
+                    ));
+                };
+                let Some(deny_key) = i["denyKey"].as_str().filter(|k| !k.is_empty()) else {
+                    return Err(HttpError::new(
+                        StatusCode::CONFLICT,
+                        "prompt does not support binary approval",
+                    ));
+                };
+                let expected_key = if decision.approve {
+                    approve_key
+                } else {
+                    deny_key
+                };
+                if req_key != Some(expected_key) {
+                    return Err(HttpError::new(
+                        StatusCode::CONFLICT,
+                        "approval intent does not match option key",
+                    ));
+                }
+            }
+            let opt = opt
+                .ok_or_else(|| HttpError::new(StatusCode::BAD_REQUEST, "invalid choice"))?;
             let label = text(&opt, "label").to_owned();
             let pane = text(&i, "pane").to_owned();
             let mut action = opt["action"].clone();
@@ -643,15 +984,9 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
                     action["followUp"] = json!(true);
                 }
             }
-            let d = s.enqueue(action, label.clone(), item, app.cfg.undo);
-            if decision.next_resolved {
-                s.record_resolved_approval(item);
-            }
-            drop(s);
-            if decision.deny || is_deny_label(&label) {
-                app.gate.veto(&pane).await;
-                app.broker.revoke_pane(&pane).await
-            }
+            let veto_pane = (decision.deny || is_deny_label(&label)).then_some(pane);
+            let d = s.enqueue_with_veto(action, label, item, app.cfg.undo, veto_pane);
+            s.pending_approvals.insert(item);
             Ok(d)
         }
         "/api/send" | "/api/resume" | "/api/spawn" => {
@@ -1017,5 +1352,406 @@ mod tests {
             replay_denied.to_string().contains("already resolved"),
             "{replay_denied}"
         );
+    }
+
+    #[test]
+    fn binary_option_classifier_handles_allow_deny_and_rejects_unsafe_menus() {
+        let opt = |key: &str, label: &str| {
+            json!({
+                "key": key,
+                "label": label,
+                "action": {"type": "press", "pane": "t1", "key": key}
+            })
+        };
+
+        // Safe single-use binary prompts.
+        assert_eq!(
+            classify_binary_options(&[opt("1", "Allow now"), opt("2", "Do not allow")]),
+            (Some("1".into()), Some("2".into()))
+        );
+        assert_eq!(
+            classify_binary_options(&[opt("1", "Allow once"), opt("2", "Deny")]),
+            (Some("1".into()), Some("2".into()))
+        );
+        assert_eq!(
+            classify_binary_options(&[opt("y", "Approve"), opt("n", "Reject")]),
+            (Some("y".into()), Some("n".into()))
+        );
+        // Reversed order maps approveKey/denyKey to the right keys.
+        assert_eq!(
+            classify_binary_options(&[opt("1", "Do not allow"), opt("2", "Allow once")]),
+            (Some("2".into()), Some("1".into()))
+        );
+        assert_eq!(
+            classify_binary_options(&[opt("1", "No, cancel"), opt("2", "Yes, proceed (y)")]),
+            (Some("2".into()), Some("1".into()))
+        );
+
+        // Persistent / broad grants MUST be rejected from binary lock-screen approval.
+        for persistent in [
+            vec![opt("1", "Always allow"), opt("2", "Deny")],
+            vec![opt("1", "Allow for session"), opt("2", "Do not allow")],
+            vec![opt("1", "Yes, don't ask again"), opt("2", "No")],
+            vec![opt("1", "Allow all in workspace"), opt("2", "Reject")],
+        ] {
+            assert_eq!(classify_binary_options(&persistent), (None, None), "{persistent:?}");
+        }
+
+        // Localized / unrecognized prompts MUST fail closed.
+        for localized in [
+            vec![opt("1", "Oui"), opt("2", "Non")],
+            vec![opt("1", "Sí"), opt("2", "No")],
+            vec![opt("1", "許可"), opt("2", "拒否")],
+        ] {
+            assert_eq!(classify_binary_options(&localized), (None, None), "{localized:?}");
+        }
+
+        // Single-option, 3-option, arbitrary, and duplicate-key menus MUST fail closed.
+        assert_eq!(classify_binary_options(&[opt("1", "Allow once")]), (None, None));
+        assert_eq!(
+            classify_binary_options(&[
+                opt("1", "Yes"),
+                opt("2", "Always allow"),
+                opt("3", "No"),
+            ]),
+            (None, None)
+        );
+        assert_eq!(
+            classify_binary_options(&[opt("1", "Use Rust"), opt("2", "Use TypeScript")]),
+            (None, None)
+        );
+        assert_eq!(
+            classify_binary_options(&[opt("1", "Allow once"), opt("1", "Deny")]),
+            (None, None)
+        );
+        // Word boundary check: "Allow now" is NOT a deny label; "Do not allow" IS a deny label.
+        assert!(!is_deny_label("Allow now"));
+        assert!(is_deny_label("Do not allow"));
+    }
+
+    #[tokio::test]
+    async fn answer_rejects_restart_nonce_collision_wrong_pane_and_intent_mismatch() {
+        let (_dir1, app1) = test_app().await;
+        let id1 = post_sample_ask(&app1).await;
+        let item1 = app1.state.lock().await.inbox[0].clone();
+        let nonce1 = text(&item1, "approvalNonce").to_owned();
+        assert_eq!(id1, 1);
+        assert!(!nonce1.is_empty());
+        assert_eq!(item1["approveKey"], "1");
+        assert_eq!(item1["denyKey"], "2");
+
+        // Simulated daemon restart produces a fresh boot_id and nonce for new item #1.
+        let (_dir2, app2) = test_app().await;
+        let id2 = post_sample_ask(&app2).await;
+        let item2 = app2.state.lock().await.inbox[0].clone();
+        let nonce2 = text(&item2, "approvalNonce").to_owned();
+        assert_eq!(id2, 1);
+        assert_ne!(nonce1, nonce2);
+
+        // Stale approvalNonce from prior daemon boot is rejected with 409 Conflict.
+        let stale_nonce = api(
+            &app2,
+            "/api/answer",
+            &json!({
+                "item": 1,
+                "pane": "t-lock",
+                "key": "1",
+                "approvalNonce": nonce1,
+                "source": "notification",
+                "intent": "approve",
+                "authenticated": true
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            stale_nonce.downcast_ref::<HttpError>().map(|e| e.status),
+            Some(StatusCode::CONFLICT)
+        );
+
+        // Wrong pane is rejected with 409 Conflict.
+        let wrong_pane = api(
+            &app2,
+            "/api/answer",
+            &json!({
+                "item": 1,
+                "pane": "other-pane",
+                "key": "1",
+                "approvalNonce": nonce2,
+                "source": "notification",
+                "intent": "approve",
+                "authenticated": true
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            wrong_pane.downcast_ref::<HttpError>().map(|e| e.status),
+            Some(StatusCode::CONFLICT)
+        );
+
+        // Notification source without explicit authenticated: true fails with 401.
+        for bad_auth in [
+            json!({"item": 1, "pane": "t-lock", "key": "1", "approvalNonce": nonce2, "source": "notification", "intent": "approve"}),
+            json!({"item": 1, "pane": "t-lock", "key": "1", "approvalNonce": nonce2, "source": "notification", "intent": "approve", "authenticated": false}),
+            json!({"item": 1, "pane": "t-lock", "key": "1", "approvalNonce": nonce2, "intent": "approve"}),
+        ] {
+            let err = api(&app2, "/api/answer", &bad_auth).await.unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<HttpError>().map(|e| e.status),
+                Some(StatusCode::UNAUTHORIZED),
+                "{bad_auth} -> {err}"
+            );
+        }
+
+        // Deny intent paired with approve key MUST be rejected (Deny can never execute affirmative!).
+        let deny_with_approve_key = api(
+            &app2,
+            "/api/answer",
+            &json!({
+                "item": 1,
+                "pane": "t-lock",
+                "key": "1",
+                "approvalNonce": nonce2,
+                "source": "notification",
+                "intent": "deny",
+                "authenticated": true
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            deny_with_approve_key
+                .downcast_ref::<HttpError>()
+                .map(|e| e.status),
+            Some(StatusCode::CONFLICT)
+        );
+
+        // Approve intent paired with deny key MUST also be rejected.
+        let approve_with_deny_key = api(
+            &app2,
+            "/api/answer",
+            &json!({
+                "item": 1,
+                "pane": "t-lock",
+                "key": "2",
+                "approvalNonce": nonce2,
+                "source": "notification",
+                "intent": "approve",
+                "authenticated": true
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            approve_with_deny_key
+                .downcast_ref::<HttpError>()
+                .map(|e| e.status),
+            Some(StatusCode::CONFLICT)
+        );
+
+        // Matching nonce + pane + intent + key + authenticated succeeds and reports queued: true.
+        let ok = api(
+            &app2,
+            "/api/answer",
+            &json!({
+                "item": 1,
+                "pane": "t-lock",
+                "key": "1",
+                "approvalNonce": nonce2,
+                "source": "notification",
+                "intent": "approve",
+                "authenticated": true
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok["ok"], true);
+        assert_eq!(ok["queued"], true);
+        assert!(ok["id"].as_u64().is_some());
+    }
+
+    #[tokio::test]
+    async fn answer_enforces_host_deadline_and_non_binary_rejection() {
+        let (_dir, app) = test_app().await;
+
+        // Authoritative host expiresAtMs on item rejects BOTH approve and deny even if request omits it.
+        let expired_item = app.state.lock().await.post(json!({
+            "kind": "ask",
+            "pane": "t-exp",
+            "agent": "claude · repo",
+            "title": "needs you",
+            "body": "Run command?",
+            "expiresAtMs": 1,
+            "options": [
+                {"key": "1", "label": "Allow once", "action": {"type": "press", "pane": "t-exp", "key": "1"}},
+                {"key": "2", "label": "Do not allow", "action": {"type": "press", "pane": "t-exp", "key": "2"}}
+            ]
+        }));
+        for (intent, key) in [("approve", "1"), ("deny", "2")] {
+            let err = api(
+                &app,
+                "/api/answer",
+                &json!({
+                    "item": expired_item,
+                    "pane": "t-exp",
+                    "key": key,
+                    "source": "notification",
+                    "intent": intent,
+                    "authenticated": true
+                }),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<HttpError>().map(|e| e.status),
+                Some(StatusCode::CONFLICT),
+                "{intent}: {err}"
+            );
+            assert!(err.to_string().contains("expired"), "{err}");
+        }
+
+        // Persistent-grant prompt has approveKey=null, denyKey=null and is rejected for notification approval.
+        let persistent_item = app.state.lock().await.post(json!({
+            "kind": "ask",
+            "pane": "t-persist",
+            "agent": "claude · repo",
+            "title": "needs you",
+            "body": "Always allow bash?",
+            "options": [
+                {"key": "1", "label": "Always allow", "action": {"type": "press", "pane": "t-persist", "key": "1"}},
+                {"key": "2", "label": "Deny", "action": {"type": "press", "pane": "t-persist", "key": "2"}}
+            ]
+        }));
+        {
+            let st = app.state.lock().await;
+            let posted = st.inbox.iter().find(|i| i["id"] == persistent_item).unwrap();
+            assert!(posted["approveKey"].is_null());
+            assert!(posted["denyKey"].is_null());
+        }
+        let err = api(
+            &app,
+            "/api/answer",
+            &json!({
+                "item": persistent_item,
+                "pane": "t-persist",
+                "key": "1",
+                "source": "notification",
+                "intent": "approve",
+                "authenticated": true
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<HttpError>().map(|e| e.status),
+            Some(StatusCode::CONFLICT)
+        );
+    }
+
+    #[tokio::test]
+    async fn answer_cancel_undo_releases_pending_reservation_for_reanswer() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        let cfg = Config {
+            data: data.clone(),
+            web: data.clone(),
+            home: data.to_string_lossy().into_owned(),
+            core: data.join("core.sock").to_string_lossy().into_owned(),
+            sock: data.join("herdr.sock").to_string_lossy().into_owned(),
+            backend: "core".into(),
+            bind: "127.0.0.1".into(),
+            port: 0,
+            token: "test-token".into(),
+            show: false,
+            harness: "claude".into(),
+            undo: 5_000,
+        };
+        let gate = gate::Gate::new(&cfg.data, &cfg.core).await.unwrap();
+        let feed = feed::Feed::new(&cfg.data, &cfg.core).await.unwrap();
+        let alerts = feed::Alerts::new(&cfg.data, "test-hash");
+        let broker = cua::Broker::new(&cfg.data, gate.clone()).await.unwrap();
+        let app = Arc::new(App {
+            cfg,
+            relay: None,
+            broker,
+            feed,
+            gate,
+            state: Mutex::new(Model::default()),
+            snapshots: tokio::sync::watch::channel(String::new()).0,
+            alert_snapshots: tokio::sync::watch::channel(String::new()).0,
+            alerts,
+            phones: Default::default(),
+            auth: Default::default(),
+            desktop: Default::default(),
+        });
+
+        let item = post_sample_ask(&app).await;
+        // First answer (deny) is queued inside the undo window, not yet resolved.
+        let first = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "pane": "t-lock", "key": "2", "source": "notification", "intent": "deny", "authenticated": true}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(first["ok"], true);
+        assert_eq!(first["queued"], true);
+        let dispatch_id = first["id"].as_u64().unwrap();
+        {
+            let st = app.state.lock().await;
+            assert!(st.pending_approvals.contains(&item));
+            assert!(!st.resolved_approvals.contains(&item));
+            assert!(st.inbox.iter().any(|i| i["id"] == item));
+        }
+
+        // Duplicate while queued is still rejected.
+        assert!(api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "pane": "t-lock", "key": "1", "source": "notification", "intent": "approve", "authenticated": true}),
+        )
+        .await
+        .is_err());
+
+        // Cancel (Undo) releases pending_approvals without marking resolved_approvals.
+        let cancelled = api(&app, "/api/cancel", &json!({"id": dispatch_id}))
+            .await
+            .unwrap();
+        assert_eq!(cancelled["ok"], true);
+        assert_eq!(cancelled["cancelled"], true);
+        {
+            let st = app.state.lock().await;
+            assert!(!st.pending_approvals.contains(&item));
+            assert!(!st.resolved_approvals.contains(&item));
+            assert!(st.inbox.iter().any(|i| i["id"] == item));
+        }
+
+        // Answering again after Undo succeeds cleanly!
+        let second = api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "pane": "t-lock", "key": "1", "source": "notification", "intent": "approve", "authenticated": true}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(second["ok"], true);
+        assert_eq!(second["queued"], true);
+
+        // Once actually drained/executed, item moves to resolved_approvals and cannot replay.
+        let fired = app.state.lock().await.drain_at(None, 5_000);
+        assert_eq!(fired.len(), 1);
+        {
+            let st = app.state.lock().await;
+            assert!(!st.pending_approvals.contains(&item));
+            assert!(st.resolved_approvals.contains(&item));
+        }
+        assert!(api(
+            &app,
+            "/api/answer",
+            &json!({"item": item, "pane": "t-lock", "key": "1"}),
+        )
+        .await
+        .is_err());
     }
 }
