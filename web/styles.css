@@ -7417,6 +7417,8 @@ html[data-reflex-host="palette"] #root { display: none; }
   color: var(--key-ink); font: 600 11px/1 var(--rounded); white-space: nowrap;
 }
 
+.rkbd.with-minipad.cmd-grid-open .rkbd-minipad-slot { display: none; }
+.rkbd.with-minipad.cmd-grid-open .rkbd-well { min-height: 258px; }
 .rkbd-minipad-slot,
 .rkbd-mini-pad,
 .rx-mini-pad {

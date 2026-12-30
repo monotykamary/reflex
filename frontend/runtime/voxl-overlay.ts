@@ -1606,6 +1606,8 @@
     #rx-keydeck-host .rkbd-cmd-tile.destructive .rkbd-cmd-name { color: #fca5a5; }
     #rx-keydeck-host .rkbd-cmd-name { font: 600 12.5px/1.15 var(--rx-rounded); color: var(--rx-key-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
     #rx-keydeck-host .rkbd-cmd-chord { font: 600 10.5px/1 ui-monospace, "SF Mono", monospace; color: var(--rx-key-sub); }
+    #rx-keydeck-host .rkbd.with-minipad.cmd-grid-open .rkbd-minipad-slot { display: none; }
+    #rx-keydeck-host .rkbd.with-minipad.cmd-grid-open .rkbd-well { min-height: 258px; }
     #rx-keydeck-host .rkbd.with-minipad { --key-h: 27px; --key-bottom-h: 29px; --key-media-h: 20px; --row-gap: 3px; }
     #rx-keydeck-host .rkbd-minipad-slot { position: relative; width: 52%; min-width: 196px; max-width: 340px; height: 68px; margin: 6px auto 2px; border-radius: 12px; background: rgba(30, 34, 44, 0.86); border: 1px solid var(--rx-glass-rim); box-shadow: inset 0 1px 8px rgba(0, 0, 0, 0.34); touch-action: none; overflow: hidden; display: flex; align-items: center; justify-content: center; }
     #rx-keydeck-host .rkbd-minipad-slot.drag-locked { border-color: rgba(92, 160, 255, 0.88); box-shadow: inset 0 0 20px rgba(59, 130, 246, 0.28), 0 0 12px rgba(59, 130, 246, 0.45); }
