@@ -108,6 +108,8 @@ targets:
           NSAllowsLocalNetworking: true
     dependencies:
       - target: ReflexRustCore
+      - target: ReflexWidget
+        embed: true
       - framework: Frameworks/ReflexClientFFI.xcframework
         embed: false
         link: true
@@ -124,6 +126,34 @@ targets:
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/Frameworks"
+
+  ReflexWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ReflexWidget
+        excludes:
+          - "**/*.md"
+          - "Info.plist"
+    info:
+      path: ReflexWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Reflex Desktops
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.reflex.mobile.widget
+        PRODUCT_NAME: ReflexWidget
+        SWIFT_VERSION: "5.0"
+        SKIP_INSTALL: YES
+        INFOPLIST_FILE: ReflexWidget/Info.plist
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
 
   ReflexiOSTests:
     type: bundle.unit-test
@@ -160,6 +190,7 @@ schemes:
     build:
       targets:
         ReflexiOS: all
+        ReflexWidget: all
         ReflexiOSTests: [test]
         MobileUITests: [test]
     run:

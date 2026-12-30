@@ -4,6 +4,12 @@ import UserNotifications
 
 // Real actionable lock-screen notifications (`REFLEX_APPROVAL`), deep-link parser,
 // revision deduplication, and authenticated host-confirmed action execution.
+//
+// Delivery model: Reflex schedules local `UNNotificationRequest`s while the app is
+// connected/active (via `/ws/state` and REST polling). There is no APNs push relay
+// server. Expiry is only enforced locally when an explicit server-provided `expiresAtMs`
+// is attached; otherwise the paired daemon authoritatively decides staleness on
+// `/api/answer` or `/api/desktops/control`.
 
 public enum ReflexNotificationIdentifiers {
     public static let approvalCategory = "REFLEX_APPROVAL"
@@ -180,7 +186,9 @@ public struct ReflexApprovalNotificationPayload: Equatable, Sendable {
     }
 
     /// Maps an actionable inbox permission / blocking prompt into a notification payload.
-    public static func from(item: ItemInfo, defaultTTLMs: Int = 10 * 60 * 1000) -> ReflexApprovalNotificationPayload? {
+    /// Does not synthesize an artificial client-side TTL; only an explicit server-provided
+    /// `expiresAtMs` causes local pre-dispatch expiry rejection.
+    public static func from(item: ItemInfo, expiresAtMs: Int? = nil) -> ReflexApprovalNotificationPayload? {
         guard item.isActionableAsk || item.isLivePrompt else { return nil }
         let machine = PaneAddress.machine(of: item.pane)
         let (approveKey, denyKey) = resolveOptionKeys(item.options)
@@ -188,7 +196,6 @@ public struct ReflexApprovalNotificationPayload: Equatable, Sendable {
         let revision = "\(item.at):\(item.title.count):\(item.body.count):\(optionSignature)"
         let title = item.agent.isEmpty ? (item.title.isEmpty ? "Agent needs approval" : item.title) : "\(item.agent) needs input"
         let body = item.body.isEmpty ? item.title : item.body
-        let expiresAtMs = item.at > 0 ? item.at + defaultTTLMs : nil
         return ReflexApprovalNotificationPayload(
             source: .inbox,
             requestId: String(item.id),
@@ -205,7 +212,9 @@ public struct ReflexApprovalNotificationPayload: Equatable, Sendable {
     }
 
     /// Maps a pending CUA desktop control request into a notification payload.
-    public static func from(desktop: DesktopInfo, nowMs: Int = Int(Date().timeIntervalSince1970 * 1000)) -> ReflexApprovalNotificationPayload? {
+    /// Does not synthesize an artificial client-side TTL; staleness is checked by the daemon
+    /// unless an explicit server-provided `expiresAtMs` is present.
+    public static func from(desktop: DesktopInfo, expiresAtMs: Int? = nil) -> ReflexApprovalNotificationPayload? {
         guard let cua = desktop.cua else { return nil }
         let state = cua.state.lowercased()
         guard state == "pending" || state == "asking" else { return nil }
@@ -224,7 +233,7 @@ public struct ReflexApprovalNotificationPayload: Equatable, Sendable {
             approveKey: "approve",
             denyKey: "stop",
             revision: revision,
-            expiresAtMs: nowMs + 10 * 60 * 1000
+            expiresAtMs: expiresAtMs
         )
     }
 

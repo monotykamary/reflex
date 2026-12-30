@@ -5,7 +5,8 @@ import Foundation
 // Opt-in, strictly view-only observer for macOS TCC / System Permission dialogs.
 // Watches CGWindowListCopyWindowInfo for UserNotificationCenter, CoreServicesUIAgent,
 // and SecurityAgent while a local stream or supervised agent is active, deduplicates
-// by kCGWindowNumber, and posts a view-only "Show Me" question to Reflex's feed.
+// by kCGWindowNumber, and posts a view-only notice to Reflex's feed linking to
+// `reflex://desktop/this-mac` with a clean "Dismiss" action.
 // NEVER synthesizes clicks or keyboard input on OS security dialogs.
 
 struct TCCDialogNotice: Equatable, Sendable {
@@ -138,7 +139,9 @@ final class TCCObserver {
             lastDesktopCheck = now
             if let desktops = await Client.local.desktops() {
                 cachedLocalStreamLive = desktops.contains { desktop in
-                    desktop.local && (desktop.phase == "live" || desktop.viewers > 0 || desktop.cua != nil)
+                    let phase = desktop.phase.lowercased()
+                    let isLive = phase == "running" || phase == "live"
+                    return desktop.local && (isLive || desktop.viewers > 0 || desktop.cua != nil)
                 }
             } else {
                 cachedLocalStreamLive = false
@@ -158,19 +161,19 @@ final class TCCObserver {
         Open desktop: reflex://desktop/this-mac
         """
         let payload: [String: Any] = [
-            "kind": "question",
+            "kind": "update",
             "authorName": "macOS Permissions",
             "authorKind": "system",
             "machine": "",
             "title": title,
             "body": body,
             "mentions": ["user"],
-            "tags": ["tcc", "permission", "show-me", "desktop:this-mac"],
+            "tags": ["tcc", "permission", "desktop:this-mac"],
             "options": [
                 [
-                    "key": "show",
-                    "label": "Show Me",
-                    "detail": "Open desktop stream (reflex://desktop/this-mac) — view only",
+                    "key": "dismiss",
+                    "label": "Dismiss",
+                    "detail": "Mark this view-only macOS permission notice as seen",
                 ]
             ],
         ]

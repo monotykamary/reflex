@@ -62,6 +62,7 @@ public enum RemotePointerCurve {
 
 public enum BiometricUnlockOutcome: Equatable, Sendable {
     case unlockedDemo
+    case requiresPasswordEntry
     case awaitingHostConfirmation
     case unavailable(String)
     case failed(String)
@@ -145,7 +146,7 @@ public final class RemoteDesktopState: ObservableObject {
 
     /// Hook called by UI to forward JS into live WKWebView when connected to a real voxl stream.
     public var jsEvaluator: ((String) -> Void)?
-    /// Optional hook to trigger host-side unlock handoff; defaults to JS overlay bridge.
+    /// Optional hook to trigger a real host-side unlock handoff when supported.
     public var onHostUnlockRequest: (() -> Void)?
     /// Injectable LocalAuthentication evaluator for deterministic unit tests.
     public var biometricEvaluator: any BiometricAuthEvaluating = SystemBiometricAuthEvaluator()
@@ -353,7 +354,7 @@ public final class RemoteDesktopState: ObservableObject {
             switch outcome {
             case .unlockedDemo:
                 completion(true)
-            case .awaitingHostConfirmation, .unavailable, .failed:
+            case .requiresPasswordEntry, .awaitingHostConfirmation, .unavailable, .failed:
                 completion(false)
             }
         }
@@ -376,17 +377,20 @@ public final class RemoteDesktopState: ObservableObject {
                             self.showUnlockSheet = false
                             self.showToast("Unlocked \(self.desktop.name)")
                             completion(.unlockedDemo)
-                        } else {
-                            // Live mode: NEVER fabricate unlock locally; wait for host confirmation.
+                        } else if let onHostUnlockRequest = self.onHostUnlockRequest {
+                            // Live mode with an explicit host unlock handler: wait for real host confirmation.
                             self.unlockAwaitingHostConfirmation = true
                             self.biometricUnlockError = nil
-                            if let onHostUnlockRequest = self.onHostUnlockRequest {
-                                onHostUnlockRequest()
-                            } else {
-                                self.evalJS("window.__reflexOverlayApi?.requestBiometricUnlock?.()")
-                            }
+                            onHostUnlockRequest()
                             self.showToast("Waiting for \(self.desktop.name) to confirm unlock…")
                             completion(.awaitingHostConfirmation)
+                        } else {
+                            // Live mode: biometric auth validates local intent and opens password focus
+                            // until real host `locked == false` arrives — never spins forever or fakes unlock.
+                            self.unlockAwaitingHostConfirmation = false
+                            self.beginPasswordUnlock()
+                            self.showToast("Verified — type password on \(self.desktop.name)")
+                            completion(.requiresPasswordEntry)
                         }
                     } else {
                         self.unlockAwaitingHostConfirmation = false

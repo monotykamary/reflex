@@ -99,8 +99,9 @@ public enum ReflexWidgetSnapshotStore {
             }
             let working = matchingAgents.filter { $0.status == "working" }.count
             let blocked = matchingAgents.filter { $0.status == "blocked" }.count
-            let isLive = desktop.phase.lowercased() == "live"
-            let isLocked = lockedDesktopIDs.contains(desktop.id) || desktop.phase.lowercased() == "locked"
+            let phase = desktop.phase.lowercased()
+            let isLive = phase == "running" || phase == "live"
+            let isLocked = lockedDesktopIDs.contains(desktop.id) || phase == "locked"
             return ReflexWidgetMachine(
                 id: desktop.id,
                 name: desktop.name,
@@ -301,6 +302,7 @@ public final class ReflexMobileStore: ObservableObject {
     @Published public var desktopLaunchError: String? = nil
     @Published public var peekItem: ItemInfo? = nil
     @Published public var pendingDeepLink: ReflexDeepLink? = nil
+    @Published public var pendingDesktopOpenID: String? = nil
     @Published public var lockedDesktopIDs: Set<String> = []
     var askDraft = AskDraft()
     @Published public var showPairingSheet: Bool = false
@@ -544,6 +546,7 @@ public final class ReflexMobileStore: ObservableObject {
         DeviceKeychain.delete(account: "daemon-token")
         lockedDesktopIDs = []
         pendingDeepLink = nil
+        pendingDesktopOpenID = nil
         ReflexWidgetSnapshotStore.clear()
         ReflexNotificationManager.shared.reset()
     }
@@ -936,25 +939,41 @@ public final class ReflexMobileStore: ObservableObject {
             if let pane, !pane.isEmpty {
                 selectedTab = .agents
                 selectedAgentPane = pane
-                NotificationCenter.default.post(
-                    name: Notification.Name("reflex.e2e.openTerminal"),
-                    object: nil,
-                    userInfo: ["open": true, "pane": pane]
-                )
             } else if let machine, !machine.isEmpty {
                 openDesktopDeepLink(id: machine)
             } else {
                 selectedTab = .agents
+                pendingDeepLink = nil
             }
         case .desktop(let id):
             openDesktopDeepLink(id: id)
         }
     }
 
+    public func consumePendingDesktopOpen(id: String) {
+        if pendingDesktopOpenID == id {
+            pendingDesktopOpenID = nil
+        }
+        let matchedName = desktops.first(where: { $0.id == id })?.name
+        switch pendingDeepLink {
+        case .desktop(let target) where target == id || (matchedName != nil && target == matchedName):
+            pendingDeepLink = nil
+        case .approval(_, _, let machine, _) where machine == id || (matchedName != nil && machine == matchedName):
+            pendingDeepLink = nil
+        default:
+            break
+        }
+    }
+
     private func openDesktopDeepLink(id: String) {
         selectedTab = .desktops
-        if let desktop = desktops.first(where: { $0.id == id || $0.name == id }) {
+        let matched = desktops.first(where: { $0.id == id || $0.name == id })
+        let resolvedID = matched?.id ?? id
+        pendingDesktopOpenID = resolvedID
+        if isDemoMode, let desktop = matched {
             launchDesktop(desktop, readOnly: false)
+            pendingDesktopOpenID = nil
+            pendingDeepLink = nil
         }
     }
 

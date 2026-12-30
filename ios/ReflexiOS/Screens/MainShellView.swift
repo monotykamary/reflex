@@ -58,9 +58,18 @@ public struct MainShellView: View {
     }
 
     @State private var desktopPresentation = DesktopPresentation.closed
+    @State private var liveFocusedDesktopID: String?
     @State private var showingNew = false
     @State private var newProfile: String?
     @State private var awaitingInitialTerminal = true
+
+    private var focusedDesktopID: String? {
+        if let active = store.activeDesktop { return active.id }
+        if store.selectedTab == .desktops && desktopPresentation != .closed {
+            return liveFocusedDesktopID
+        }
+        return nil
+    }
 
     public var body: some View {
         ZStack {
@@ -143,28 +152,48 @@ public struct MainShellView: View {
         .onChange(of: store.selectedTab) { previous, next in
             if next == .feed { returnTab = previous }
             desktopPresentation = .closed
+            if next != .desktops { liveFocusedDesktopID = nil }
             if next != .agents { openTerminalAgent = nil }
+            syncNotificationFocus()
         }
         .onChange(of: store.state.railAgents, initial: true) { _, agents in
             if initialOpenTerminal && awaitingInitialTerminal, let first = store.selectedAgent ?? agents.first {
                 awaitingInitialTerminal = false
                 openTerminalAgent = first
             }
+            replayPendingDeepLink()
+        }
+        .onChange(of: store.desktops, initial: true) { _, _ in
+            replayPendingDeepLink()
+        }
+        .onChange(of: store.pendingDeepLink, initial: true) { _, _ in
+            replayPendingDeepLink()
         }
         .onChange(of: store.needsPairing) { _, needsPairing in
             if needsPairing {
                 openTerminalAgent = nil
                 retainedPane = nil
                 desktopPresentation = .closed
+                liveFocusedDesktopID = nil
                 store.selectedTab = .agents
+                syncNotificationFocus()
+            } else {
+                replayPendingDeepLink()
             }
         }
         .onChange(of: store.activeDesktop, initial: true) { _, desktop in
             if let desktop { remote.desktop = desktop }
-            ReflexNotificationManager.shared.updateFocus(pane: openTerminalAgent?.pane, desktopID: desktop?.id)
+            syncNotificationFocus()
         }
-        .onChange(of: openTerminalAgent?.pane, initial: true) { _, pane in
-            ReflexNotificationManager.shared.updateFocus(pane: pane, desktopID: store.activeDesktop?.id)
+        .onChange(of: openTerminalAgent?.pane, initial: true) { _, _ in
+            syncNotificationFocus()
+        }
+        .onChange(of: liveFocusedDesktopID, initial: true) { _, _ in
+            syncNotificationFocus()
+        }
+        .onChange(of: desktopPresentation, initial: true) { _, presentation in
+            if presentation == .closed { liveFocusedDesktopID = nil }
+            syncNotificationFocus()
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             ReflexNotificationManager.shared.updateForeground(phase == .active)
@@ -207,6 +236,54 @@ public struct MainShellView: View {
     private func openPalette() {
         guard paletteAvailable, appearsActive else { return }
         showingPalette = true
+    }
+
+    private func syncNotificationFocus() {
+        ReflexNotificationManager.shared.updateFocus(
+            pane: openTerminalAgent?.pane,
+            desktopID: focusedDesktopID
+        )
+    }
+
+    private func replayPendingDeepLink() {
+        guard !store.needsPairing, let link = store.pendingDeepLink else { return }
+        switch link {
+        case .approval(_, let pane, let machine, _):
+            if let pane, !pane.isEmpty {
+                store.selectedTab = .agents
+                store.selectedAgentPane = pane
+                if let agent = store.state.railAgents.first(where: { $0.pane == pane })
+                    ?? store.state.agents.first(where: { $0.pane == pane }) {
+                    selectAgent(agent)
+                    store.pendingDeepLink = nil
+                }
+            } else if let machine, !machine.isEmpty {
+                replayDesktopDeepLink(id: machine)
+            } else {
+                store.selectedTab = .agents
+                store.pendingDeepLink = nil
+            }
+        case .desktop(let id):
+            replayDesktopDeepLink(id: id)
+        }
+    }
+
+    private func replayDesktopDeepLink(id: String) {
+        store.selectedTab = .desktops
+        let matched = store.desktops.first(where: { $0.id == id || $0.name == id })
+        if store.isDemoMode {
+            if let desktop = matched {
+                remote.desktop = desktop
+                store.launchDesktop(desktop, readOnly: false)
+                store.pendingDesktopOpenID = nil
+                store.pendingDeepLink = nil
+            }
+            return
+        }
+        let resolvedID = matched?.id ?? id
+        if store.pendingDesktopOpenID != resolvedID {
+            store.pendingDesktopOpenID = resolvedID
+        }
     }
 
     private func selectAgent(_ agent: AgentInfo) {
@@ -416,8 +493,15 @@ public struct MainShellView: View {
             } else {
                 PairedWebScreen(route: .desktops, store: store, keyDeck: keyDeck,
                                 postureEngine: postureEngine,
+                                pendingDesktopOpenID: store.pendingDesktopOpenID,
                                 onExit: { store.selectedTab = .agents },
-                                onPresentation: { if store.selectedTab == .desktops { desktopPresentation = $0 } })
+                                onPresentation: { if store.selectedTab == .desktops { desktopPresentation = $0 } },
+                                onConsumeDesktopOpen: { store.consumePendingDesktopOpen(id: $0) },
+                                onActiveDesktopChange: { id in liveFocusedDesktopID = id },
+                                onDesktopLockState: { id, locked in
+                                    store.updateDesktopLockState(desktopID: id, locked: locked)
+                                    if remote.desktop.id == id { remote.reportHostLockState(locked) }
+                                })
             }
         case .profiles:
             ProfilesScreen(store: store) { profile in

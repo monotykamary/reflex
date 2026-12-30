@@ -457,7 +457,7 @@ Anchored top-right (`top: max(8pt, safeAreaTop)`, `right: max(10pt, safeAreaRigh
 3. **Host-Confirmed Minimal Lock Pill (`TopUnlockPill`, v1.14):**
    - Replaces the legacy bulky lower-third default card with a sleek top-center dark pill (`🔒 Unlock`, height `32pt`, anchored cleanly beneath the safe area / Dynamic Island) so the remote Mac lock screen remains completely unobstructed.
    - Tapping opens a compact biometric unlock sheet (`Continue with Face ID` / `Touch ID` + explicit `Type password` fallback that immediately raises KeyDeck).
-   - **Live-Mode Truthfulness:** In live mode (`isDemoMode == false`), Reflex **never** silently clears `macScreenLocked` when `LocalAuthentication` is unavailable or fails, and never fabricates unlock success locally after Face ID—`macScreenLocked` remains `true` (`Confirming unlock…`) until the remote host confirms unlock, with `Type password` always one tap away. Local demo fallback is strictly gated on explicit `isDemoMode == true`.
+   - **Live-Mode Truthfulness:** In live mode (`isDemoMode == false`), Reflex **never** silently clears `macScreenLocked` when `LocalAuthentication` is unavailable or fails, and never fabricates unlock success locally after Face ID. Biometric auth validates local intent and immediately opens password focus (`beginPasswordUnlock`) without spinning forever, keeping `macScreenLocked == true` until real host `locked == false` arrives. Local demo fallback is strictly gated on explicit `isDemoMode == true`.
 
 ---
 
@@ -589,13 +589,12 @@ Before marking any platform implementation complete, verify every item below:
 - **Unified Slim Toolbar:** Collapses the desktop chrome into a single low-profile glass toolbar / 3-capsule dock (`44pt` target height) that dims cleanly during active pointer streams and collapses to a single floating grabber pill.
 - **Independent Input Modes:** Pointer mode (`Trackpad`, `Screen as Trackpad`, `Direct Touch`), virtual keyboard visibility (`KeyDeck`), and overlay vs. split layout are tracked as orthogonal state variables—switching pointer mode never tears down an active stream, and hardware keyboard attachment suppresses virtual KeyDeck automatically while keeping manual override available.
 - **Live Focus + Command Grid:** Combines live agent supervision (breathing Meniscus Agent Bead + floating Peek/Ask sheet + Command Palette via double-Option / `⌘K`) directly alongside the active desktop or terminal viewport without disconnecting the session.
-- **Zero-Reload Native Posture Bridge (`reflex:native-posture`):** On iOS/iPadOS/iPhone Duo, `PairedWebScreen` observes `DuoPostureEngine.$geometry` (`transition: "folding"`) and `DuoPostureEngine.$settledDisplayTarget` (`transition: "settled"` after the `250ms` debounce) and evaluates:
+- **Zero-Reload Native Posture Bridge (`reflex:native-posture`):** On iOS/iPadOS/iPhone Duo, `PairedWebScreen` observes `DuoPostureEngine.$geometry` (`transition: "folding"`) and `DuoPostureEngine.$settledDisplayTarget` (`transition: "settled"` after the `250ms` debounce), normalizes `DevicePosture.unfoldedFlat` to `"landscape"` to match voxl's `PostureName` contract, and evaluates:
   ```js
-  window.dispatchEvent(new CustomEvent('reflex:native-posture', {
-    detail: { posture, aspect, hingeAngle, transition }
-  }));
+  window.__reflexNativePosture?.(detail);
+  window.dispatchEvent(new CustomEvent('reflex:native-posture', { detail }));
   ```
-  directly inside the live `WKWebView` without changing the document URL or reloading the WebView.
+  directly inside the live `WKWebView` without changing the document URL or reloading the WebView (allowing `#desktops` to forward posture updates into `#desktopViewer`).
 
 ### 9.2 Actionable Lock-Screen Approvals, WidgetKit Quick-Connect & macOS TCC Observer
 
@@ -603,14 +602,14 @@ Before marking any platform implementation complete, verify every item below:
   - Registers `UNNotificationCategory` `"REFLEX_APPROVAL"` with three real actions:
     1. `SHOW_ME` (`.foreground`, `"Show Me"`): deep-links directly into the exact agent pane (`reflex://approval/<id>?pane=<pane>&machine=<machine>&mode=show`) or desktop stream (`reflex://desktop/<id>`).
     2. `DENY` (`.destructive`, `.authenticationRequired`, `"Deny"`): dispatches an authenticated denial to `/api/answer` or `/api/desktops/control` (`action: "stop"`), verifying host confirmation before reporting success (never silently succeeding on stale/offline failures).
-    3. `APPROVE` (`.authenticationRequired`, `"Approve"`): checks request expiry prior to dispatch and sends an authenticated approval to `/api/answer` or `/api/desktops/control` (`action: "approve"`), surfacing explicit error feedback if expired or unconfirmed.
-  - Local `UNNotificationRequest`s are scheduled when `ReflexMobileStore` observes new pending Permission Guard / CUA / blocking agent prompts while the app is not foreground-focused on that item, deduplicated by `(itemKey, revision)`.
+    3. `APPROVE` (`.authenticationRequired`, `"Approve"`): only rejects locally when an explicit server-provided `expiresAtMs` is in the past (no artificial client-side TTL); otherwise dispatches an authenticated approval to `/api/answer` or `/api/desktops/control` (`action: "approve"`) so the paired daemon authoritatively decides staleness, surfacing explicit error feedback if unconfirmed.
+  - **Honest Local Delivery Model:** Reflex schedules **local** `UNNotificationRequest`s while the app is connected/active (via `/ws/state` and REST polling) whenever `ReflexMobileStore` observes new pending Permission Guard / CUA / blocking agent prompts and the app is not foreground-focused on that item, deduplicated by `(itemKey, revision)`. There is no fabricated APNs push relay server.
 - **WidgetKit Quick-Connect (`ReflexWidget` + App Group `group.ai.reflex.mobile`):**
-  - `ReflexMobileStore` persists live `ReflexWidgetSnapshot` payloads (`id`, `name`, `online`, `live`, `locked`, `workingAgents`, `blockedAgents`, `updatedAt`) to `UserDefaults(suiteName: "group.ai.reflex.mobile")` (safely falling back to `.standard` when unprovisioned locally) and clears them on `unpair()`.
-  - Small & Medium Meniscus glass widgets render real persisted machines only (zero hardcoded fake machines in live timelines), deep-linking straight to `reflex://desktop/<id>` with **no Sleep or Shutdown buttons** on the Home Screen.
+  - `ReflexMobileStore` persists live `ReflexWidgetSnapshot` payloads (`id`, `name`, `online`, `live`, `locked`, `workingAgents`, `blockedAgents`, `updatedAt`) to `UserDefaults(suiteName: "group.ai.reflex.mobile")` (safely falling back to `.standard` when unprovisioned locally) and clears them on `unpair()`. Both `phase == "running"` (emitted by `daemon/native/src/desktop.rs`) and `phase == "live"` are treated as live.
+  - Small & Medium Meniscus glass widgets render real persisted machines only (zero hardcoded fake machines in live timelines), deep-linking straight to `reflex://desktop/<id>` (which `#desktops` opens directly via `window.__reflexOpenDesktop?.('<id>')`) with **no Sleep or Shutdown buttons** on the Home Screen.
 - **Opt-In macOS TCC / Permission Dialog Observer (`TCCObserver`):**
-  - Strictly opt-in (`Settings.watchMacPermissions`, default `false`). When enabled and a local supervised agent or desktop stream is active, inspects on-screen WindowServer metadata (`CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)`) for `UserNotificationCenter`, `CoreServicesUIAgent`, and `SecurityAgent`.
-  - Deduplicates by `kCGWindowNumber`, reads only non-sensitive owner/title metadata, and posts a strictly view-only `"Show Me"` question via `POST /api/feed/post` linking to `reflex://desktop/this-mac`. Reflex **never** spoofs clicks or keystrokes on macOS security dialogs.
+  - Strictly opt-in (`Settings.watchMacPermissions`, default `false`). When enabled and a local supervised agent or desktop stream (`phase == "running"` or `"live"`) is active, inspects on-screen WindowServer metadata (`CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)`) for `UserNotificationCenter`, `CoreServicesUIAgent`, and `SecurityAgent`.
+  - Deduplicates by `kCGWindowNumber`, reads only non-sensitive owner/title metadata, and posts a strictly view-only notice (`kind: "update"`) via `POST /api/feed/post` containing `reflex://desktop/this-mac` and a `"Dismiss"` action. Reflex **never** spoofs clicks or keystrokes on macOS security dialogs.
 
 ### 9.3 `gdp-wired` Formally Proven Laws
 

@@ -693,7 +693,23 @@ final class ReflexiOSTests: XCTestCase {
         liveUnavailable.beginPasswordUnlock()
         XCTAssertTrue(liveUnavailable.showKeyboard || liveUnavailable.hardwareKeyboardAttached)
 
-        // 2. Live mode + biometric success MUST wait for host confirmation before clearing macScreenLocked
+        // 2. Live mode + biometric success without a custom host unlock hook validates local intent
+        //    and opens password focus without calling any nonexistent JS API or spinning forever
+        let livePassword = RemoteDesktopState(desktop: DemoFixtures.desktops[0], isDemoMode: false)
+        livePassword.macScreenLocked = true
+        livePassword.biometricEvaluator = StubBiometrics(canEval: true, evalSuccess: true)
+        var evaluatedScripts: [String] = []
+        livePassword.jsEvaluator = { evaluatedScripts.append($0) }
+        let passwordOutcome = await withCheckedContinuation { cont in
+            livePassword.authenticateBiometricUnlockResult { cont.resume(returning: $0) }
+        }
+        XCTAssertEqual(passwordOutcome, .requiresPasswordEntry)
+        XCTAssertTrue(evaluatedScripts.isEmpty, "Live unlock must never call nonexistent requestBiometricUnlock JS")
+        XCTAssertTrue(livePassword.macScreenLocked, "Live mode must keep macScreenLocked true until real host locked==false arrives")
+        XCTAssertFalse(livePassword.unlockAwaitingHostConfirmation, "Live mode must not spin forever awaiting nonexistent unlock callback")
+        XCTAssertTrue(livePassword.showKeyboard || livePassword.hardwareKeyboardAttached)
+
+        // 2b. Live mode + explicit host unlock hook waits cleanly until host confirms unlock
         let liveAwaiting = RemoteDesktopState(desktop: DemoFixtures.desktops[0], isDemoMode: false)
         liveAwaiting.macScreenLocked = true
         liveAwaiting.biometricEvaluator = StubBiometrics(canEval: true, evalSuccess: true)
@@ -731,6 +747,8 @@ final class ReflexiOSTests: XCTestCase {
             transition: "folding"
         ).javascript()
         XCTAssertTrue(folding.contains("reflex:native-posture"))
+        XCTAssertTrue(folding.contains("window.__reflexNativePosture?.(d)"))
+        XCTAssertFalse(folding.contains("window.__reflexNativePosture="), "Must invoke bridge function, never overwrite it")
         XCTAssertTrue(folding.contains("posture:\"clamshell\""))
         XCTAssertTrue(folding.contains("hingeAngle:95.00"))
         XCTAssertTrue(folding.contains("transition:\"folding\""))
@@ -741,7 +759,7 @@ final class ReflexiOSTests: XCTestCase {
             hingeAngle: nil,
             transition: "settled"
         ).javascript()
-        XCTAssertTrue(settled.contains("posture:\"unfolded\""))
+        XCTAssertTrue(settled.contains("posture:\"landscape\""), "unfoldedFlat must normalize to 'landscape' for voxl PostureName contract")
         XCTAssertTrue(settled.contains("hingeAngle:null"))
         XCTAssertTrue(settled.contains("transition:\"settled\""))
     }
@@ -803,43 +821,46 @@ final class ReflexiOSTests: XCTestCase {
             ],
             at: 100_000
         )
-        let payload = try XCTUnwrap(ReflexApprovalNotificationPayload.from(item: item, defaultTTLMs: 5_000))
+        let defaultPayload = try XCTUnwrap(ReflexApprovalNotificationPayload.from(item: item))
+        XCTAssertNil(defaultPayload.expiresAtMs, "Must NOT synthesize an artificial 10-minute client TTL")
 
         // SHOW_ME routes deep link
         let showRes = await ReflexApprovalActionHandler.execute(
             actionIdentifier: ReflexNotificationIdentifiers.actionShowMe,
-            payload: payload,
+            payload: defaultPayload,
             dispatcher: nil
         )
         XCTAssertEqual(showRes, .openedDeepLink(.approval(id: "42", pane: "studio/pane-9", machine: "studio", mode: "show")))
 
-        // Expired APPROVE is rejected before dispatch
+        // Without server-provided expiresAtMs, even a prompt from hours ago dispatches to daemon (daemon decides staleness)
         let dispatcher = MockDispatcher()
+        let lateApprovedRes = await ReflexApprovalActionHandler.execute(
+            actionIdentifier: ReflexNotificationIdentifiers.actionApprove,
+            payload: defaultPayload,
+            dispatcher: dispatcher,
+            nowMs: 100_000 + 2 * 60 * 60 * 1000
+        )
+        XCTAssertEqual(lateApprovedRes, .confirmed(action: "APPROVE", requestId: "42"))
+        XCTAssertEqual(dispatcher.lastAnswer?.0, 42)
+        XCTAssertEqual(dispatcher.lastAnswer?.2, "1")
+
+        // Explicit server-provided expiresAtMs in the past IS rejected before dispatch
+        dispatcher.lastAnswer = nil
+        let serverExpiredPayload = try XCTUnwrap(ReflexApprovalNotificationPayload.from(item: item, expiresAtMs: 105_000))
         let expiredRes = await ReflexApprovalActionHandler.execute(
             actionIdentifier: ReflexNotificationIdentifiers.actionApprove,
-            payload: payload,
+            payload: serverExpiredPayload,
             dispatcher: dispatcher,
             nowMs: 200_000
         )
         XCTAssertEqual(expiredRes, .expired(requestId: "42"))
-        XCTAssertNil(dispatcher.lastAnswer, "Expired approval must never dispatch to daemon")
-
-        // Valid APPROVE checks host confirmation
-        let approvedRes = await ReflexApprovalActionHandler.execute(
-            actionIdentifier: ReflexNotificationIdentifiers.actionApprove,
-            payload: payload,
-            dispatcher: dispatcher,
-            nowMs: 101_000
-        )
-        XCTAssertEqual(approvedRes, .confirmed(action: "APPROVE", requestId: "42"))
-        XCTAssertEqual(dispatcher.lastAnswer?.0, 42)
-        XCTAssertEqual(dispatcher.lastAnswer?.2, "1")
+        XCTAssertNil(dispatcher.lastAnswer, "Explicit server-expired approval must never dispatch to daemon")
 
         // Failed DENY NEVER silently succeeds
         dispatcher.answerResult = false
         let failedDeny = await ReflexApprovalActionHandler.execute(
             actionIdentifier: ReflexNotificationIdentifiers.actionDeny,
-            payload: payload,
+            payload: defaultPayload,
             dispatcher: dispatcher,
             nowMs: 101_000
         )
@@ -850,13 +871,34 @@ final class ReflexiOSTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testColdLaunchDeepLinksRetainPendingStateUntilConsumed() {
+        let store = ReflexMobileStore(demoMode: false)
+        store.handleDeepLink(.desktop(id: "this-mac"))
+        XCTAssertEqual(store.selectedTab, .desktops)
+        XCTAssertEqual(store.pendingDesktopOpenID, "this-mac")
+        XCTAssertEqual(store.pendingDeepLink, .desktop(id: "this-mac"))
+
+        store.consumePendingDesktopOpen(id: "this-mac")
+        XCTAssertNil(store.pendingDesktopOpenID)
+        XCTAssertNil(store.pendingDeepLink)
+
+        // Cold-launch Show Me approval keeps pendingDeepLink intact while railAgents is empty
+        let approvalLink = ReflexDeepLink.approval(id: "99", pane: "studio/pane-1", machine: "studio", mode: "show")
+        store.handleDeepLink(approvalLink)
+        XCTAssertEqual(store.selectedTab, .agents)
+        XCTAssertEqual(store.selectedAgentPane, "studio/pane-1")
+        XCTAssertEqual(store.pendingDeepLink, approvalLink)
+    }
+
     func testWidgetSnapshotEncodingDecodingAndLiveMachineCounts() throws {
         let suite = "ai.reflex.tests.widget.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let now = Date(timeIntervalSince1970: 1_767_122_400)
-        let desktop = DesktopInfo(
+        // Real daemon emits phase == "running" (daemon/native/src/desktop.rs); also accept "live"
+        let runningDesktop = DesktopInfo(
             cua: nil,
             id: "this-mac",
             name: "Mac Studio",
@@ -865,8 +907,20 @@ final class ReflexiOSTests: XCTestCase {
             host: "mac-studio.ts.net",
             os: "macos",
             model: "Mac Studio",
-            phase: "live",
+            phase: "running",
             viewers: 1
+        )
+        let readyDesktop = DesktopInfo(
+            cua: nil,
+            id: "mac-mini",
+            name: "Mac mini",
+            local: false,
+            online: true,
+            host: "mac-mini.ts.net",
+            os: "macos",
+            model: "Mac mini",
+            phase: "ready",
+            viewers: 0
         )
         let agents: [AgentInfo] = [
             AgentInfo(pane: "core:pane-1", name: "claude", kind: "claude", status: "working", cwd: "/tmp", title: "Work", seq: 1, session: "s1", parent: nil, profile: nil, blockKind: nil),
@@ -874,19 +928,20 @@ final class ReflexiOSTests: XCTestCase {
         ]
 
         let snapshot = ReflexWidgetSnapshotStore.buildSnapshot(
-            desktops: [desktop],
+            desktops: [runningDesktop, readyDesktop],
             agents: agents,
             lockedDesktopIDs: ["this-mac"],
             now: now
         )
-        XCTAssertEqual(snapshot.machines.count, 1)
+        XCTAssertEqual(snapshot.machines.count, 2)
         XCTAssertEqual(snapshot.machines[0].id, "this-mac")
         XCTAssertEqual(snapshot.machines[0].name, "Mac Studio")
         XCTAssertTrue(snapshot.machines[0].online)
-        XCTAssertTrue(snapshot.machines[0].live)
+        XCTAssertTrue(snapshot.machines[0].live, "phase == 'running' from daemon/native/src/desktop.rs must be treated as live")
         XCTAssertTrue(snapshot.machines[0].locked)
         XCTAssertEqual(snapshot.machines[0].workingAgents, 1)
         XCTAssertEqual(snapshot.machines[0].blockedAgents, 1)
+        XCTAssertFalse(snapshot.machines[1].live, "phase == 'ready' must not be reported as live")
 
         XCTAssertTrue(ReflexWidgetSnapshotStore.save(snapshot, defaults: defaults))
         let loaded = try XCTUnwrap(ReflexWidgetSnapshotStore.load(defaults: defaults))
