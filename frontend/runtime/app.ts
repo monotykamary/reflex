@@ -3836,7 +3836,11 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         const aud = s.querySelector?.('audio')
         if (aud) {
           if (fsVid || i !== clamped || !isReelActive) aud.pause?.()
-          else aud.muted = feedMuted
+          else {
+            aud.muted = feedMuted
+            if (slides.length > 1 && slideChanged && prevSlideIdx >= 0) aud.currentTime = 0
+            if (aud.paused && !aud._userPaused) playback.play(aud)
+          }
         }
       })
     }
@@ -4243,8 +4247,10 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         }
         const aud = s.querySelector?.('audio')
         if (aud) {
-          if (!active || i !== slideIdx) aud.pause?.()
-          else aud.muted = feedMuted
+          aud.muted = feedMuted
+          if (active && i === slideIdx) {
+            if (aud.paused && !aud._userPaused) playback.play(aud)
+          } else aud.pause?.()
         }
       })
     }

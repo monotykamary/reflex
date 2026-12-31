@@ -4407,14 +4407,19 @@ html.feed-mode #feedTop {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 16px;
-  padding: 72px 24px 190px 24px;
+  gap: 14px;
+  padding: 72px 24px 220px 24px;
   background:
-    radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--blue) 18%, transparent), transparent 56%),
+    radial-gradient(circle at 50% 34%, color-mix(in srgb, var(--blue) 18%, transparent), transparent 56%),
     radial-gradient(circle at 22% 72%, color-mix(in srgb, var(--violet) 12%, transparent), transparent 50%),
     var(--bg);
   text-align: center;
-  transition: padding 0.34s cubic-bezier(0.22, 1, 0.36, 1), gap 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: padding 0.34s cubic-bezier(0.22, 1, 0.36, 1), gap 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, filter 0.2s ease;
+}
+
+.reel:has(.reel-overlay.expanded) .reel-audio-stage {
+  opacity: 0.10;
+  filter: blur(6px);
 }
 
 .reel-media-missing {
@@ -4538,7 +4543,7 @@ html.feed-mode #feedTop {
 }
 
 .reel-orb {
-  width: min(76%, 260px);
+  width: min(62%, 215px);
   aspect-ratio: 1;
   min-height: 0;
   object-fit: contain;
@@ -5382,8 +5387,11 @@ html.feed-mode #feedTop {
 }
 
 .reel.adaptive .reel-overlay.expanded .reel-copy {
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  background: color-mix(in srgb, var(--surface) 97%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   border-color: var(--line);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12);
 }
 
 /* Adaptive Light/Dark overrides for non-photo/video reels (text, live prompt, audio) */
@@ -5414,7 +5422,7 @@ html.feed-mode #feedTop {
   text-shadow: none;
 }
 .reel.adaptive .reel-overlay {
-  background: linear-gradient(to top, color-mix(in srgb, var(--bg) 96%, transparent) 0%, color-mix(in srgb, var(--bg) 60%, transparent) 48%, transparent 100%);
+  background: linear-gradient(to top, color-mix(in srgb, var(--bg) 98%, transparent) 0%, color-mix(in srgb, var(--bg) 86%, transparent) 46%, transparent 100%);
 }
 .reel.adaptive .reel-handle,
 .reel.adaptive .reel-title {

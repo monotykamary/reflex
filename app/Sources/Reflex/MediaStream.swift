@@ -203,11 +203,37 @@ final class MediaStream: NSObject, @preconcurrency AVAssetResourceLoaderDelegate
             populateContentInfo(loading, size: knownSize)
             end = min(end, knownSize)
         }
+        var lookahead: [Int64: Task<Data, Error>] = [:]
+        defer { lookahead.values.forEach { $0.cancel() } }
+        let parallelWindow: Int64 = 3
+
         while start < end {
             try Task.checkCancellation()
             let index = start / Self.blockSize
             let blockStart = index * Self.blockSize
-            let blockData = try await loadBlock(index)
+
+            // Kick off up to `parallelWindow` subsequent blocks within the requested
+            // range concurrently so multi-block seeks and startup buffer fill in parallel.
+            if let knownSize = contentLength {
+                let effectiveEnd = min(end, knownSize)
+                let lastIndex = max(index, (effectiveEnd - 1) / Self.blockSize)
+                let upper = min(lastIndex, index + parallelWindow)
+                if upper > index {
+                    for ahead in (index + 1)...upper where lookahead[ahead] == nil && cachedBlocks[ahead] == nil {
+                        lookahead[ahead] = Task { [weak self] in
+                            guard let self else { throw CancellationError() }
+                            return try await self.loadBlock(ahead)
+                        }
+                    }
+                }
+            }
+
+            let blockData: Data
+            if let pending = lookahead.removeValue(forKey: index) {
+                blockData = try await pending.value
+            } else {
+                blockData = try await loadBlock(index)
+            }
             try Task.checkCancellation()
             guard let size = contentLength else { throw URLError(.badServerResponse) }
             populateContentInfo(loading, size: size)

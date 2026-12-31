@@ -334,6 +334,7 @@ final class ReelMediaController: ObservableObject {
     @Published var isPortraitVideo = false
     @Published var failed = false
     @Published var isLoading = false
+    @Published var isBuffering = false
     @Published var isPresentedFullscreen = false
 
     private(set) var loadedMediaId: String?
@@ -367,6 +368,7 @@ final class ReelMediaController: ObservableObject {
     private var loopOnEnd = true
     private var timeObserver: Any?
     private var itemStatus: NSKeyValueObservation?
+    private var bufferStatus: NSKeyValueObservation?
     var onPlayback: ((FeedMediaInfo, String) -> Void)?
     private var endObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
@@ -405,7 +407,7 @@ final class ReelMediaController: ObservableObject {
         if loadedMediaId == media.id, let p = player {
             if !isPresentedFullscreen {
                 p.isMuted = muted
-                if autoPlay && media.kind == "video" && !userPaused {
+                if autoPlay && !userPaused {
                     play()
                 } else if !autoPlay {
                     pause()
@@ -440,7 +442,7 @@ final class ReelMediaController: ObservableObject {
                 self.stream = stream
                 self.loadedURL = stream.asset.url
                 item = AVPlayerItem(asset: stream.asset)
-                item.preferredForwardBufferDuration = 5
+                item.preferredForwardBufferDuration = 1.5
             } else {
                 let url = await MediaCache.shared.resolvePlayableURL(media)
                 guard !Task.isCancelled, self.loadedMediaId == media.id else { return }
@@ -463,46 +465,25 @@ final class ReelMediaController: ObservableObject {
                 Task { @MainActor in
                     guard let self, let p, self.player === p else { return }
                     self.onPlayback?(media, status == .readyToPlay ? "opened" : "failed")
+                    if status == .failed && self.stream != nil {
+                        self.isLoading = false
+                        self.isBuffering = false
+                        self.failed = true
+                        self.player = nil
+                        self.stream?.cancel()
+                        self.stream = nil
+                    }
                 }
             }
-            self.applyCommentSeek()
-
-            if let dur = try? await item.asset.load(.duration) {
-                guard !Task.isCancelled, self.player === p else { return }
-                let s = dur.seconds
-                if s.isFinite && s > 0 { self.duration = s }
-            }
-            guard !Task.isCancelled, self.player === p else { return }
-            self.isLoading = false
-            if self.stream != nil && (item.status == .failed || self.duration <= 0) {
-                self.failed = true
-                self.onPlayback?(media, "failed")
-                self.player = nil
-                self.stream?.cancel()
-                self.stream = nil
-                return
-            }
-            if media.kind == "audio", self.stream != nil,
-               let track = try? await item.asset.loadTracks(withMediaType: .audio).first {
-                guard !Task.isCancelled, self.player === p else { return }
-                let meter = StreamMeter()
-                meter.attach(to: item, track: track)
-                self.streamMeter = meter
-            }
-            if media.kind == "video",
-               let track = try? await item.asset.loadTracks(withMediaType: .video).first,
-               let natural = try? await track.load(.naturalSize),
-               let tx = try? await track.load(.preferredTransform) {
-                guard !Task.isCancelled, self.player === p else { return }
-                let transformed = natural.applying(tx)
-                let w = abs(transformed.width)
-                let h = abs(transformed.height)
-                if w > 0 && h > 0 {
-                    self.isPortraitVideo = h > w * 1.05
+            self.bufferStatus = p.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self, weak p] player, _ in
+                let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                let playing = player.timeControlStatus != .paused || player.rate > 0.01
+                Task { @MainActor in
+                    guard let self, let p, self.player === p else { return }
+                    if self.isBuffering != waiting { self.isBuffering = waiting }
+                    if self.isPlaying != playing { self.isPlaying = playing }
                 }
             }
-            guard !Task.isCancelled, self.player === p else { return }
-
             self.timeObserver = p.addPeriodicTimeObserver(
                 forInterval: CMTime(seconds: 0.08, preferredTimescale: 600),
                 queue: .main
@@ -516,6 +497,8 @@ final class ReelMediaController: ObservableObject {
                     }
                     let playing = p.timeControlStatus != .paused || p.rate > 0.01
                     if self.isPlaying != playing { self.isPlaying = playing }
+                    let waiting = p.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                    if self.isBuffering != waiting { self.isBuffering = waiting }
                 }
             }
 
@@ -546,10 +529,60 @@ final class ReelMediaController: ObservableObject {
                 }
             }
 
+            self.applyCommentSeek()
+
+            // Start playback immediately without waiting for sequential remote metadata awaits.
             if !self.isPresentedFullscreen {
                 p.isMuted = self.desiredMuted
-                if self.desiredAutoPlay && (media.kind == "video" || self.isPlaying) && !self.userPaused {
+                if self.desiredAutoPlay && !self.userPaused {
                     self.play()
+                } else {
+                    p.pause()
+                    self.isPlaying = false
+                }
+            }
+
+            if let dur = try? await item.asset.load(.duration) {
+                guard !Task.isCancelled, self.player === p else { return }
+                let s = dur.seconds
+                if s.isFinite && s > 0 { self.duration = s }
+            }
+            guard !Task.isCancelled, self.player === p else { return }
+            self.isLoading = false
+            if self.stream != nil && (item.status == .failed || self.duration <= 0) {
+                self.failed = true
+                self.isBuffering = false
+                self.onPlayback?(media, "failed")
+                self.player = nil
+                self.stream?.cancel()
+                self.stream = nil
+                return
+            }
+            if media.kind == "audio", self.stream != nil,
+               let track = try? await item.asset.loadTracks(withMediaType: .audio).first {
+                guard !Task.isCancelled, self.player === p else { return }
+                let meter = StreamMeter()
+                meter.attach(to: item, track: track)
+                self.streamMeter = meter
+            }
+            if media.kind == "video",
+               let track = try? await item.asset.loadTracks(withMediaType: .video).first,
+               let natural = try? await track.load(.naturalSize),
+               let tx = try? await track.load(.preferredTransform) {
+                guard !Task.isCancelled, self.player === p else { return }
+                let transformed = natural.applying(tx)
+                let w = abs(transformed.width)
+                let h = abs(transformed.height)
+                if w > 0 && h > 0 {
+                    self.isPortraitVideo = h > w * 1.05
+                }
+            }
+            guard !Task.isCancelled, self.player === p else { return }
+
+            if !self.isPresentedFullscreen {
+                p.isMuted = self.desiredMuted
+                if self.desiredAutoPlay && !self.userPaused {
+                    if !self.isCurrentlyPlaying { self.play() }
                 } else {
                     p.pause()
                     self.isPlaying = false
@@ -756,6 +789,7 @@ final class ReelMediaController: ObservableObject {
         loadTask?.cancel()
         loadTask = nil
         itemStatus = nil
+        bufferStatus = nil
         if let obs = timeObserver, let p = player {
             p.removeTimeObserver(obs)
         }
@@ -786,6 +820,7 @@ final class ReelMediaController: ObservableObject {
         loadedURL = nil
         loadedKind = ""
         isLoading = false
+        isBuffering = false
         failed = false
     }
 
@@ -813,6 +848,7 @@ struct FeedReelMediaStage: View {
     @Binding var slideIndex: Int
     let isActive: Bool
     let paused: Bool
+    var dimmed: Bool = false
     var onDismissFocus: (() -> Void)? = nil
     var repliedSlides: Set<Int> = []
     var onPlayback: ((FeedMediaInfo, String) -> Void)? = nil
@@ -849,7 +885,7 @@ struct FeedReelMediaStage: View {
                     case "video":
                         ReelVideoCanvas(media: item, controller: controller, isActive: isActive, onDismissFocus: onDismissFocus)
                     case "audio":
-                        ReelAudioCanvas(media: item, controller: controller)
+                        ReelAudioCanvas(media: item, controller: controller, dimmed: dimmed)
                     default:
                         ReelImageCanvas(media: item)
                     }
@@ -968,7 +1004,7 @@ struct FeedReelMediaStage: View {
                 }
                 return
             }
-            let shouldAutoPlay = item.kind == "video" && !controller.userPaused
+            let shouldAutoPlay = !controller.userPaused
             controller.prepare(
                 media: item,
                 autoPlay: shouldAutoPlay,
@@ -1103,6 +1139,14 @@ private struct ReelVideoCanvas: View {
                             controller.togglePlay()
                         }
                     }
+                if controller.isBuffering && !controller.isPresentedFullscreen {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                        .padding(10)
+                        .background(Color.black.opacity(0.45), in: Circle())
+                        .allowsHitTesting(false)
+                }
 
             } else if controller.failed {
                 VStack(spacing: 8) {
@@ -1184,6 +1228,7 @@ private struct AudioOrb: View {
 private struct ReelAudioCanvas: View {
     let media: FeedMediaInfo
     @ObservedObject var controller: ReelMediaController
+    var dimmed: Bool = false
     @Environment(\.colorScheme) private var scheme
 
     private var extLabel: String {
@@ -1198,17 +1243,17 @@ private struct ReelAudioCanvas: View {
     var body: some View {
         GeometryReader { geo in
             let compact = geo.size.height < 360
-            let diameter = min(geo.size.width * 0.76, min(260, max(48, geo.size.height - (compact ? 100 : 272))))
+            let diameter = min(geo.size.width * 0.62, min(215, max(48, geo.size.height - (compact ? 100 : 340))))
 
             ZStack {
                 RadialGradient(
                     colors: [Color(red: 0.36, green: 0.54, blue: 1.0).opacity(scheme == .dark ? 0.22 : 0.12), .clear],
-                    center: UnitPoint(x: 0.5, y: compact ? 0.5 : 0.38),
+                    center: UnitPoint(x: 0.5, y: compact ? 0.5 : 0.34),
                     startRadius: 10,
                     endRadius: compact ? 160 : 240
                 )
 
-                VStack(spacing: compact ? 10 : 16) {
+                VStack(spacing: compact ? 10 : 14) {
                     if !compact || geo.size.height >= 240 {
                         Text(extLabel)
                             .font(.system(size: compact ? 9.5 : 10.5, weight: .bold, design: .monospaced))
@@ -1221,7 +1266,7 @@ private struct ReelAudioCanvas: View {
 
                     AudioOrb(controller: controller)
                         .frame(width: diameter, height: diameter)
-                        .overlay { if controller.isLoading { ProgressView().controlSize(.small) } }
+                        .overlay { if controller.isLoading || controller.isBuffering { ProgressView().controlSize(.small) } }
 
                     VStack(spacing: compact ? 2 : 4) {
                         Text(fileName)
@@ -1236,7 +1281,10 @@ private struct ReelAudioCanvas: View {
                     }
                 }
                 .padding(.horizontal, compact ? 14 : 24)
-                .padding(.bottom, compact ? 0 : 120)
+                .padding(.bottom, compact ? 0 : 210)
+                .opacity(dimmed ? 0.10 : 1)
+                .blur(radius: dimmed ? 6 : 0)
+                .animation(Motion.micro, value: dimmed)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }

@@ -903,6 +903,7 @@ private struct FeedReelCard: View, Equatable {
                                     slideIndex: $slideIndex,
                                     isActive: isActive,
                                     paused: isReplyFocused || copyingImages || isOpeningAuthor || expanded || showComments,
+                                    dimmed: expanded && !isCinema,
                                     onDismissFocus: isReplyFocused ? { replyFocus.wrappedValue = nil } : nil,
                                     repliedSlides: repliedSlides,
                                     onPlayback: { [postID = post.id] media, result in
@@ -1440,6 +1441,21 @@ private struct FeedReelCard: View, Equatable {
                     endPoint: .bottom
                 )
                 .allowsHitTesting(false)
+            } else if hasMedia {
+                let surface = scheme == .dark
+                    ? Color(red: 0.11, green: 0.115, blue: 0.13)
+                    : Color(nsColor: .windowBackgroundColor)
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: surface.opacity(0.72), location: 0.22),
+                        .init(color: surface.opacity(0.94), location: 0.52),
+                        .init(color: surface.opacity(0.98), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
             }
         }
     }
@@ -1524,11 +1540,26 @@ private struct FeedReelCard: View, Equatable {
             mediaAndFileStrip
         }
 
-        if expanded && isCinema {
-            content
-                .padding(11)
-                .background(.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.7))
+        if expanded && hasMedia {
+            if isCinema {
+                content
+                    .padding(11)
+                    .background(.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.7))
+            } else {
+                let cardFill = scheme == .dark
+                    ? Color(red: 0.11, green: 0.115, blue: 0.135).opacity(0.95)
+                    : Color(nsColor: .windowBackgroundColor).opacity(0.96)
+                content
+                    .padding(12)
+                    .background {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(.regularMaterial)
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(cardFill))
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.32 : 0.08), radius: 10, y: 4)
+            }
         } else {
             content
         }

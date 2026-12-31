@@ -980,6 +980,7 @@ private struct MobileFeedReelCard: View {
                     slideIndex: $slideIndex,
                     isActive: isActive,
                     paused: isReplyFocused || expandedCaption || showComments,
+                    dimmed: expandedCaption && !isCinema,
                     muted: muted,
                     topInset: topInset,
                     hudHidden: hudHidden || previewHeight != nil,
@@ -1153,6 +1154,19 @@ private struct MobileFeedReelCard: View {
                     endPoint: .bottom
                 )
                 .allowsHitTesting(false)
+            } else if hasMedia {
+                let bg = MeniscusPalette.canvasBg(scheme)
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: bg.opacity(0.76), location: 0.24),
+                        .init(color: bg.opacity(0.95), location: 0.55),
+                        .init(color: bg, location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
             }
         }
     }
@@ -1257,14 +1271,25 @@ private struct MobileFeedReelCard: View {
             mediaFileChipStrip
         }
 
-        if expandedCaption && isCinema {
-            block
-                .padding(12)
-                .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
-                )
+        if expandedCaption && hasMedia {
+            if isCinema {
+                block
+                    .padding(12)
+                    .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                    )
+            } else {
+                block
+                    .padding(12)
+                    .background(MeniscusPalette.cardBg(scheme).opacity(0.96), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.34 : 0.08), radius: 10, y: 4)
+            }
         } else {
             block
         }
@@ -2207,6 +2232,7 @@ private final class MobileReelMediaController: ObservableObject {
         let headers = store.serverToken.isEmpty ? [:] : ["Authorization": "Bearer \(store.serverToken)"]
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = 1.5
         let avPlayer = AVPlayer(playerItem: item)
         avPlayer.isMuted = muted
         avPlayer.actionAtItemEnd = .none
@@ -2530,6 +2556,7 @@ private struct MobileFeedMediaStage: View {
     @Binding var slideIndex: Int
     let isActive: Bool
     let paused: Bool
+    var dimmed: Bool = false
     let muted: Bool
     let topInset: CGFloat
     let hudHidden: Bool
@@ -2568,7 +2595,7 @@ private struct MobileFeedMediaStage: View {
                         case "video":
                             MobileVideoCanvas(media: item, controller: controller, preview: preview)
                         case "audio":
-                            MobileAudioCanvas(media: item, controller: controller)
+                            MobileAudioCanvas(media: item, controller: controller, dimmed: dimmed)
                         default:
                             MobileImageCanvas(media: item, store: store, preview: preview)
                         }
@@ -2712,7 +2739,7 @@ private struct MobileFeedMediaStage: View {
                 }
                 return
             }
-            let shouldAutoPlay = item.kind == "video" && (item.id != controller.loadedMediaId || !controller.userPaused)
+            let shouldAutoPlay = (item.kind == "video" || item.kind == "audio") && (item.id != controller.loadedMediaId || !controller.userPaused)
             controller.prepare(
                 media: item,
                 store: store,
@@ -3010,6 +3037,7 @@ private struct MobileAudioCanvas: View {
     @State private var level = 0.0
     let media: FeedMediaInfo
     @ObservedObject var controller: MobileReelMediaController
+    var dimmed: Bool = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -3069,7 +3097,11 @@ private struct MobileAudioCanvas: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .padding(.horizontal, 24)
                 .padding(.bottom, 220)
+                .opacity(dimmed ? 0.10 : 1)
+                .blur(radius: dimmed ? 6 : 0)
+                .animation(Motion.micro, value: dimmed)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
