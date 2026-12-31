@@ -18,6 +18,7 @@ mkdir -p \
   "$HOME_DIR/proj-meta" \
   "$HOME_DIR/proj-wal" \
   "$AGY_PROF/conversations" \
+  "$AGY_PROF/annotations" \
   "$HOME_DIR/.local/share/amp/reflex"
 ln -s "$HOME_DIR/.local" "$HOME_DIR/.reflex/profiles/agy/work/home/.local"
 
@@ -25,6 +26,9 @@ ln -s "$HOME_DIR/.local" "$HOME_DIR/.reflex/profiles/agy/work/home/.local"
 cat > "$HOME_DIR/.local/share/amp/reflex/T-1.json" <<EOF
 {"id":"T-1","title":"Amp thread","env":{"initial":{"trees":[{"uri":"file://$HOME_DIR/proj-direct"}]}},"messages":[]}
 EOF
+
+# Seed an annotation override for a session whose DB title is empty.
+printf 'title:"Annotated linkme title" marked_as_unread:false\n' > "$AGY_PROF/annotations/s-home.pbtxt"
 
 # Seed history.jsonl with a workspace for s-hist.
 printf '{"display":"hi","timestamp":1,"workspace":"%s","conversationId":"s-hist"}\n' "$HOME_DIR/proj-hist" > "$AGY_PROF/history.jsonl"
@@ -62,6 +66,7 @@ precondition(byId["s-direct"]?.cwd == "\(home)/proj-direct", "s-direct cwd: \(by
 precondition(byId["s-hist"]?.cwd == "\(home)/proj-hist", "s-hist cwd: \(byId["s-hist"]?.cwd ?? "")")
 precondition(byId["s-meta"]?.cwd == "\(home)/proj-meta", "s-meta cwd: \(byId["s-meta"]?.cwd ?? "")")
 precondition(byId["s-home"]?.cwd == home, "s-home cwd: \(byId["s-home"]?.cwd ?? "")")
+precondition(byId["s-home"]?.title == "Annotated linkme title", "s-home title: \(byId["s-home"]?.title ?? "")")
 precondition(byId["s-wal"]?.cwd == "\(home)/proj-wal", "s-wal cwd: \(byId["s-wal"]?.cwd ?? "")")
 precondition(byId["s-hist"]!.modified > Date(timeIntervalSince1970: 1_700_000_000), "whole-second ISO timestamp failed to parse")
 for (id, s) in byId {
@@ -120,7 +125,7 @@ rows = [
     ("s-direct", "Direct workspace", "Direct preview", 5, "2026-11-28 20:00:00.123456+00:00", json.dumps([f"file://{home}/proj-direct"]), "", 0),
     ("s-hist", "Cleared recovered from history", "Hist preview", 20, "2026-11-28 19:00:00+00:00", "", "", 0),
     ("s-meta", "Cleared recovered from meta", "Meta preview", 40, "2026-11-28 18:00:00.5+00:00", "", "", 0),
-    ("s-home", "Cleared fallback to home", "Home preview", 15, "2026-11-28 17:00:00.5+00:00", "", "", 0),
+    ("s-home", "", "Home preview", 15, "2026-11-28 17:00:00.5+00:00", "", "", 0),
     ("s-stub", "", "", 0, "0001-01-01 00:00:00+00:00", json.dumps([f"file://{home}"]), "", 0),
     ("s-sub", "Subagent", "Sub", 5, "2026-11-28 16:00:00.5+00:00", json.dumps([f"file://{home}/proj-direct"]), "s-direct", 0),
     ("s-killed", "Killed", "Killed", 5, "2026-11-28 15:00:00.5+00:00", json.dumps([f"file://{home}/proj-direct"]), "", 1),

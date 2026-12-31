@@ -309,7 +309,8 @@ final class SessionArchive: ObservableObject {
         return rows(db, "select conversation_id, title, preview, workspace_uris, last_modified_time from conversation_summaries where parent_conversation_id = '' and killed = 0 and (title != '' or preview != '') and last_modified_time > '0001-01-02' order by last_modified_time desc limit 150").compactMap { r in
             guard r.count == 5, !r[0].isEmpty else { return nil }
             let id = r[0]
-            let title = clean(r[1].isEmpty ? r[2] : r[1])
+            let annotated = agyAnnotationTitle(agyDir + "/annotations/\(id).pbtxt")
+            let title = clean(annotated ?? (r[1].isEmpty ? r[2] : r[1]))
             guard !title.isEmpty else { return nil }
             let uris = (try? JSONSerialization.jsonObject(with: Data(r[3].utf8)) as? [String]) ?? []
             var cwd = uris.first.flatMap { URL(string: $0)?.path } ?? ""
@@ -321,6 +322,75 @@ final class SessionArchive: ObservableObject {
             return PastSession(agent: "agy", id: id, cwd: cwd, title: String(title.prefix(120)), last: String(clean(r[2]).prefix(300)),
                                modified: modified, state: .past, profile: profile)
         }
+    }
+
+    /// Parse a top-level `title:"..."` annotation from `annotations/<id>.pbtxt`.
+    nonisolated static func agyAnnotationTitle(_ path: String) -> String? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        let bytes = Array(data)
+        let n = bytes.count
+        var i = 0
+        var depth = 0
+        while i < n {
+            let b = bytes[i]
+            if b == UInt8(ascii: "{") { depth += 1; i += 1 }
+            else if b == UInt8(ascii: "}") { depth = max(0, depth - 1); i += 1 }
+            else if b == UInt8(ascii: "#") { while i < n && bytes[i] != 10 { i += 1 } }
+            else if b == UInt8(ascii: "\"") || b == UInt8(ascii: "'") {
+                let q = b; i += 1
+                while i < n {
+                    if bytes[i] == UInt8(ascii: "\\") && i + 1 < n { i += 2 }
+                    else if bytes[i] == q { i += 1; break }
+                    else { i += 1 }
+                }
+            } else if depth == 0 && ((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95) {
+                let start = i
+                while i < n {
+                    let c = bytes[i]
+                    if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 { i += 1 }
+                    else { break }
+                }
+                let ident = String(decoding: bytes[start..<i], as: UTF8.self)
+                guard ident == "title" else { continue }
+                while i < n && (bytes[i] == 32 || bytes[i] == 9 || bytes[i] == 10 || bytes[i] == 13) { i += 1 }
+                guard i < n && bytes[i] == UInt8(ascii: ":") else { continue }
+                i += 1
+                while i < n && (bytes[i] == 32 || bytes[i] == 9 || bytes[i] == 10 || bytes[i] == 13) { i += 1 }
+                guard i < n && bytes[i] == UInt8(ascii: "\"") else { continue }
+                i += 1
+                var out: [UInt8] = []
+                while i < n {
+                    if bytes[i] == UInt8(ascii: "\"") {
+                        let s = String(decoding: out, as: UTF8.self)
+                        return s.isEmpty ? nil : s
+                    }
+                    if bytes[i] == UInt8(ascii: "\\") && i + 1 < n {
+                        i += 1
+                        switch bytes[i] {
+                        case UInt8(ascii: "n"): out.append(10); i += 1
+                        case UInt8(ascii: "r"): out.append(13); i += 1
+                        case UInt8(ascii: "t"): out.append(9); i += 1
+                        case UInt8(ascii: "\""): out.append(UInt8(ascii: "\"")); i += 1
+                        case UInt8(ascii: "'"): out.append(UInt8(ascii: "'")); i += 1
+                        case UInt8(ascii: "\\"): out.append(UInt8(ascii: "\\")); i += 1
+                        case 48...55:
+                            var val = 0; var count = 0
+                            while i < n && count < 3 && bytes[i] >= 48 && bytes[i] <= 55 {
+                                val = val * 8 + Int(bytes[i] - 48); i += 1; count += 1
+                            }
+                            out.append(UInt8(val & 0xFF))
+                        default: out.append(bytes[i]); i += 1
+                        }
+                    } else {
+                        out.append(bytes[i]); i += 1
+                    }
+                }
+                return nil
+            } else {
+                i += 1
+            }
+        }
+        return nil
     }
 
     /// Map conversationId -> latest workspace path from agy's history.jsonl.

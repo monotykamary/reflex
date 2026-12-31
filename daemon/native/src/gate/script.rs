@@ -50,6 +50,32 @@ fn is_shell_noarg_flag(flag: &str) -> bool {
             .all(|b| matches!(b, b'e' | b'u' | b'x' | b'f' | b'v'))
 }
 
+fn is_json_ext(file: &str) -> bool {
+    !file.starts_with('-') && file.rsplit('.').next() == Some("json")
+}
+
+fn extract_supercomputer_jobs(words: &[Word], start: usize) -> Option<&str> {
+    let mut i = start;
+    while i < words.len() {
+        let w = &words[i];
+        if w.has_var || w.has_subst {
+            return None;
+        }
+        if let Some(path) = w.text.strip_prefix("--jobs=") {
+            return is_json_ext(path).then_some(path);
+        }
+        if w.text == "--jobs" {
+            let next = words.get(i + 1)?;
+            if next.has_var || next.has_subst {
+                return None;
+            }
+            return is_json_ext(&next.text).then_some(next.text.as_str());
+        }
+        i += 1;
+    }
+    None
+}
+
 fn extract_script_arg(words: &[Word]) -> Option<&str> {
     let mut i = 0usize;
     while i < words.len() {
@@ -160,6 +186,8 @@ fn extract_script_arg(words: &[Word]) -> Option<&str> {
             return None;
         }
         w.text.as_str()
+    } else if name == "supercomputer" {
+        return extract_supercomputer_jobs(words, i + 1);
     } else if first.text.starts_with("./") || first.text.contains('/') {
         first.text.as_str()
     } else {
@@ -226,7 +254,29 @@ fn collect_candidates(
     }
 }
 
-async fn resolve_project_script(root: &Path, cwd: &Path, file: &str) -> Option<PathBuf> {
+fn is_allowed_scratch_json(path: &Path, home: Option<&Path>) -> bool {
+    if path.extension().and_then(|e| e.to_str()) != Some("json") {
+        return false;
+    }
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    if !text.contains("/antigravity-cli/brain/") || !text.contains("/scratch/") {
+        return false;
+    }
+    let Some(home) = home.and_then(|h| std::fs::canonicalize(h).ok()) else {
+        return false;
+    };
+    path.starts_with(home.join(".gemini/antigravity-cli/brain"))
+        || path.starts_with(home.join(".reflex/profiles/agy"))
+}
+
+async fn resolve_project_script(
+    root: &Path,
+    cwd: &Path,
+    file: &str,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
     let raw = Path::new(file);
     let candidate = if raw.is_absolute() {
         raw.to_path_buf()
@@ -239,7 +289,8 @@ async fn resolve_project_script(root: &Path, cwd: &Path, file: &str) -> Option<P
         }
     };
     let path = fs::canonicalize(candidate).await.ok()?;
-    (path.starts_with(root) && path.is_file()).then_some(path)
+    (path.is_file() && (path.starts_with(root) || is_allowed_scratch_json(&path, home)))
+        .then_some(path)
 }
 
 pub(super) async fn inspect(b: &Value) -> Option<Inspected> {
@@ -262,8 +313,9 @@ pub(super) async fn inspect(b: &Value) -> Option<Inspected> {
     let mut total_bytes = 0usize;
     let mut clipped = false;
 
+    let home = std::env::var_os("HOME").map(PathBuf::from);
     for (cwd, file) in candidates {
-        let Some(path) = resolve_project_script(&root, &cwd, &file).await else {
+        let Some(path) = resolve_project_script(&root, &cwd, &file, home.as_deref()).await else {
             continue;
         };
         if !seen.insert(path.clone()) {
@@ -453,6 +505,49 @@ mod tests {
         let b = json!({"command": "python3 big.py", "cwd": d.path()});
         let r = inspect(&b).await.unwrap();
         assert!(r.clipped);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn inspects_supercomputer_jobs_json_in_project_or_agy_scratch() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let runs = d.path().join("runs");
+        fs::create_dir_all(&runs).await?;
+        fs::write(runs.join("jobs.json"), r#"[{"name":"test","cmd":"cargo test"}]"#).await?;
+        let b = json!({
+            "command": "supercomputer run --provider gcp --jobs runs/jobs.json --out runs/out",
+            "cwd": d.path()
+        });
+        let r = inspect(&b).await.unwrap();
+        assert!(!r.clipped);
+        assert!(r.body.contains("cargo test"));
+
+        let scratch_root = tempfile::tempdir()?;
+        let scratch = scratch_root
+            .path()
+            .join(".gemini/antigravity-cli/brain/sess-1/scratch");
+        fs::create_dir_all(&scratch).await?;
+        let jobs = scratch.join("final-gate.json");
+        fs::write(&jobs, r#"[{"name":"lean","cmd":"lean --version"}]"#).await?;
+        let canonical_jobs = fs::canonicalize(&jobs).await?;
+        assert!(is_allowed_scratch_json(
+            &canonical_jobs,
+            Some(scratch_root.path())
+        ));
+        assert!(!is_allowed_scratch_json(
+            &canonical_jobs,
+            Some(d.path())
+        ));
+
+        // Non-scratch JSON outside project must not be read.
+        let outside = tempfile::tempdir()?;
+        let secret = outside.path().join("creds.json");
+        fs::write(&secret, r#"{"token":"secret"}"#).await?;
+        let b3 = json!({
+            "command": format!("supercomputer run --jobs {}", secret.display()),
+            "cwd": d.path()
+        });
+        assert!(inspect(&b3).await.is_none());
         Ok(())
     }
 }

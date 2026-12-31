@@ -629,6 +629,20 @@ async fn recover_local_session(t: &Value, a: &mut Value, publish_to: Option<&str
     }
 }
 
+async fn recover_local_title(a: &mut Value, allow_cached: bool) {
+    if !text(a, "title").is_empty()
+        || text(a, "pane").contains('/')
+        || text(a, "kind") != "agy"
+        || text(a, "session").is_empty()
+    {
+        return;
+    }
+    let title = rollout::recover_agy_title(a, allow_cached).await;
+    if !title.is_empty() {
+        a["title"] = json!(title);
+    }
+}
+
 /// Recheck ownership on the selected backend without collecting screens.
 pub(crate) async fn session_snapshot(core: &str, host: &str) -> Result<(Vec<Value>, bool)> {
     if use_legacy(core, host).await {
@@ -680,6 +694,7 @@ pub async fn agents_with_children(core: &str) -> Result<(Vec<Value>, Vec<Value>)
                     if text(t, "state") != "finished" && !shell(t) && !kind(t).is_empty() {
                         let mut a = agent(t);
                         recover_local_session(t, &mut a, Some(core), marked).await;
+                        recover_local_title(&mut a, true).await;
                         out.push(a)
                     }
                 }
@@ -843,7 +858,11 @@ pub async fn api(core: &str, path: &str, b: &Value) -> Result<Value> {
     }
     if path == "/api/stopped" {
         let list = rpc(core, "terminal.list", json!({"all":true})).await?;
-        return Ok(json!({"ok":true,"stopped":stopped(&list)}));
+        let mut items = stopped(&list);
+        for a in &mut items {
+            recover_local_title(a, true).await;
+        }
+        return Ok(json!({"ok":true,"stopped":items}));
     }
     if matches!(path, "/api/resume" | "/api/spawn") {
         return launch(core, b, path == "/api/resume").await;
