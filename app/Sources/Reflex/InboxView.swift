@@ -854,16 +854,14 @@ private struct FeedReelCard: View, Equatable {
         }
     }
 
-    private func agoString(_ tsMs: Int) -> String {
-        let s = max(0, (now - tsMs) / 1000)
-        if s < 5 { return "now" }
-        if s < 60 { return "\(s)s" }
-        if s < 3600 { return "\(s / 60)m" }
-        if s < 86400 { return "\(s / 3600)h" }
-        return "\(s / 86400)d"
-    }
+    private var sentAtMs: Int { FeedTimestamp.sentMs(for: post) }
 
-    private var ago: String { agoString(post.updatedAt) }
+    private var timestampLabel: String { FeedTimestamp.postLabel(sentAtMs, nowMs: now) }
+
+    private var timestampTooltip: String {
+        guard sentAtMs > 0 else { return timestampLabel }
+        return "Sent \(FeedTimestamp.fullDateTime(sentAtMs))"
+    }
 
     // Keep drafts and per-slide state on the card while unloading distant
     // media, Markdown and native controls.
@@ -1469,6 +1467,7 @@ private struct FeedReelCard: View, Equatable {
                     .foregroundStyle(isCinema ? Color.white : Color.primary)
                     .shadow(color: isCinema ? .black.opacity(0.75) : .clear, radius: 2, y: 1)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 Text(kindLabel)
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(kindColor)
@@ -1480,16 +1479,20 @@ private struct FeedReelCard: View, Equatable {
                             .allowsHitTesting(false)
                     )
                     .overlay(Capsule().strokeBorder(kindColor.opacity(isCinema ? 0.38 : 0.25), lineWidth: 0.6))
+                    .fixedSize()
                 if post.userUrgency == "urgent" && post.status == "open" {
                     Circle()
                         .fill(Tone.blocked)
                         .frame(width: 6, height: 6)
                 }
-                Text(ago)
+                Text(timestampLabel)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(isCinema ? Color.white.opacity(0.74) : Color.secondary)
                     .shadow(color: isCinema ? .black.opacity(0.75) : .clear, radius: 2, y: 1)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .help(timestampTooltip)
             }
 
             let subBits = [post.project, post.machine, post.userReason].filter { !$0.isEmpty }
@@ -1812,10 +1815,12 @@ private struct FeedReelCard: View, Equatable {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(agoString(r.at))
+                    Text(FeedTimestamp.postLabel(r.at, nowMs: now))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .help(r.at > 0 ? "Sent \(FeedTimestamp.fullDateTime(r.at))" : "")
                     if isPostAuthor {
                         Text("Author")
                             .font(.system(size: 9.5, weight: .semibold))

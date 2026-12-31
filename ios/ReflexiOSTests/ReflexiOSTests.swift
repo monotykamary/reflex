@@ -308,6 +308,17 @@ final class ReflexiOSTests: XCTestCase {
 
         let blocks = FeedMarkdown.parseBlocks("# Heading\n\n- item one\n- item two")
         XCTAssertEqual(blocks.count, 2)
+
+        let utc = TimeZone(secondsFromGMT: 0)!
+        let enUS = Locale(identifier: "en_US_POSIX")
+        let sentMs = 1_798_734_060_000 // 2026-12-31T16:21:00Z
+        let nowSameYear = sentMs + 120_000 // +2m
+        let sameYearLabel = FeedTimestamp.postLabel(sentMs, nowMs: nowSameYear, locale: enUS, timeZone: utc)
+        XCTAssertTrue(sameYearLabel.hasPrefix("2m · "), "Expected relative prefix, got: \(sameYearLabel)")
+        XCTAssertTrue(sameYearLabel.contains("Dec") && sameYearLabel.contains("31") && sameYearLabel.contains("21"), "Expected date and minutes, got: \(sameYearLabel)")
+        let nextYearNow = sentMs + 86_400_000 * 3
+        let diffYearDate = FeedTimestamp.sentDateTime(sentMs, nowMs: nextYearNow, locale: enUS, timeZone: utc)
+        XCTAssertTrue(diffYearDate.contains("2026"), "Expected year when crossing calendar years, got: \(diffYearDate)")
     }
 
     // MARK: - Live UniFFI Rust Core Verification (`core/reflex-client` via `ReflexClientFFI.xcframework`)

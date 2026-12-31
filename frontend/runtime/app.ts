@@ -608,6 +608,29 @@ function startReflex(ui: import('../src/main').BrowserViews) {
             ? Math.floor(s / 3600) + 'h'
             : Math.floor(s / 86400) + 'd'
   }
+  const sentDateTimeFmt = new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+  const fullDateTimeFmt = new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+  const sentDateTime = (ms: number) => {
+    const d = new Date(ms)
+    const nowDate = new Date(state?.now ?? Date.now())
+    return (d.getFullYear() === nowDate.getFullYear() ? sentDateTimeFmt : fullDateTimeFmt).format(d)
+  }
+  const fullDateTime = (ms: number) => fullDateTimeFmt.format(new Date(ms))
+  const postTimeLabel = (ms: number) => {
+    const rel = ago(ms)
+    return Number.isFinite(ms) && ms > 0 ? `${rel} · ${sentDateTime(ms)}` : rel
+  }
   // A status tick may remount a whole list. Anchor each new CSS animation
   // to the document timeline so its first visible frame continues the spin.
   // Keep time out of the HTML signatures (otherwise every tick remounts).
@@ -2949,7 +2972,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
     const authorName = post.authorName || post.author || 'Agent'
     const authorLogo = harnessLogoTile(post.authorKind || authorName, true)
     const mach = post.machine || (post.authorPane && post.authorPane.includes('/') ? post.authorPane.split('/')[0] : '')
-    const ts = post.updatedAt || post.at || post.createdAt || Date.now()
+    const ts = post.at || post.createdAt || post.updatedAt || Date.now()
 
     const railBtns = []
     const authorLive = isPostAuthorLive(post)
@@ -3111,7 +3134,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
                       <div class="ig-comment-body">
                         <div class="ig-comment-head">
                           <b>${esc(r.authorLabel || (isUser ? 'You' : r.author))}</b>
-                          <span class="ig-comment-age">${ago(r.at)}</span>
+                          <span class="ig-comment-age"${r.at ? ` title="Sent ${esc(fullDateTime(r.at))}"` : ''}>${esc(postTimeLabel(r.at))}</span>
                           ${isAuthor ? '<span class="ig-comment-badge">Author</span>' : ''}
                           ${
                             refLbl
@@ -3162,7 +3185,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
             <span class="reel-handle">@${esc(authorName)}</span>
             <span class="feed-kind ${km.cls}">${esc(km.label)}</span>
             ${urgent && isOpen ? '<span class="feed-urgent-dot" title="Urgent"></span>' : ''}
-            <span class="reel-age" data-ts="${ts}">${ago(ts)}</span>
+            <span class="reel-age" data-ts="${ts}" title="Sent ${esc(fullDateTime(ts))}">${esc(postTimeLabel(ts))}</span>
           </div>
           ${metaBits ? `<div class="reel-submeta">${metaBits}</div>` : ''}
           ${caption}
@@ -4460,7 +4483,7 @@ function startReflex(ui: import('../src/main').BrowserViews) {
             if (prev && item?.postId) syncReelActiveSlideUi(el, feedCarouselIdx.get(id) || 0, {preservePlayback: true})
           }
           const age = el.querySelector<HTMLElement>('.reel-age')
-          if (age?.dataset.ts) age.textContent = ago(Number(age.dataset.ts))
+          if (age?.dataset.ts) age.textContent = postTimeLabel(Number(age.dataset.ts))
         }
         const restore = feedNeedsScrollRestore
         if (restore) restoreFeedScrollPosition(track)

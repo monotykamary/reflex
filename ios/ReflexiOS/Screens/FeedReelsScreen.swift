@@ -1203,11 +1203,13 @@ private struct MobileFeedReelCard: View {
                     )
                     .fixedSize()
 
-                Text(relativeAgo(post.updatedAt, nowMs: nowMs))
+                let sentMs = FeedTimestamp.sentMs(for: post)
+                Text(FeedTimestamp.postLabel(sentMs, nowMs: nowMs))
                     .font(.system(size: 11, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(isCinema ? Color.white.opacity(0.72) : Color.secondary)
                     .shadow(color: isCinema ? .black.opacity(0.8) : .clear, radius: 2, y: 1)
+                    .lineLimit(1)
                     .fixedSize()
             }
 
@@ -2002,10 +2004,11 @@ private struct MobileInstagramCommentsSheet: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
 
-                    Text(relativeAgo(reply.at, nowMs: nowMs))
+                    Text(FeedTimestamp.postLabel(reply.at, nowMs: nowMs))
                         .font(.system(size: 11, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
 
                     if isPostAuthor {
                         Text("Author")
@@ -3602,15 +3605,6 @@ private struct PagingScrollInsetDisabler: UIViewRepresentable {
 }
 
 // MARK: - Formatting Helpers
-
-private func relativeAgo(_ tsMs: Int, nowMs: Int) -> String {
-    let s = max(0, (nowMs - tsMs) / 1000)
-    if s < 5 { return "now" }
-    if s < 60 { return "\(s)s" }
-    if s < 3600 { return "\(s / 60)m" }
-    if s < 86400 { return "\(s / 3600)h" }
-    return "\(s / 86400)d"
-}
 
 private func replyStoryReferenceLabel(_ reply: FeedReplyInfo) -> String? {
     var bits: [String] = []
