@@ -1,13 +1,151 @@
 use super::*;
 use crate::auth::header;
-use anyhow::{ensure, Context};
+use anyhow::{anyhow, ensure, Context};
 use axum::body::{Body, Bytes};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 use tokio::{
     fs,
     io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
+    sync::{watch, Semaphore},
 };
 use tokio_util::io::ReaderStream;
+
+const REMOTE_BLOCK: u64 = 1024 * 1024;
+const CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
+const STAT_TTL: Duration = Duration::from_secs(10);
+const IF_MATCH_STAT_TTL: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct FileKey {
+    core: String,
+    machine: String,
+    path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct BlockKey {
+    file: FileKey,
+    version: String,
+    index: u64,
+}
+
+#[derive(Clone, Debug)]
+struct StatEntry {
+    version: String,
+    size: u64,
+    fetched_at: Instant,
+}
+
+#[derive(Clone, Debug)]
+enum FetchError {
+    Changed,
+    Unavailable(String),
+}
+
+type BlockWatch = watch::Receiver<Option<Result<Bytes, FetchError>>>;
+
+#[derive(Default)]
+struct RemoteMediaCache {
+    stats: HashMap<FileKey, StatEntry>,
+    blocks: HashMap<BlockKey, (Bytes, u64)>,
+    inflight: HashMap<BlockKey, BlockWatch>,
+    total_bytes: usize,
+    tick: u64,
+}
+
+impl RemoteMediaCache {
+    fn get_stat(&self, key: &FileKey, if_match: &str) -> Option<(String, u64)> {
+        let entry = self.stats.get(key)?;
+        let age = entry.fetched_at.elapsed();
+        let etag = format!("\"{}\"", entry.version);
+        if (!if_match.is_empty() && if_match == etag && age <= IF_MATCH_STAT_TTL)
+            || (if_match.is_empty() && age <= STAT_TTL)
+        {
+            return Some((entry.version.clone(), entry.size));
+        }
+        None
+    }
+
+    fn put_stat(&mut self, key: FileKey, version: String, size: u64) {
+        let changed = self
+            .stats
+            .get(&key)
+            .is_some_and(|prev| prev.version != version);
+        if changed {
+            self.purge_file_blocks(&key, Some(&version));
+        }
+        self.stats.insert(
+            key,
+            StatEntry {
+                version,
+                size,
+                fetched_at: Instant::now(),
+            },
+        );
+    }
+
+    fn invalidate_file(&mut self, key: &FileKey) {
+        self.stats.remove(key);
+        self.purge_file_blocks(key, None);
+    }
+
+    fn purge_file_blocks(&mut self, key: &FileKey, keep_version: Option<&str>) {
+        let mut removed = 0usize;
+        self.blocks.retain(|k, (bytes, _)| {
+            let drop_it = &k.file == key && keep_version.is_none_or(|v| k.version != v);
+            if drop_it {
+                removed += bytes.len();
+            }
+            !drop_it
+        });
+        self.total_bytes = self.total_bytes.saturating_sub(removed);
+    }
+
+    fn get_block(&mut self, key: &BlockKey) -> Option<Bytes> {
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        let (bytes, last) = self.blocks.get_mut(key)?;
+        *last = tick;
+        Some(bytes.clone())
+    }
+
+    fn put_block(&mut self, key: BlockKey, bytes: Bytes) {
+        if let Some((prev, _)) = self.blocks.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.len());
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.total_bytes += bytes.len();
+        self.blocks.insert(key, (bytes, self.tick));
+        while self.total_bytes > CACHE_MAX_BYTES && self.blocks.len() > 1 {
+            let Some(oldest) = self
+                .blocks
+                .iter()
+                .min_by_key(|(_, (_, tick))| *tick)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some((evicted, _)) = self.blocks.remove(&oldest) {
+                self.total_bytes = self.total_bytes.saturating_sub(evicted.len());
+            }
+        }
+    }
+}
+
+fn cache() -> &'static Mutex<RemoteMediaCache> {
+    static CACHE: OnceLock<Mutex<RemoteMediaCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(RemoteMediaCache::default()))
+}
+
+fn prefetch_permits() -> &'static Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| Arc::new(Semaphore::new(2)))
+}
 
 pub async fn asset(State(app): State<Shared>, req: Request) -> Response {
     let name = match req.uri().path() {
@@ -87,15 +225,25 @@ fn range(s: &str, size: u64) -> Result<Option<(u64, u64)>> {
     ensure!(a < b, "invalid range");
     Ok(Some((a, b)))
 }
-async fn remote(core: &str, machine: &str, args: Value) -> Result<Vec<u8>> {
+async fn remote_raw(core: &str, machine: &str, args: Value) -> Result<(i64, Vec<u8>)> {
     let r = terminal::rpc(
         core,
         "machine.exec",
         json!({"on":machine,"argv":args,"timeout":30}),
     )
     .await?;
-    ensure!(r["code"] == 0, "remote media unavailable");
-    Ok(STANDARD.decode(text(&r, "stdout").trim())?)
+    let code = r["code"].as_i64().unwrap_or(-1);
+    let out = if code == 0 {
+        STANDARD.decode(text(&r, "stdout").trim())?
+    } else {
+        Vec::new()
+    };
+    Ok((code, out))
+}
+async fn remote(core: &str, machine: &str, args: Value) -> Result<Vec<u8>> {
+    let (code, out) = remote_raw(core, machine, args).await?;
+    ensure!(code == 0, "remote media unavailable");
+    Ok(out)
 }
 async fn stat(core: &str, machine: &str, path: &str) -> Result<String> {
     let args = json!([
@@ -114,6 +262,129 @@ async fn stat(core: &str, machine: &str, path: &str) -> Result<String> {
     );
     Ok(version)
 }
+async fn stat_cached(
+    core: &str,
+    machine: &str,
+    path: &str,
+    if_match: &str,
+) -> Result<(String, u64)> {
+    let key = FileKey {
+        core: core.to_owned(),
+        machine: machine.to_owned(),
+        path: path.to_owned(),
+    };
+    if let Some(hit) = cache().lock().unwrap().get_stat(&key, if_match) {
+        return Ok(hit);
+    }
+    let version = stat(core, machine, path).await?;
+    let size = version.split(':').next().context("size")?.parse()?;
+    cache()
+        .lock()
+        .unwrap()
+        .put_stat(key, version.clone(), size);
+    Ok((version, size))
+}
+async fn fetch_remote_block(
+    key: &BlockKey,
+    expected_len: u64,
+) -> std::result::Result<Bytes, FetchError> {
+    let args = json!([
+        "sh",
+        "-c",
+        "test -f \"$1\" || exit 2; v=$(stat -c '%s:%i:%Y' \"$1\" 2>/dev/null || stat -f '%z:%i:%m' \"$1\") || exit 2; [ \"$v\" = \"$2\" ] || exit 3; dd if=\"$1\" bs=\"$3\" skip=\"$4\" count=1 2>/dev/null || exit 4; v2=$(stat -c '%s:%i:%Y' \"$1\" 2>/dev/null || stat -f '%z:%i:%m' \"$1\") || exit 2; [ \"$v2\" = \"$2\" ] || exit 3",
+        "readblock",
+        &key.file.path,
+        &key.version,
+        REMOTE_BLOCK.to_string(),
+        key.index.to_string()
+    ]);
+    let (code, bytes) = remote_raw(&key.file.core, &key.file.machine, args)
+        .await
+        .map_err(|e| FetchError::Unavailable(e.to_string()))?;
+    if code == 3 {
+        return Err(FetchError::Changed);
+    }
+    if code != 0 {
+        return Err(FetchError::Unavailable(format!("remote read exit {code}")));
+    }
+    if bytes.len() as u64 != expected_len {
+        return Err(FetchError::Changed);
+    }
+    Ok(Bytes::from(bytes))
+}
+fn start_block_fetch(key: BlockKey, expected_len: u64) -> BlockWatch {
+    let (tx, rx) = watch::channel(None);
+    {
+        let mut guard = cache().lock().unwrap();
+        if let Some(bytes) = guard.get_block(&key) {
+            let _ = tx.send(Some(Ok(bytes)));
+            return rx;
+        }
+        if let Some(existing) = guard.inflight.get(&key) {
+            return existing.clone();
+        }
+        guard.inflight.insert(key.clone(), rx.clone());
+    }
+    tokio::spawn(async move {
+        let res = fetch_remote_block(&key, expected_len).await;
+        {
+            let mut guard = cache().lock().unwrap();
+            guard.inflight.remove(&key);
+            match &res {
+                Ok(bytes) => guard.put_block(key, bytes.clone()),
+                Err(FetchError::Changed) => guard.invalidate_file(&key.file),
+                Err(FetchError::Unavailable(_)) => {}
+            }
+        }
+        let _ = tx.send(Some(res));
+    });
+    rx
+}
+async fn load_block(key: BlockKey, expected_len: u64) -> Result<Bytes> {
+    if let Some(hit) = cache().lock().unwrap().get_block(&key) {
+        return Ok(hit);
+    }
+    let mut rx = start_block_fetch(key, expected_len);
+    let result = rx
+        .wait_for(|v| v.is_some())
+        .await
+        .map_err(|_| anyhow!("remote block fetch cancelled"))?
+        .clone()
+        .ok_or_else(|| anyhow!("remote block fetch empty"))?;
+    match result {
+        Ok(bytes) => Ok(bytes),
+        Err(FetchError::Changed) => Err(anyhow!("changed media")),
+        Err(FetchError::Unavailable(msg)) => Err(anyhow!(msg)),
+    }
+}
+fn maybe_prefetch_next(file: &FileKey, version: &str, size: u64, next_index: u64) {
+    let Some(next_offset) = next_index.checked_mul(REMOTE_BLOCK) else {
+        return;
+    };
+    if next_offset >= size {
+        return;
+    }
+    let next_key = BlockKey {
+        file: file.clone(),
+        version: version.to_owned(),
+        index: next_index,
+    };
+    {
+        let guard = cache().lock().unwrap();
+        if guard.blocks.contains_key(&next_key) || guard.inflight.contains_key(&next_key) {
+            return;
+        }
+    }
+    let Ok(permit) = prefetch_permits().clone().try_acquire_owned() else {
+        return;
+    };
+    let expected = REMOTE_BLOCK.min(size - next_offset);
+    let mut rx = start_block_fetch(next_key, expected);
+    tokio::spawn(async move {
+        let _ = rx.wait_for(|v| v.is_some()).await;
+        drop(permit);
+    });
+}
 async fn stream(
     app: &App,
     path: String,
@@ -123,15 +394,20 @@ async fn stream(
     head: bool,
 ) -> Result<Response> {
     let core = app.cfg.core.clone();
-    let (mut local, size, etag) = if machine.is_empty() {
+    let if_match = if h.contains_key("if-match") {
+        header(h, "if-match")
+    } else {
+        ""
+    };
+    let (mut local, size, version, etag) = if machine.is_empty() {
         let file = fs::File::open(&path).await?;
         let meta = file.metadata().await?;
         ensure!(meta.is_file(), "not a file");
-        (Some(file), meta.len(), String::new())
+        (Some(file), meta.len(), String::new(), String::new())
     } else {
-        let v = stat(&core, &machine, &path).await?;
-        let n = v.split(':').next().context("size")?.parse()?;
-        (None, n, format!("\"{v}\""))
+        let (v, n) = stat_cached(&core, &machine, &path, if_match).await?;
+        let tag = format!("\"{v}\"");
+        (None, n, v, tag)
     };
     let mut res = Response::builder()
         .header("content-type", &mime)
@@ -183,35 +459,34 @@ async fn stream(
         file.seek(std::io::SeekFrom::Start(start)).await?;
         Body::from_stream(ReaderStream::new(file.take(end - start)))
     } else {
+        let file_key = FileKey {
+            core,
+            machine,
+            path,
+        };
         let stream = futures_util::stream::try_unfold(
-            (start, core, machine, path, etag),
-            move |(offset, core, machine, path, etag)| async move {
+            (start, file_key, version),
+            move |(offset, file_key, version)| async move {
                 if offset == end {
                     return Ok::<_, anyhow::Error>(None);
                 }
-                const BLOCK: u64 = 512 * 1024;
-                let index = offset / BLOCK;
-                let chunk = remote(
-                    &core,
-                    &machine,
-                    json!([
-                        "dd",
-                        format!("if={path}"),
-                        format!("bs={BLOCK}"),
-                        format!("skip={index}"),
-                        "count=1"
-                    ]),
-                )
-                .await?;
-                ensure!(
-                    chunk.len() as u64 == BLOCK.min(size - index * BLOCK)
-                        && stat(&core, &machine, &path).await? == etag.trim_matches('"'),
-                    "changed media"
-                );
-                let next = end.min((index + 1) * BLOCK);
-                let bytes = Bytes::from(chunk)
-                    .slice((offset % BLOCK) as usize..(next - index * BLOCK) as usize);
-                Ok(Some((bytes, (next, core, machine, path, etag))))
+                let index = offset / REMOTE_BLOCK;
+                let expected = REMOTE_BLOCK.min(size - index * REMOTE_BLOCK);
+                let block_key = BlockKey {
+                    file: file_key.clone(),
+                    version: version.clone(),
+                    index,
+                };
+                let chunk = load_block(block_key, expected).await?;
+                let next = end.min((index + 1) * REMOTE_BLOCK);
+                let slice =
+                    chunk.slice((offset % REMOTE_BLOCK) as usize..(next - index * REMOTE_BLOCK) as usize);
+                // Speculatively warm the following 1 MiB block once playback/scrubbing
+                // reaches the second half of this block (or crosses its boundary).
+                if next >= index * REMOTE_BLOCK + REMOTE_BLOCK / 2 {
+                    maybe_prefetch_next(&file_key, &version, size, index + 1);
+                }
+                Ok(Some((slice, (next, file_key, version))))
             },
         );
         Body::from_stream(stream)
@@ -299,5 +574,111 @@ async fn remote_media_uses_numeric_exec_timeout() -> Result<()> {
     let result = stat(path.to_str().unwrap(), "mini", "/clip.mp4").await;
     mock.await?;
     assert_eq!(result?, "4096:1:2");
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_media_caches_blocks_and_coalesces_concurrent_reads() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let dir = tempfile::tempdir()?;
+    let sock = dir.path().join("core.sock");
+    let server = tokio::net::UnixListener::bind(&sock)?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_srv = calls.clone();
+    let payload = vec![0x5Au8; 4096];
+    let payload_srv = payload.clone();
+    let mock = tokio::spawn(async move {
+        while let Ok((mut conn, _)) = server.accept().await {
+            let calls_srv = calls_srv.clone();
+            let payload_srv = payload_srv.clone();
+            tokio::spawn(async move {
+                let mut line = String::new();
+                BufReader::new(&mut conn).read_line(&mut line).await.unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let n = calls_srv.fetch_add(1, Ordering::SeqCst);
+                let argv = request["params"]["argv"].as_array().unwrap();
+                let reply = if argv[2].as_str().unwrap().contains("dd ") {
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                    json!({"result":{"code":0,"stdout":STANDARD.encode(&payload_srv)}})
+                } else {
+                    json!({"result":{"code":0,"stdout":STANDARD.encode("4096:7:8")}})
+                };
+                let _ = n;
+                let _ = conn.write_all(format!("{reply}\n").as_bytes()).await;
+            });
+        }
+    });
+
+    let core = sock.to_str().unwrap().to_owned();
+    let (v1, sz1) = stat_cached(&core, "mini", "/demo.mp4", "").await?;
+    assert_eq!((v1.as_str(), sz1), ("4096:7:8", 4096));
+    // Cached stat hit (both empty and matching If-Match) must not trigger another RPC.
+    let (v2, sz2) = stat_cached(&core, "mini", "/demo.mp4", "\"4096:7:8\"").await?;
+    assert_eq!((v2.as_str(), sz2), ("4096:7:8", 4096));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    let key = BlockKey {
+        file: FileKey {
+            core: core.clone(),
+            machine: "mini".into(),
+            path: "/demo.mp4".into(),
+        },
+        version: v1,
+        index: 0,
+    };
+    // Two concurrent misses for the same block must coalesce into a single remote RPC.
+    let (a, b) = tokio::try_join!(load_block(key.clone(), 4096), load_block(key.clone(), 4096))?;
+    assert_eq!(a.as_ref(), payload.as_slice());
+    assert_eq!(b.as_ref(), payload.as_slice());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    // Subsequent backwards scrub / re-read hits RAM cache with zero additional RPCs.
+    let c = load_block(key, 4096).await?;
+    assert_eq!(c.as_ref(), payload.as_slice());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    mock.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_media_invalidates_cache_when_file_changes() -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let dir = tempfile::tempdir()?;
+    let sock = dir.path().join("core.sock");
+    let server = tokio::net::UnixListener::bind(&sock)?;
+    let mock = tokio::spawn(async move {
+        for step in 0..3 {
+            let (mut conn, _) = server.accept().await.unwrap();
+            let mut line = String::new();
+            BufReader::new(&mut conn).read_line(&mut line).await.unwrap();
+            let reply = match step {
+                0 => json!({"result":{"code":0,"stdout":STANDARD.encode("4096:7:8")}}),
+                1 => json!({"result":{"code":3,"stdout":""}}),
+                _ => json!({"result":{"code":0,"stdout":STANDARD.encode("8192:7:9")}}),
+            };
+            conn.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        }
+    });
+
+    let core = sock.to_str().unwrap().to_owned();
+    let (v1, _) = stat_cached(&core, "mini", "/changing.mp4", "").await?;
+    let key = BlockKey {
+        file: FileKey {
+            core: core.clone(),
+            machine: "mini".into(),
+            path: "/changing.mp4".into(),
+        },
+        version: v1,
+        index: 0,
+    };
+    assert!(load_block(key, 4096).await.is_err());
+    // Cache was invalidated on exit code 3, so next stat fetches the new version.
+    let (v2, sz2) = stat_cached(&core, "mini", "/changing.mp4", "").await?;
+    assert_eq!((v2.as_str(), sz2), ("8192:7:9", 8192));
+    mock.await?;
     Ok(())
 }

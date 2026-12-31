@@ -4055,9 +4055,39 @@ function startReflex(ui: import('../src/main').BrowserViews) {
           reel.querySelectorAll('.feed-slide')[idx]?.querySelector('video, audio') || reel.querySelector('video, audio')
         )
       }
+      let pendingSeek: number | null = null
+      let seekTimer: ReturnType<typeof setTimeout> | null = null
+      const applySeek = (med: HTMLMediaElement, seconds: number, exact: boolean) => {
+        if (!exact && typeof (med as HTMLMediaElement & {fastSeek?: (t: number) => void}).fastSeek === 'function') {
+          try {
+            ;(med as HTMLMediaElement & {fastSeek: (t: number) => void}).fastSeek(seconds)
+            return
+          } catch {}
+        }
+        med.currentTime = seconds
+      }
+      const flushSeek = (exact: boolean) => {
+        if (seekTimer) {
+          clearTimeout(seekTimer)
+          seekTimer = null
+        }
+        const target = pendingSeek
+        pendingSeek = null
+        if (target == null) return
+        const med = getActiveMedia()
+        if (med && med.duration && Number.isFinite(med.duration)) {
+          applySeek(med, target, exact)
+        }
+      }
       const endScrub = () => {
         seek._scrubbing = false
         vbarEl?.classList?.remove('scrubbing')
+        const med = getActiveMedia()
+        if (med && med.duration && Number.isFinite(med.duration)) {
+          const seconds = (Number(seek.value) / 1000) * med.duration
+          pendingSeek = seconds
+          flushSeek(true)
+        }
       }
       seek.addEventListener('pointerdown', () => {
         seek._scrubbing = true
@@ -4065,6 +4095,9 @@ function startReflex(ui: import('../src/main').BrowserViews) {
       })
       seek.addEventListener('pointerup', endScrub)
       seek.addEventListener('pointercancel', endScrub)
+      seek.addEventListener('change', () => {
+        if (!seek._scrubbing) endScrub()
+      })
       seek.addEventListener('input', () => {
         const med = getActiveMedia()
         const pct = Number(seek.value) / 10
@@ -4074,8 +4107,22 @@ function startReflex(ui: import('../src/main').BrowserViews) {
         if (med && med.duration && Number.isFinite(med.duration)) {
           const seconds = (Number(seek.value) / 1000) * med.duration
           updateCommentTime(reel.dataset.postId, med, 'scrub', seconds)
-          med.currentTime = seconds
-          if (vtime) vtime.textContent = `${fmtMediaTime(med.currentTime)} / ${fmtMediaTime(med.duration)}`
+          if (vtime) vtime.textContent = `${fmtMediaTime(seconds)} / ${fmtMediaTime(med.duration)}`
+          pendingSeek = seconds
+          if (!seek._scrubbing) {
+            flushSeek(true)
+          } else if (!med.seeking && !seekTimer) {
+            flushSeek(false)
+            seekTimer = setTimeout(() => {
+              seekTimer = null
+              if (pendingSeek != null) flushSeek(false)
+            }, 90)
+          } else if (!seekTimer) {
+            seekTimer = setTimeout(() => {
+              seekTimer = null
+              if (pendingSeek != null) flushSeek(false)
+            }, 90)
+          }
         }
       })
     }

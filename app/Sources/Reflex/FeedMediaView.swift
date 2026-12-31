@@ -370,6 +370,11 @@ final class ReelMediaController: ObservableObject {
     var onPlayback: ((FeedMediaInfo, String) -> Void)?
     private var endObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
+    private var isScrubbing = false
+    private var wasPlayingBeforeScrub = false
+    private var seekInFlight = false
+    private var pendingSeek: (secs: Double, exact: Bool)?
+    private var resumeAfterScrubSeek = false
 
     var isCurrentlyPlaying: Bool {
         if let p = player {
@@ -505,7 +510,7 @@ final class ReelMediaController: ObservableObject {
                 Task { @MainActor [weak self, weak p] in
                     guard let self, let p, self.player === p else { return }
                     let secs = t.seconds
-                    if secs.isFinite && secs >= 0 { self.currentTime = secs }
+                    if !self.isScrubbing, secs.isFinite && secs >= 0 { self.currentTime = secs }
                     if let d = p.currentItem?.duration.seconds, d.isFinite && d > 0 {
                         self.duration = d
                     }
@@ -667,18 +672,81 @@ final class ReelMediaController: ObservableObject {
         }
     }
 
-    func seek(toFraction f: Double) {
-        guard let p = player, duration.isFinite, duration > 0 else { return }
+    func beginScrub() {
+        guard !isScrubbing else { return }
+        isScrubbing = true
+        wasPlayingBeforeScrub = isCurrentlyPlaying
+        resumeAfterScrubSeek = false
+        player?.pause()
+        if isPlaying { isPlaying = false }
+    }
+
+    func scrub(toFraction f: Double) {
+        guard duration.isFinite, duration > 0 else { return }
         let clamped = max(0, min(1, f))
         let secs = clamped * duration
         currentTime = secs
-        p.seek(to: CMTime(seconds: secs, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        enqueueSeek(toSeconds: secs, exact: stream == nil)
+    }
+
+    func endScrub(atFraction f: Double?) {
+        guard isScrubbing else { return }
+        isScrubbing = false
+        let shouldResume = wasPlayingBeforeScrub && !userPaused
+        wasPlayingBeforeScrub = false
+        if let f, duration.isFinite, duration > 0 {
+            let secs = max(0, min(1, f)) * duration
+            currentTime = secs
+            resumeAfterScrubSeek = shouldResume
+            enqueueSeek(toSeconds: secs, exact: true)
+        } else if shouldResume {
+            play()
+        }
+    }
+
+    func seek(toFraction f: Double) {
+        guard duration.isFinite, duration > 0 else { return }
+        let clamped = max(0, min(1, f))
+        seek(toSeconds: clamped * duration)
     }
 
     func seek(toSeconds secs: Double) {
-        guard let p = player, secs.isFinite, secs >= 0 else { return }
+        guard secs.isFinite, secs >= 0 else { return }
         currentTime = secs
-        p.seek(to: CMTime(seconds: secs, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        resumeAfterScrubSeek = false
+        enqueueSeek(toSeconds: secs, exact: true)
+    }
+
+    private func enqueueSeek(toSeconds secs: Double, exact: Bool) {
+        guard let p = player, secs.isFinite, secs >= 0 else { return }
+        if seekInFlight {
+            pendingSeek = (secs, exact || (pendingSeek?.exact ?? false))
+            return
+        }
+        performSeek(on: p, toSeconds: secs, exact: exact)
+    }
+
+    private func performSeek(on p: AVPlayer, toSeconds secs: Double, exact: Bool) {
+        seekInFlight = true
+        let target = CMTime(seconds: secs, preferredTimescale: 600)
+        let tolerance: CMTime = exact ? .zero : .positiveInfinity
+        p.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self, weak p] _ in
+            Task { @MainActor [weak self, weak p] in
+                guard let self, let p, self.player === p else { return }
+                if let next = self.pendingSeek {
+                    self.pendingSeek = nil
+                    self.performSeek(on: p, toSeconds: next.secs, exact: next.exact)
+                    return
+                }
+                self.seekInFlight = false
+                if self.resumeAfterScrubSeek {
+                    self.resumeAfterScrubSeek = false
+                    if !self.isScrubbing && !self.userPaused {
+                        self.play()
+                    }
+                }
+            }
+        }
     }
 
     func teardown() {
@@ -702,6 +770,11 @@ final class ReelMediaController: ObservableObject {
         isPresentedFullscreen = false
         userPaused = false
         desiredAutoPlay = false
+        isScrubbing = false
+        wasPlayingBeforeScrub = false
+        seekInFlight = false
+        pendingSeek = nil
+        resumeAfterScrubSeek = false
         currentTime = 0
         duration = 0
         isPortraitVideo = false
@@ -1279,14 +1352,21 @@ struct ReelScrubBar: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        if !dragging { withAnimation(Motion.micro) { dragging = true } }
+                        if !dragging {
+                            withAnimation(Motion.micro) { dragging = true }
+                            controller.beginScrub()
+                        }
                         guard controller.duration.isFinite, controller.duration > 0 else { return }
                         let fraction = max(0, min(1, Double(value.location.x / w)))
                         onScrub(Int((fraction * controller.duration * 1000).rounded()))
-                        controller.seek(toFraction: fraction)
+                        controller.scrub(toFraction: fraction)
                     }
-                    .onEnded { _ in
+                    .onEnded { value in
                         withAnimation(Motion.micro) { dragging = false }
+                        let fraction: Double? = (controller.duration.isFinite && controller.duration > 0)
+                            ? max(0, min(1, Double(value.location.x / w)))
+                            : nil
+                        controller.endScrub(atFraction: fraction)
                     }
             )
         }

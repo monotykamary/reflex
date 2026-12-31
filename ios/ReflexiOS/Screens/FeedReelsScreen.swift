@@ -2145,6 +2145,12 @@ private final class MobileReelMediaController: ObservableObject {
         return String(format: "%d:%02d", s / 60, s % 60)
     }
 
+    private var isScrubbing = false
+    private var wasPlayingBeforeScrub = false
+    private var seekInFlight = false
+    private var pendingSeek: (secs: Double, exact: Bool)?
+    private var resumeAfterScrubSeek = false
+
     func prepare(media: FeedMediaInfo, store: ReflexMobileStore, autoPlay: Bool, muted: Bool, loopOnEnd: Bool) {
         self.desiredAutoPlay = autoPlay
         self.desiredMuted = muted
@@ -2243,7 +2249,7 @@ private final class MobileReelMediaController: ObservableObject {
             Task { @MainActor [weak self, weak avPlayer] in
                 guard let self, let avPlayer, self.player === avPlayer else { return }
                 let secs = time.seconds
-                if secs.isFinite && secs >= 0 { self.currentTime = secs }
+                if !self.isScrubbing, secs.isFinite && secs >= 0 { self.currentTime = secs }
                 if let d = avPlayer.currentItem?.duration.seconds, d.isFinite && d > 0 {
                     self.duration = d
                 }
@@ -2327,6 +2333,43 @@ private final class MobileReelMediaController: ObservableObject {
         player?.isMuted = muted
     }
 
+    func beginScrub() {
+        guard !isScrubbing else { return }
+        isScrubbing = true
+        wasPlayingBeforeScrub = isPlaying
+        resumeAfterScrubSeek = false
+        player?.pause()
+        if isPlaying { isPlaying = false }
+    }
+
+    func scrub(toFraction f: Double) {
+        guard duration.isFinite, duration > 0 else { return }
+        let clamped = max(0, min(1, f))
+        let secs = clamped * duration
+        currentTime = secs
+        if isDemoMedia { return }
+        enqueueSeek(toSeconds: secs, exact: false)
+    }
+
+    func endScrub(atFraction f: Double?) {
+        guard isScrubbing else { return }
+        isScrubbing = false
+        let shouldResume = wasPlayingBeforeScrub && !userPaused
+        wasPlayingBeforeScrub = false
+        if let f, duration.isFinite, duration > 0 {
+            let secs = max(0, min(1, f)) * duration
+            currentTime = secs
+            if isDemoMedia {
+                if shouldResume { play() }
+                return
+            }
+            resumeAfterScrubSeek = shouldResume
+            enqueueSeek(toSeconds: secs, exact: true)
+        } else if shouldResume {
+            play()
+        }
+    }
+
     func seek(toFraction f: Double) {
         guard duration.isFinite, duration > 0 else { return }
         let clamped = max(0, min(1, f))
@@ -2337,12 +2380,39 @@ private final class MobileReelMediaController: ObservableObject {
         guard secs.isFinite, secs >= 0 else { return }
         let clamped = duration > 0 ? min(duration, secs) : secs
         currentTime = clamped
-        if let player {
-            player.seek(
-                to: CMTime(seconds: clamped, preferredTimescale: 600),
-                toleranceBefore: .zero,
-                toleranceAfter: .zero
-            )
+        resumeAfterScrubSeek = false
+        enqueueSeek(toSeconds: clamped, exact: true)
+    }
+
+    private func enqueueSeek(toSeconds secs: Double, exact: Bool) {
+        guard let player, secs.isFinite, secs >= 0 else { return }
+        if seekInFlight {
+            pendingSeek = (secs, exact || (pendingSeek?.exact ?? false))
+            return
+        }
+        performSeek(on: player, toSeconds: secs, exact: exact)
+    }
+
+    private func performSeek(on player: AVPlayer, toSeconds secs: Double, exact: Bool) {
+        seekInFlight = true
+        let target = CMTime(seconds: secs, preferredTimescale: 600)
+        let tolerance: CMTime = exact ? .zero : .positiveInfinity
+        player.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self, weak player] _ in
+            Task { @MainActor [weak self, weak player] in
+                guard let self, let player, self.player === player else { return }
+                if let next = self.pendingSeek {
+                    self.pendingSeek = nil
+                    self.performSeek(on: player, toSeconds: next.secs, exact: next.exact)
+                    return
+                }
+                self.seekInFlight = false
+                if self.resumeAfterScrubSeek {
+                    self.resumeAfterScrubSeek = false
+                    if !self.isScrubbing && !self.userPaused {
+                        self.play()
+                    }
+                }
+            }
         }
     }
 
@@ -2429,6 +2499,11 @@ private final class MobileReelMediaController: ObservableObject {
         isPlaying = false
         userPaused = false
         desiredAutoPlay = false
+        isScrubbing = false
+        wasPlayingBeforeScrub = false
+        seekInFlight = false
+        pendingSeek = nil
+        resumeAfterScrubSeek = false
         isDemoMedia = false
         currentTime = 0
         duration = 0
@@ -2760,14 +2835,19 @@ private struct MobileReelScrubBar: View {
                         if !dragging {
                             MeniscusHaptics.shared.keyTap()
                             withAnimation(Motion.micro) { dragging = true }
+                            controller.beginScrub()
                         }
                         guard controller.duration.isFinite, controller.duration > 0 else { return }
                         let fraction = max(0, min(1, Double(value.location.x / w)))
                         onScrub(Int((fraction * controller.duration * 1000).rounded()))
-                        controller.seek(toFraction: fraction)
+                        controller.scrub(toFraction: fraction)
                     }
-                    .onEnded { _ in
+                    .onEnded { value in
                         withAnimation(Motion.micro) { dragging = false }
+                        let fraction: Double? = (controller.duration.isFinite && controller.duration > 0)
+                            ? max(0, min(1, Double(value.location.x / w)))
+                            : nil
+                        controller.endScrub(atFraction: fraction)
                     }
             )
         }
