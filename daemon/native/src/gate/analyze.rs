@@ -195,11 +195,30 @@ pub(super) struct Word {
     pub(super) substs: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RedirKind {
+    Write,
+    Read,
+    Dup,
+    Heredoc,
+    Herestring,
+}
+
 #[derive(Clone, Debug)]
 struct Redir {
     target: String,
-    is_write: bool,
-    is_heredoc: bool,
+    kind: RedirKind,
+    substs: Vec<String>,
+}
+
+impl Redir {
+    fn is_write(&self) -> bool {
+        self.kind == RedirKind::Write
+    }
+
+    fn is_heredoc(&self) -> bool {
+        self.kind == RedirKind::Heredoc
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -368,8 +387,8 @@ pub(super) fn parse_shell(input: &str) -> ParsedShell {
                     };
                     cur.redirs.push(Redir {
                         target: target.text,
-                        is_write: true,
-                        is_heredoc: false,
+                        kind: RedirKind::Write,
+                        substs: target.substs,
                     });
                     continue;
                 }
@@ -539,8 +558,12 @@ fn parse_redir(
         };
         cur.redirs.push(Redir {
             target: target.text,
-            is_write: !is_dup,
-            is_heredoc: false,
+            kind: if is_dup {
+                RedirKind::Dup
+            } else {
+                RedirKind::Write
+            },
+            substs: target.substs,
         });
         true
     } else if bytes[*i] == b'<' {
@@ -554,8 +577,8 @@ fn parse_redir(
             };
             cur.redirs.push(Redir {
                 target: target.text,
-                is_write: false,
-                is_heredoc: false,
+                kind: RedirKind::Herestring,
+                substs: target.substs,
             });
             return true;
         }
@@ -579,13 +602,14 @@ fn parse_redir(
             pending_heredocs.push((None, strip_tabs, quoted, delim_word.text.clone()));
             cur.redirs.push(Redir {
                 target: delim_word.text,
-                is_write: false,
-                is_heredoc: true,
+                kind: RedirKind::Heredoc,
+                substs: Vec::new(),
             });
             return true;
         }
         *i += 1;
-        if *i < len && bytes[*i] == b'&' {
+        let is_dup = *i < len && bytes[*i] == b'&';
+        if is_dup {
             *i += 1;
         }
         while *i < len && matches!(bytes[*i], b' ' | b'\t') {
@@ -596,8 +620,12 @@ fn parse_redir(
         };
         cur.redirs.push(Redir {
             target: target.text,
-            is_write: false,
-            is_heredoc: false,
+            kind: if is_dup {
+                RedirKind::Dup
+            } else {
+                RedirKind::Read
+            },
+            substs: target.substs,
         });
         true
     } else {
@@ -1428,7 +1456,7 @@ fn analyze_shell_inner(
 
         // Analyze redirections
         for r in &cmd.redirs {
-            if r.is_heredoc {
+            if r.is_heredoc() {
                 continue;
             }
             let target = resolve_simple_vars(&r.target, &vars);
@@ -1436,7 +1464,7 @@ fn analyze_shell_inner(
                 out.reads_secrets = true;
                 out.flag(EffectTier::ExternalOrOpaque, "redirection touches secret path");
             }
-            if r.is_write && target != "/dev/null" {
+            if r.is_write() && target != "/dev/null" {
                 written_files.insert(target.clone());
                 if let Some(base) = target.rsplit('/').next() {
                     if !base.is_empty() {
@@ -2579,6 +2607,48 @@ fn guard_python_exec_re() -> &'static Regex {
     &RE
 }
 
+fn guard_js_exec_re() -> &'static Regex {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\b(?:child_process|execSync|execFile\w*|spawnSync|spawn|Bun\.spawn\w*|Deno\.Command|sqlite|better-sqlite3|pg|mysql2?|prisma|drizzle|mongoose|mongodb|redis|ioredis|knex)\b|\bfs\.(?:rm\w*|unlink\w*|rmdir\w*)\b|\b(?:eval|Function)\s*\(|\.(?:execute|query|raw|exec|drop|deleteMany|dropDatabase)\s*\("#)
+            .unwrap()
+    });
+    &RE
+}
+
+fn guard_rb_pl_exec_re() -> &'static Regex {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\b(?:system|exec|spawn|open3|popen|qx|eval|fileutils|dbi|activerecord|sequel|pg|mysql2?|sqlite3|redis)\b|\bfile\.(?:delete|unlink)\b|\.(?:execute|exec|drop|deleteMany)\s*\(|`[^`]+`"#)
+            .unwrap()
+    });
+    &RE
+}
+
+pub(super) fn guard_code_has_exec(ext: &str, code: &str) -> bool {
+    match ext {
+        "py" => guard_python_exec_re().is_match(code),
+        "js" | "mjs" | "ts" => guard_js_exec_re().is_match(code),
+        "rb" | "pl" => guard_rb_pl_exec_re().is_match(code),
+        _ => true,
+    }
+}
+
+fn sanitize_redir_target(target: &str) -> String {
+    if target.bytes().any(|b| b.is_ascii_whitespace() || matches!(b, b';' | b'|' | b'&')) {
+        target
+            .chars()
+            .map(|c| {
+                if c.is_ascii_whitespace() || matches!(c, ';' | '|' | '&') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect()
+    } else {
+        target.to_owned()
+    }
+}
+
 fn guard_git_subcommand<'a>(args: &'a [String]) -> Option<&'a str> {
     let mut i = 0usize;
     while i < args.len() {
@@ -2721,6 +2791,13 @@ fn scrub_for_guard_inner(command: &str, depth: usize, out: &mut Vec<String>) -> 
                 }
             }
         }
+        for r in &cmd.redirs {
+            for s in &r.substs {
+                if !scrub_for_guard_inner(s, depth + 1, out) {
+                    out.push(s.clone());
+                }
+            }
+        }
 
         let Some((prog, args)) = guard_unwrap_words(&cmd.words) else {
             for (_, body) in &cmd.heredocs {
@@ -2782,10 +2859,86 @@ fn scrub_for_guard_inner(command: &str, depth: usize, out: &mut Vec<String>) -> 
             }
         }
 
+        // `hc exec [flags] -- <remote_cmd...>`
+        if prog == "hc" && args.first().map(String::as_str) == Some("exec") {
+            if let Some(pos) = args.iter().position(|a| a == "--") {
+                let tail = &args[pos + 1..];
+                if let Some((first, rest)) = tail.split_first() {
+                    let sub_prog = first.rsplit('/').next().unwrap_or(first.as_str());
+                    if matches!(sub_prog, "sh" | "bash" | "zsh" | "dash" | "ksh") {
+                        if let Some(cpos) = rest
+                            .iter()
+                            .position(|a| a == "-c" || a == "-lc" || a == "-ec")
+                        {
+                            if let Some(code) = rest.get(cpos + 1) {
+                                if !scrub_for_guard_inner(code, depth + 1, out) {
+                                    out.push(code.clone());
+                                }
+                                pending_pipe = cmd.piped_out;
+                                continue;
+                            }
+                        }
+                    }
+                    let joined = tail.join(" ");
+                    if !scrub_for_guard_inner(&joined, depth + 1, out) {
+                        out.push(joined);
+                    }
+                    pending_pipe = cmd.piped_out;
+                    continue;
+                }
+            }
+        }
+
         // Read-only search commands (substs already emitted above).
         if matches!(prog.as_str(), "grep" | "egrep" | "fgrep" | "rg") {
             pending_pipe = cmd.piped_out;
             continue;
+        }
+
+        let writes_executed = cmd
+            .redirs
+            .iter()
+            .filter(|r| r.is_write())
+            .any(|r| later_cmd_executes(later_after, Some(&r.target)));
+
+        // Inert non-piped output / JSON-query commands whose arguments are prose/data
+        // (command substitutions inside arguments were already scanned above).
+        if !cmd.piped_out
+            && !writes_executed
+            && matches!(prog.as_str(), "echo" | "printf" | "jq")
+        {
+            push_cmd(prog, cmd.piped_in, out, &mut pending_pipe);
+            pending_pipe = cmd.piped_out;
+            continue;
+        }
+
+        // Inert inline Python/JS snippets (`python3 -c`, `node -e`, `bun -e`) that have
+        // no process/DB/destructive calls and are not piped or written to an executed file.
+        if !cmd.piped_out && !writes_executed && cmd.heredocs.is_empty() {
+            let inline_inert = if matches!(prog.as_str(), "python" | "python3") {
+                args.iter()
+                    .position(|a| a == "-c")
+                    .and_then(|pos| args.get(pos + 1))
+                    .is_some_and(|code| {
+                        !guard_python_exec_re().is_match(code)
+                            && !later_cmd_executes(later_after, None)
+                    })
+            } else if matches!(prog.as_str(), "node" | "bun") {
+                args.iter()
+                    .position(|a| a == "-e" || a == "--eval")
+                    .and_then(|pos| args.get(pos + 1))
+                    .is_some_and(|code| {
+                        !guard_js_exec_re().is_match(code)
+                            && !later_cmd_executes(later_after, None)
+                    })
+            } else {
+                false
+            };
+            if inline_inert {
+                push_cmd(prog, cmd.piped_in, out, &mut pending_pipe);
+                pending_pipe = cmd.piped_out;
+                continue;
+            }
         }
 
         // Prose / prompt commands whose message arguments should not trigger shell regexes.
@@ -2821,14 +2974,24 @@ fn scrub_for_guard_inner(command: &str, depth: usize, out: &mut Vec<String>) -> 
             continue;
         }
 
-        // Reconstruct executable command line (preserving pipe linkage for exfil checks).
-        let mut tokens: Vec<&str> = cmd.words.iter().map(|w| w.text.as_str()).collect();
+        // Reconstruct executable command line (preserving pipe linkage for exfil checks
+        // and keeping redirection operators intact so targets are never misparsed as
+        // positional arguments to `rm` or `git clean`).
+        let mut tokens: Vec<String> = cmd.words.iter().map(|w| w.text.clone()).collect();
+        let mut herestrings: Vec<&str> = Vec::new();
         for r in &cmd.redirs {
-            if !r.is_heredoc {
-                tokens.push(r.target.as_str());
+            match r.kind {
+                RedirKind::Heredoc => {}
+                RedirKind::Herestring => herestrings.push(r.target.as_str()),
+                RedirKind::Write => tokens.push(format!(">{}", sanitize_redir_target(&r.target))),
+                RedirKind::Read => tokens.push(format!("<{}", sanitize_redir_target(&r.target))),
+                RedirKind::Dup => tokens.push(format!(">&{}", sanitize_redir_target(&r.target))),
             }
         }
         push_cmd(tokens.join(" "), cmd.piped_in, out, &mut pending_pipe);
+        for hs in herestrings {
+            out.push(hs.to_owned());
+        }
 
         // Handle heredocs on `cat`/`tee` (inert file writes) and `python`/`python3` (inert text edits).
         if !cmd.heredocs.is_empty() {
@@ -2842,7 +3005,7 @@ fn scrub_for_guard_inner(command: &str, depth: usize, out: &mut Vec<String>) -> 
                         let target = if prog == "cat" {
                             cmd.redirs
                                 .iter()
-                                .find(|r| r.is_write && !r.is_heredoc)
+                                .find(|r| r.is_write() && !r.is_heredoc())
                                 .map(|r| r.target.as_str())
                         } else {
                             args.iter()

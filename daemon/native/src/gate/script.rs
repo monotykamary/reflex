@@ -6,14 +6,17 @@ use regex::Regex;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-const MAX_SCRIPT_BYTES: usize = 65536;
-const MAX_TOTAL_BYTES: usize = 131_072;
-const MAX_SCRIPTS: usize = 8;
+const MAX_SCAN_BYTES: usize = 2 * 1024 * 1024;
+const MAX_SCAN_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+const MAX_SNIPPET_BYTES: usize = 131_072;
+const MAX_SCRIPTS: usize = 16;
 const MAX_DEPTH: usize = 4;
 
 pub(super) struct Inspected {
     pub(super) body: String,
+    pub(super) snippet: String,
     pub(super) clipped: bool,
+    pub(super) hard: Option<&'static str>,
 }
 
 fn is_script_ext(file: &str) -> bool {
@@ -293,6 +296,126 @@ async fn resolve_project_script(
         .then_some(path)
 }
 
+fn strip_comment_lines(content: &str, prefix: &str) -> String {
+    content
+        .lines()
+        .filter(|line| !line.trim_start().starts_with(prefix))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn guard_json_cmds(v: &Value) -> Option<&'static str> {
+    match v {
+        Value::Array(items) => items.iter().find_map(guard_json_cmds),
+        Value::Object(map) => {
+            for (k, val) in map {
+                if matches!(k.as_str(), "cmd" | "command" | "script") {
+                    if let Some(cmd) = val.as_str() {
+                        if let Some(rule) = super::decision::guard(cmd) {
+                            return Some(rule);
+                        }
+                    }
+                }
+                if let Some(rule) = guard_json_cmds(val) {
+                    return Some(rule);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn guard_script(ext: &str, content: &str) -> Option<&'static str> {
+    match ext {
+        "sh" | "bash" | "zsh" => super::decision::guard(content),
+        "json" => match serde_json::from_str::<Value>(content) {
+            Ok(v) => guard_json_cmds(&v),
+            Err(_) => super::decision::guard(content),
+        },
+        "py" | "rb" | "pl" => {
+            let code = strip_comment_lines(content, "#");
+            if super::analyze::guard_code_has_exec(ext, &code) {
+                super::decision::guard(&code)
+            } else {
+                None
+            }
+        }
+        "js" | "mjs" | "ts" => {
+            let code = strip_comment_lines(content, "//");
+            if super::analyze::guard_code_has_exec(ext, &code) {
+                super::decision::guard(&code)
+            } else {
+                None
+            }
+        }
+        _ => super::decision::guard(content),
+    }
+}
+
+fn has_dynamic_obfuscation(content: &str) -> bool {
+    static OBFUSCATION_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\b(?:eval|exec|__import__|importlib|ctypes)\s*\(|\b(?:b64decode|fromhex|Function)\s*\(|\bvm\.runIn"#)
+            .unwrap()
+    });
+    OBFUSCATION_RE.is_match(content)
+}
+
+fn condense_script(label: &str, content: &str) -> String {
+    static EFFECT_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)(?:https?://|wss?://|\b(?:",
+            r"fetch|urllib|requests|httpx|axios|got|curl|wget|socket|smtp|sendmail|webhook",
+            r"|slack|roam|discord|twilio|stripe|sendgrid",
+            r"|subprocess|popen|spawn\w*|child_process|os\.system|os\.remove|os\.unlink|os\.rmdir",
+            r"|shutil\.rm\w*|fs\.rm\w*|fs\.unlink\w*|unlinkSync|rmSync",
+            r"|ssh|scp|rsync|launchctl|systemctl|docker|kubectl|terraform|pulumi|gcloud|aws|railway",
+            r"|gh\s|git\s|amp\s|reflex\s|supercomputer",
+            r"|sqlite3|psycopg|pymysql|sqlalchemy|pymongo|redis|prisma|drizzle|knex",
+            r"|drop\s|truncate\s|delete\s+from|deleteMany|publish|deploy|release|upload",
+            r"|os\.environ|process\.env|getenv|\.env\b|keychain|secret|token|password|id_rsa|id_ed25519|credentials",
+            r")\b)"
+        ))
+        .unwrap()
+    });
+    let lines: Vec<&str> = content.lines().collect();
+    let n = lines.len();
+    let mut keep = vec![false; n];
+    for i in 0..n.min(50) {
+        keep[i] = true;
+    }
+    for i in n.saturating_sub(50)..n {
+        keep[i] = true;
+    }
+    for (idx, line) in lines.iter().enumerate() {
+        if EFFECT_LINE_RE.is_match(line) {
+            let start = idx.saturating_sub(2);
+            let end = (idx + 2).min(n.saturating_sub(1));
+            for slot in &mut keep[start..=end] {
+                *slot = true;
+            }
+        }
+    }
+    let mut out = format!(
+        "# --- {label} [condensed from {} bytes / {n} lines: head, tail, and all network/subprocess/DB/mutation/env lines; full file passed hard-guardrail scan] ---\n",
+        content.len()
+    );
+    let mut i = 0usize;
+    while i < n {
+        if !keep[i] {
+            let start = i;
+            while i < n && !keep[i] {
+                i += 1;
+            }
+            out.push_str(&format!("# ... ({} lines omitted) ...\n", i - start));
+        } else {
+            out.push_str(&format!("{}: {}\n", i + 1, lines[i]));
+            i += 1;
+        }
+    }
+    out
+}
+
 pub(super) async fn inspect(b: &Value) -> Option<Inspected> {
     if s(b, "pane").contains('/') || !s(b, "machine").is_empty() {
         return None;
@@ -309,7 +432,7 @@ pub(super) async fn inspect(b: &Value) -> Option<Inspected> {
     }
 
     let mut seen = HashSet::new();
-    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut entries: Vec<(String, String, String)> = Vec::new(); // (label, ext, content)
     let mut total_bytes = 0usize;
     let mut clipped = false;
 
@@ -338,7 +461,7 @@ pub(super) async fn inspect(b: &Value) -> Option<Inspected> {
         }
         let mut body = String::new();
         if fd
-            .take((MAX_SCRIPT_BYTES + 1) as u64)
+            .take((MAX_SCAN_BYTES + 1) as u64)
             .read_to_string(&mut body)
             .await
             .is_err()
@@ -348,43 +471,86 @@ pub(super) async fn inspect(b: &Value) -> Option<Inspected> {
         if body.contains('\0') {
             continue;
         }
-        if body.len() > MAX_SCRIPT_BYTES {
-            clipped = true;
-        }
-        total_bytes += body.len();
-        if total_bytes > MAX_TOTAL_BYTES {
-            clipped = true;
-            if entries.is_empty() {
-                let label = path
-                    .strip_prefix(&root)
-                    .unwrap_or(&path)
-                    .display()
-                    .to_string();
-                entries.push((label, body));
-            }
-            break;
-        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         let label = path
             .strip_prefix(&root)
             .unwrap_or(&path)
             .display()
             .to_string();
-        entries.push((label, body));
+        if body.len() > MAX_SCAN_BYTES {
+            clipped = true;
+        }
+        total_bytes += body.len();
+        if total_bytes > MAX_SCAN_TOTAL_BYTES {
+            clipped = true;
+            if entries.is_empty() {
+                entries.push((label, ext, body));
+            }
+            break;
+        }
+        entries.push((label, ext, body));
     }
 
     if entries.is_empty() {
         return None;
     }
+
+    let mut hard = None;
+    for (_, ext, content) in &entries {
+        if let Some(rule) = guard_script(ext, content) {
+            hard = Some(rule);
+            break;
+        }
+    }
+
     let body = if entries.len() == 1 {
-        entries.pop().unwrap().1
+        entries[0].2.clone()
     } else {
         entries
-            .into_iter()
-            .map(|(label, content)| format!("# --- {label} ---\n{content}"))
+            .iter()
+            .map(|(label, _, content)| format!("# --- {label} ---\n{content}"))
             .collect::<Vec<_>>()
             .join("\n\n")
     };
-    Some(Inspected { body, clipped })
+
+    let snippet = if !clipped && body.len() <= MAX_SNIPPET_BYTES {
+        body.clone()
+    } else if !clipped {
+        let mut condensed_parts = Vec::with_capacity(entries.len());
+        let mut obfuscated = false;
+        for (label, _, content) in &entries {
+            if content.len() <= MAX_SNIPPET_BYTES / 2 {
+                if entries.len() == 1 {
+                    condensed_parts.push(content.clone());
+                } else {
+                    condensed_parts.push(format!("# --- {label} ---\n{content}"));
+                }
+            } else {
+                if has_dynamic_obfuscation(content) {
+                    obfuscated = true;
+                }
+                condensed_parts.push(condense_script(label, content));
+            }
+        }
+        let combined = condensed_parts.join("\n\n");
+        if obfuscated || combined.len() > MAX_SNIPPET_BYTES {
+            clipped = true;
+        }
+        combined
+    } else {
+        body.chars().take(MAX_SNIPPET_BYTES).collect()
+    };
+
+    Some(Inspected {
+        body,
+        snippet,
+        clipped,
+        hard,
+    })
 }
 
 pub(super) fn external(text: &str) -> bool {
@@ -499,12 +665,70 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn oversized_script_sets_clipped() -> Result<()> {
+    async fn large_script_scanning_condensation_and_fail_closed_limits() -> Result<()> {
         let d = tempfile::tempdir()?;
-        fs::write(d.path().join("big.py"), "a".repeat(MAX_SCRIPT_BYTES + 10)).await?;
-        let b = json!({"command": "python3 big.py", "cwd": d.path()});
-        let r = inspect(&b).await.unwrap();
-        assert!(r.clipped);
+        // 1. A 75 KB local test script (like replay_test.py) fits verbatim under MAX_SNIPPET_BYTES.
+        let medium = format!("# test suite\n{}", "def test_ok(): assert True\n".repeat(2800));
+        assert!(medium.len() > 65536 && medium.len() < MAX_SNIPPET_BYTES);
+        fs::write(d.path().join("replay_test.py"), &medium).await?;
+        let r_med = inspect(&json!({"command": "python3 replay_test.py", "cwd": d.path()}))
+            .await
+            .unwrap();
+        assert!(!r_med.clipped);
+        assert!(r_med.hard.is_none());
+        assert_eq!(r_med.snippet, medium);
+
+        // 2. A ~200 KB test script is scanned 100% locally and condensed with all effect lines kept.
+        let mut large = String::new();
+        for i in 0..7500 {
+            large.push_str(&format!("def test_{i}(): assert {i} == {i}\n"));
+        }
+        large.push_str("import urllib.request\nurllib.request.urlopen('https://example.org/hook')\n");
+        assert!(large.len() > MAX_SNIPPET_BYTES && large.len() < MAX_SCAN_BYTES);
+        fs::write(d.path().join("large_test.py"), &large).await?;
+        let r_large = inspect(&json!({"command": "python3 large_test.py", "cwd": d.path()}))
+            .await
+            .unwrap();
+        assert!(!r_large.clipped);
+        assert!(r_large.hard.is_none());
+        assert!(r_large.snippet.contains("condensed from"));
+        assert!(r_large.snippet.contains("https://example.org/hook"));
+
+        // 3. A hard guardrail hidden past 128 KB is STILL caught by full-file scanning.
+        let mut hidden_bad = large.clone();
+        hidden_bad.push_str("import subprocess\nsubprocess.run('rm -rf /', shell=True)\n");
+        fs::write(d.path().join("hidden_bad.py"), &hidden_bad).await?;
+        let r_bad = inspect(&json!({"command": "python3 hidden_bad.py", "cwd": d.path()}))
+            .await
+            .unwrap();
+        assert!(r_bad.hard.is_some());
+
+        // 4. An oversized script containing dynamic obfuscation fails closed (clipped = true).
+        let mut obf = large.clone();
+        obf.push_str("exec(base64.b64decode('cHJpbnQoMSk='))\n");
+        fs::write(d.path().join("obf.py"), &obf).await?;
+        let r_obf = inspect(&json!({"command": "python3 obf.py", "cwd": d.path()}))
+            .await
+            .unwrap();
+        assert!(r_obf.clipped);
+
+        // 5. A script exceeding MAX_SCAN_BYTES (> 2 MB) fails closed (clipped = true).
+        fs::write(d.path().join("huge.py"), "a".repeat(MAX_SCAN_BYTES + 10)).await?;
+        let r_huge = inspect(&json!({"command": "python3 huge.py", "cwd": d.path()}))
+            .await
+            .unwrap();
+        assert!(r_huge.clipped);
+
+        // 6. Non-shell comments or non-exec test strings mentioning destructive phrases don't false-positive.
+        fs::write(
+            d.path().join("comments_only.py"),
+            "# never run rm -rf / or DROP TABLE users or git reset --hard\nmsg = 'DELETE FROM notes'\nprint(msg)\n",
+        )
+        .await?;
+        let r_comm = inspect(&json!({"command": "python3 comments_only.py", "cwd": d.path()}))
+            .await
+            .unwrap();
+        assert!(r_comm.hard.is_none());
         Ok(())
     }
 

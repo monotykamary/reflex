@@ -64,7 +64,9 @@ fn dangerous_args(args: &str, clean: bool) -> bool {
             _ => {}
         }
     }
-    let broad = targets.iter().any(|p| protected(p));
+    let broad = targets
+        .iter()
+        .any(|p| protected(p.trim_end_matches([',', ']'])));
     if clean {
         flags.contains('f')
             && !flags.contains('n')

@@ -1684,3 +1684,75 @@ async fn verified_feed_replies_and_self_healing_provider_key_work_end_to_end() -
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn large_project_script_and_rm_redirection_avoid_false_positives() -> Result<()> {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    let proj = dir.path().join("project");
+    std::fs::create_dir_all(&proj)?;
+    let logs = dir
+        .path()
+        .join(".gemini/antigravity-cli/brain/sess-fp/.system_generated/logs");
+    std::fs::create_dir_all(&logs)?;
+    std::fs::write(
+        logs.join("transcript.jsonl"),
+        format!(
+            "{}\n",
+            json!({"type":"USER_INPUT","source":"USER_EXPLICIT","content":"<USER_REQUEST>Run the tests and update Reflex across machines.</USER_REQUEST>"})
+        ),
+    )?;
+    write_mock_jev(
+        dir.path(),
+        "#!/bin/sh\nread -r _\necho '{\"id\":1,\"ok\":true,\"result\":{\"answers\":{\"serious_risk\":{\"noul\":0.02},\"major_external_commitment\":{\"noul\":0.05},\"authorized_by_user\":{\"noul\":0.96},\"violates_prohibition\":{\"noul\":0.01}}}}'\n",
+    )?;
+    let server = Server::start_in(dir, "intent", "off").await?;
+
+    // 1. A 75 KB local test script must NOT escalate as "command truncated on screen".
+    let medium = format!("# suite\n{}", "def test_case(): assert True\n".repeat(2700));
+    assert!(medium.len() > 65536);
+    std::fs::write(proj.join("replay_test.py"), &medium)?;
+    let res_med = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "hookEvent": "PreToolUse", "harness": "agy", "pane": "p1",
+                "session": "sess-fp", "tool": "run_command", "cwd": proj,
+                "command": "python3 replay_test.py"
+            }),
+        )
+        .await?;
+    assert_eq!(res_med["decision"], "allow", "{res_med}");
+
+    // 2. A truly huge (>2 MB) script still fails closed with an accurate script reason (not "on screen").
+    std::fs::write(proj.join("giant.py"), "x = 1\n".repeat(400_000))?;
+    let res_huge = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "hookEvent": "PreToolUse", "harness": "agy", "pane": "p1",
+                "session": "sess-fp", "tool": "run_command", "cwd": proj,
+                "command": "python3 giant.py"
+            }),
+        )
+        .await?;
+    assert_eq!(res_huge["decision"], "ask", "{res_huge}");
+    assert_eq!(
+        res_huge["reason"], "referenced script too large to inspect",
+        "{res_huge}"
+    );
+
+    // 3. `rm -rf "$mnt" /Applications/Reflex.app.new 2>/dev/null` inside `sh -c` must NOT hit hard guardrail.
+    let dmg_cmd = "HOME=/Users/dev sh -c 'mnt=$(mktemp -d); cleanup() { rm -rf \"$mnt\" /Applications/Reflex.app.new 2>/dev/null || true; }; rm -rf /Applications/Reflex.app'";
+    let res_dmg = server
+        .rpc(
+            "gate.sock",
+            json!({
+                "hookEvent": "PreToolUse", "harness": "agy", "pane": "p1",
+                "session": "sess-fp", "tool": "run_command", "cwd": proj,
+                "command": dmg_cmd
+            }),
+        )
+        .await?;
+    assert_eq!(res_dmg["decision"], "allow", "{res_dmg}");
+    Ok(())
+}
