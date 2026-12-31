@@ -61,6 +61,7 @@ struct PastSession: Identifiable, Hashable, Codable {
 final class SessionArchive: ObservableObject {
     static let shared = SessionArchive()
     @Published private(set) var sessions: [PastSession] = []
+    @Published private(set) var revision = 0
 
     /// Out of the list now (it was deleted); the next scan agrees.
     func forget(_ id: String) { sessions.removeAll { $0.id == id } }
@@ -137,16 +138,27 @@ final class SessionArchive: ObservableObject {
     }
 
     /// Merge background states, drop sessions live in herdr, write the file.
+    /// Budget sessions per machine (local up to 400, each remote machine up to
+    /// 200) so heavy activity on one Mac never evicts another machine's archive.
     private func publish() {
         let live = Set(Store.shared.state.agents.map(\.session).filter { !$0.isEmpty })
-        var out: [PastSession] = []
+        var localOut: [PastSession] = []
         for var s in here where !live.contains(s.id) {
             if let st = background[s.id] { s.state = st }
-            out.append(s)
+            localOut.append(s)
         }
-        for s in remote.values.joined() where !live.contains(s.id) { out.append(s) }
+        localOut.sort { $0.modified > $1.modified }
+        var out = Array(localOut.prefix(400))
+        for list in remote.values {
+            var perMachine = list.filter { !live.contains($0.id) }
+            perMachine.sort { $0.modified > $1.modified }
+            out.append(contentsOf: perMachine.prefix(200))
+        }
         out.sort { $0.modified > $1.modified }
-        sessions = Array(out.prefix(400))
+        if sessions != out {
+            sessions = out
+            revision += 1
+        }
         let tsv = sessions.map { s in
             [s.agent, s.id, s.cwd, s.title, s.last, String(s.ageHours), s.state.rawValue, s.profile ?? ""].map(SessionArchive.clean).joined(separator: "\t")
         }.joined(separator: "\n") + "\n"

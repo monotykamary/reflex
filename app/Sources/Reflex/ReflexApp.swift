@@ -30,6 +30,20 @@ struct ReflexMain {
                     "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID"] {
             unsetenv(key)
         }
+        // If launched via `open -a Reflex` from inside a harness profile
+        // (e.g. agy[tom], whose HOME is ~/.reflex/profiles/agy/tom/home),
+        // restore the real user HOME before AppKit/Security.framework touch
+        // Keychain or UserDefaults.
+        let currentHome = ProcessInfo.processInfo.environment["HOME"] ?? ""
+        if currentHome.isEmpty || currentHome.contains("/.reflex/profiles/") {
+            if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+                let real = String(cString: dir)
+                if !real.isEmpty { setenv("HOME", real, 1) }
+            } else if let r = currentHome.range(of: "/.reflex/profiles/") {
+                setenv("HOME", String(currentHome[..<r.lowerBound]), 1)
+            }
+            unsetenv("REFLEX_HARNESS_PROFILE")
+        }
         // A pipe whose reader went away (herdr-core's `hc connect` during an
         // update) is an error to handle, never a reason for Reflex to die.
         signal(SIGPIPE, SIG_IGN)

@@ -42,7 +42,7 @@ fn recent(dir: &Path, depth: usize, ext: &str) -> Vec<(i64, PathBuf)> {
         visit(dir, depth, ext, &mut out)
     }
     out.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    out.truncate(40);
+    out.truncate(150);
     out
 }
 fn profiles(home: &Path, name: &str) -> Vec<(String, PathBuf)> {
@@ -239,8 +239,8 @@ const AGY:&str="SELECT conversation_id, cast(strftime('%s',substr(last_modified_
 CASE WHEN json_valid(workspace_uris) THEN coalesce(json_extract(workspace_uris,'$[0]'),'') ELSE '' END,
 coalesce(nullif(title,''),preview),preview FROM conversation_summaries
 WHERE parent_conversation_id='' AND killed=0 AND (title!='' OR preview!='') AND last_modified_time>'0001-01-02'
-ORDER BY last_modified_time DESC LIMIT 40";
-const OPENCODE:&str="SELECT id,time_updated/1000,directory,title,'' FROM session WHERE parent_id IS NULL AND time_archived IS NULL AND directory!='/' AND title NOT LIKE 'New session - %' ORDER BY time_updated DESC LIMIT 40";
+ORDER BY last_modified_time DESC LIMIT 150";
+const OPENCODE:&str="SELECT id,time_updated/1000,directory,title,'' FROM session WHERE parent_id IS NULL AND time_archived IS NULL AND directory!='/' AND title NOT LIKE 'New session - %' ORDER BY time_updated DESC LIMIT 150";
 fn summaries(home: &Path, out: &mut impl Write) -> Result<()> {
     for agent in ["agy", "opencode", "amp"] {
         let dirs = std::iter::once((String::new(), home.to_owned())).chain(

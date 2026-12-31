@@ -47,6 +47,32 @@ final class RemoteIndex: @unchecked Sendable {
         }
     }
 
+    /// On-demand session refresh for a single remote machine (e.g. when the
+    /// user tags `@anh-1` or opens `/resume` scoped to it), throttled to 10s.
+    func refreshSessions(for machine: String) {
+        guard !machine.isEmpty else { return }
+        q.async {
+            guard !self.busy.contains(machine) else { return }
+            let now = Date()
+            guard now.timeIntervalSince(self.sessionsAt[machine] ?? .distantPast) >= 10 else { return }
+            let (machines, env) = Machines.shared.reachable()
+            guard let m = machines.first(where: { $0.key == machine }) else { return }
+            self.busy.insert(m.key)
+            self.sessionsAt[m.key] = now
+            let cached = self.read[m.key] ?? [:]
+            DispatchQueue.global(qos: .utility).async {
+                let s = Self.sessions(m, env: env, cached: cached)
+                self.q.async {
+                    self.busy.remove(m.key)
+                    guard let s else { return }
+                    self.read[m.key] = s.read
+                    let found = s.found
+                    DispatchQueue.main.async { SessionArchive.shared.setRemote(m.key, found) }
+                }
+            }
+        }
+    }
+
     private func tick() {
         _ = Self.waitCoreMachines()
         let (machines, env) = Machines.shared.reachable()

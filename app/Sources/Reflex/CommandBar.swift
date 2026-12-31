@@ -112,7 +112,10 @@ final class CommandModel: ObservableObject {
     /// "@work": the request, the search and new sessions stay on that Mac.
     /// "@gcp", "@boat", "@instabox": new sessions start on a new machine there; the rest is this Mac's.
     @Published var machine: String? {
-        didSet { loadMachineProfiles() }
+        didSet {
+            loadMachineProfiles()
+            if let scope { RemoteIndex.shared.refreshSessions(for: scope) }
+        }
     }
     /// nil selects local commands. An empty list still offers bare remote commands.
     @Published private var remoteProfiles: [String]?
@@ -477,7 +480,10 @@ final class CommandModel: ObservableObject {
         case .harness(let h): harness = h
         case .newFolder: newForced = true
         case .folder: chooseFolder()
-        case .resume: resumeOnly = true; SessionArchive.shared.refresh()
+        case .resume:
+            resumeOnly = true
+            SessionArchive.shared.refresh()
+            if let scope { RemoteIndex.shared.refreshSessions(for: scope) }
         case .machine(let m): machine = m
         }
         if text.hasPrefix("/") || text.hasPrefix("@") { text = "" }
@@ -733,7 +739,7 @@ final class CommandModel: ObservableObject {
         h.combine(newForced); h.combine(machine); h.combine(remoteProfiles); h.combine(jevText); h.combine(jevStamp)
         h.combine(local.map(\.path)); h.combine(attachments.count); h.combine(s.folders > 0)
         h.combine(s.agents.map { $0.pane + $0.status + $0.title })
-        h.combine(SessionArchive.shared.sessions.count); h.combine(Recents.shared.sorted(s.agents).map(\.pane))
+        h.combine(SessionArchive.shared.sessions.count); h.combine(SessionArchive.shared.revision); h.combine(Recents.shared.sorted(s.agents).map(\.pane))
         h.combine(heldOrder)
         let key = h.finalize()
         if let c = rowsCache, c.key == key { return c.rows }
@@ -833,7 +839,8 @@ final class CommandModel: ObservableObject {
     /// until you type; then a live session that matches comes first too (it
     /// is open already, so ⏎ shows it rather than resuming a second copy).
     private var searchRows: [Candidate] {
-        let pasts = SessionArchive.shared.matching(request, on: scope, harness: harness, limit: resumeOnly ? 30 : (request.isEmpty ? 4 : 6)).map { resumeRow($0, bp: nil) }
+        let resumeLimit = resumeOnly ? 30 : (request.isEmpty ? (scope != nil ? 10 : 4) : (scope != nil ? 12 : 6))
+        let pasts = SessionArchive.shared.matching(request, on: scope, harness: harness, limit: resumeLimit).map { resumeRow($0, bp: nil) }
         if resumeOnly && request.isEmpty { return pasts }
         let live = sessionMatches.map { a in
             Candidate(id: "s:" + a.pane, kind: .session,

@@ -436,7 +436,8 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
         })
         .collect();
     earlier.sort_by_cached_key(|f|-score(&lower,&json!({"path":f[2],"name":f[3],"desc":f[4],"ageHours":f[5].parse::<u64>().unwrap_or_default()})));
-    for (i, f) in earlier.iter().take(5).enumerate() {
+    let resume_limit = if scope.is_empty() { 5 } else { 8 };
+    for (i, f) in earlier.iter().take(resume_limit).enumerate() {
         let mode = match f[6] {
             "elsewhere" => "fork",
             "running" => "attach",
