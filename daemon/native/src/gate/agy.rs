@@ -53,13 +53,44 @@ fn is_rule(line: &str) -> bool {
     t.chars().count() >= 4 && t.chars().all(|c| matches!(c, '─' | '━' | '═'))
 }
 
+fn is_nav_line(line: &str) -> bool {
+    line.trim().to_ascii_lowercase().starts_with("↑/↓ navigate")
+}
+
+fn is_inline_nav_footer(line: &str) -> bool {
+    let low = line.trim().to_ascii_lowercase();
+    low.starts_with("↑/↓ navigate")
+        && (low.contains("esc deny")
+            || low.contains("esc dismiss")
+            || low.contains("esc to cancel")
+            || low.contains("esc cancel"))
+}
+
+fn is_footer_chrome(line: &str) -> bool {
+    let t = line.trim();
+    let low = t.to_ascii_lowercase();
+    is_rule(t)
+        || low.starts_with("esc to cancel")
+        || low.starts_with("? for shortcuts")
+        || t.starts_with("● Agent(")
+}
+
 fn has_footer(raw_lines: &[&str], after: &[usize]) -> bool {
-    if after.len() < 2 || after.len() > 4 {
+    if after.is_empty() || after.len() > 4 {
         return false;
     }
     let first = raw_lines[after[0]].trim();
+    if !is_nav_line(first) {
+        return false;
+    }
+    if is_inline_nav_footer(first) {
+        return after[1..].iter().all(|&i| is_footer_chrome(raw_lines[i]));
+    }
+    if after.len() < 2 {
+        return false;
+    }
     let last = raw_lines[*after.last().unwrap()].trim().to_ascii_lowercase();
-    first.starts_with("↑/↓ Navigate") && last.starts_with("esc to cancel")
+    last.starts_with("esc to cancel")
 }
 
 fn has_draft(raw_lines: &[&str], after: &[usize]) -> bool {
@@ -213,8 +244,11 @@ fn normalize_footer(raw_lines: &[&str], after: &[usize]) -> Vec<String> {
     let mut out = Vec::new();
     for (idx, &line_i) in after.iter().enumerate() {
         let t = raw_lines[line_i].trim();
-        if idx + 1 == after.len() && t.to_ascii_lowercase().starts_with("esc to cancel") {
+        let low = t.to_ascii_lowercase();
+        if idx + 1 == after.len() && low.starts_with("esc to cancel") {
             out.push("esc to cancel".to_string());
+        } else if idx + 1 == after.len() && low.starts_with("? for shortcuts") {
+            out.push("? for shortcuts".to_string());
         } else {
             out.push(t.to_string());
         }
@@ -696,10 +730,11 @@ pub(super) fn looks_like_prompt(screen: &str) -> bool {
         .filter(|l| !l.is_empty())
         .collect();
     let tail = &lines[lines.len().saturating_sub(14)..];
-    let has_esc = tail
-        .last()
-        .is_some_and(|l| l.to_ascii_lowercase().starts_with("esc to cancel"));
-    let has_nav = tail.iter().any(|l| l.starts_with("↑/↓ Navigate"));
+    let has_esc = tail.iter().any(|l| {
+        let low = l.to_ascii_lowercase();
+        low.starts_with("esc to cancel") || is_inline_nav_footer(l)
+    });
+    let has_nav = tail.iter().any(|l| is_nav_line(l));
     let has_yes = tail.iter().any(|l| {
         let t = l.trim_start_matches('>').trim_start();
         t.starts_with("1. Yes,")
@@ -956,6 +991,60 @@ esc to cancel";
         assert_eq!(fr.command, "read_file /private/tmp/pr4876_playbooks.ts");
         assert_eq!(fr.reason, "outside workspace");
         assert!(fr.edit && fr.choices && fr.focused && !fr.clipped && fr.reject == "3");
+
+        // AGY 1.6.7+ lowercase inline footer (`↑/↓ navigate · 1-3 select · enter confirm · esc deny`)
+        // with and without trailing status bar must keep `focused` and `has_footer` true so
+        // Permission Guard evaluates safe outside-workspace /tmp reads instead of failing with
+        // "no unambiguous one-time Yes option".
+        for footer in [
+            "↑/↓ navigate · 1-3 select · enter confirm · esc deny",
+            "↑/↓ navigate · 1-3 select · enter confirm · esc dismiss",
+            "↑/↓ navigate · 1-3 select · enter confirm · esc deny\nesc to cancel                 Gemini Neon · high",
+            "↑/↓ navigate · 1-3 select · enter confirm · esc deny\n? for shortcuts               Gemini Neon · high",
+        ] {
+            let screen = format!(
+                "\
+File access
+────────────────────────────────────────────────────────────
+Read: /private/tmp/pr5351.diff
+Reason: outside workspace
+
+Allow access to this file?
+> 1. Yes, allow access
+  2. Yes, and always allow non-workspace access
+  3. No, deny access
+
+{footer}"
+            );
+            let parsed = parse(&screen, "t82").unwrap();
+            assert_eq!(parsed.tool, "read_file", "footer={footer}");
+            assert_eq!(parsed.command, "read_file /private/tmp/pr5351.diff");
+            assert_eq!(parsed.reason, "outside workspace");
+            assert!(
+                parsed.edit && parsed.choices && parsed.focused && parsed.has_footer && !parsed.clipped && parsed.reject == "3",
+                "expected focused concrete read_file for footer={footer}"
+            );
+            assert!(focused_permission(&screen, "t82"), "focused_permission failed for footer={footer}");
+            assert!(looks_like_prompt(&screen), "looks_like_prompt failed for footer={footer}");
+        }
+
+        // Trailing non-chrome output after an inline footer must still fail has_footer/focused.
+        let trailing_output = "\
+File access
+────────────────────────────────────────────────────────────
+Read: /private/tmp/pr5351.diff
+Reason: outside workspace
+
+Allow access to this file?
+> 1. Yes, allow access
+  2. Yes, and always allow non-workspace access
+  3. No, deny access
+
+↑/↓ navigate · 1-3 select · enter confirm · esc deny
+Agent resumed printing normal output";
+        let trailing = parse(trailing_output, "t82").unwrap();
+        assert!(!trailing.has_footer && !trailing.focused);
+        assert!(!focused_permission(trailing_output, "t82"));
 
         // Outside-workspace `Write:` file access stays non-concrete (manual review).
         let file_write = "\
