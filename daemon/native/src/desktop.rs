@@ -958,6 +958,21 @@ impl Manager {
         }
     }
 
+    pub(crate) async fn mic_passthrough_active(&self) -> bool {
+        let entries: Vec<Arc<Mutex<Entry>>> = {
+            self.entries.lock().await.values().cloned().collect()
+        };
+        for entry in entries {
+            let g = entry.lock().await;
+            if let Some(ref up) = g.up {
+                if up.mic_owner.load(Ordering::Relaxed) != 0 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     pub async fn api(&self, app: &Shared, path: &str, b: &Value) -> Result<Value> {
         let id = normalize(text(b, "machine"));
         ensure!(valid(id), "Invalid desktop machine");
@@ -1179,10 +1194,12 @@ mod tests {
         let feed = feed::Feed::new(&cfg.data, &cfg.core).await.unwrap();
         let alerts = feed::Alerts::new(&cfg.data, "test-hash");
         let broker = cua::Broker::new(&cfg.data, gate.clone()).await.unwrap();
+        let voice = cua::VoiceManager::new(cfg.data.clone());
         let app = Arc::new(App {
             cfg,
             relay: None,
             broker,
+            voice,
             feed,
             gate,
             state: Mutex::new(state::Model::default()),

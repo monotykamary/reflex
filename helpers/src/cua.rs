@@ -195,10 +195,10 @@ fn args(xs: &[String]) -> Result<(Value, Vec<String>)> {
         };
         let key = flag.replace('-', "_");
         flags[&key] = match key.as_str() {
-            "observe" | "existing_profile" | "foreground" | "host" | "image_only" | "replay" => {
+            "observe" | "existing_profile" | "foreground" | "host" | "image_only" | "replay" | "watch" => {
                 json!(true)
             }
-            "max_calls" | "timeout_ms" | "pid" | "window" | "wait_ms" => {
+            "max_calls" | "timeout_ms" | "pid" | "window" | "wait_ms" | "max_steps" => {
                 json!(it.next().context("missing integer")?.parse::<u64>()?)
             }
             "on" | "session" | "app" | "query" | "model" | "out" | "wait_for" => {
@@ -262,7 +262,7 @@ fn cli(xs: &[String]) -> Result<Value> {
     ensure!(
         match cmd {
             "live" => p.len() <= 3,
-            "run" | "script" | "check" | "prove" | "type" | "key" | "click" => p.len() == 1,
+            "run" | "script" | "check" | "prove" | "type" | "key" | "click" | "do" => p.len() == 1,
             "call" => (1..=2).contains(&p.len()),
             _ => p.is_empty(),
         },
@@ -344,6 +344,14 @@ fn cli(xs: &[String]) -> Result<Value> {
             )
         }
         "ls" | "doctor" | "status" | "release" | "handoff" | "stop" => send(cmd, json!({})),
+        "do" => send(
+            "do",
+            json!({
+                "goal": if first == "-" { stdin(131072)? } else { first.to_owned() },
+                "maxSteps": a["max_steps"],
+                "watch": a["watch"] == true
+            }),
+        ),
         "apps" => call("list_apps", json!({})),
         "permissions" => call("check_permissions", json!({"prompt":false})),
         "windows" => call("list_windows", subset(&["app", "pid"])),
@@ -538,7 +546,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         }
         Some("_bus") if args.len() == 3 => return answer_bus(&args[1], &args[2]),
         Some("--help" | "-h") | None => {
-            println!("reflex cua [--on MACHINE] [--session NAME] ls|status|request|release|handoff|stop|doctor|apps|windows|permissions|snapshot|click|type|key|screenshot|live|call|run|script|check|prove\nUse --observe for read-only requests. --model and --host execute trusted local TypeScript.");
+            println!("reflex cua [--on MACHINE] [--session NAME] ls|status|request|release|handoff|stop|doctor|apps|windows|permissions|snapshot|click|type|key|screenshot|live|do|call|run|script|check|prove\nUse --observe for read-only requests. Use `do [--max-steps N] [--watch] GOAL` for bounded Tier-1 jev-fabric + gdp-wired loops.");
             return Ok(());
         }
         _ => cli(args)?,

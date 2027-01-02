@@ -442,6 +442,7 @@ struct ProfilesPane: View {
             Section { PaneHeader(pane: .profiles) }
             accounts
             startAs
+            customModels
             defaults
             Section {
                 HStack(alignment: .firstTextBaseline) {
@@ -515,6 +516,48 @@ struct ProfilesPane: View {
             Text("New sessions start as")
         } footer: {
             Text("When routing or the ⌥⌥ bar starts a session in a folder. Only profiles signed in here (plus pi, pi-fabric, opencode and amp when they have no profile) are offered. Use /agy[mono] or /pi-fabric in the bar to pick another for one session.")
+                .font(Type.meta).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Custom models
+
+    private static let modelHarnesses: [(id: String, name: String, placeholder: String)] = [
+        ("claude", "Claude", "e.g. claude-sonnet-4-5"),
+        ("codex", "Codex", "e.g. gpt-6.3-astra"),
+        ("agy", "Antigravity (agy)", "e.g. gemini-4-hydrogen"),
+        ("pi", "pi", "e.g. provider/model-id"),
+        ("pi-fabric", "pi-fabric", "e.g. provider/model-id"),
+    ]
+
+    private var customModels: some View {
+        Section {
+            ForEach(Self.modelHarnesses, id: \.id) { item in
+                LabeledContent {
+                    TextField(
+                        "",
+                        text: Binding(
+                            get: { settings.model(for: item.id) },
+                            set: { settings.setModel($0, for: item.id) }
+                        ),
+                        prompt: Text(item.placeholder)
+                    )
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(width: 240)
+                } label: {
+                    HStack(spacing: 8) {
+                        HarnessLogo(harness: item.id, size: 18, tile: false)
+                        Text(item.name)
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                }
+            }
+        } header: {
+            Text("Custom models")
+        } footer: {
+            Text("Optional arbitrary `--model` value passed when Reflex starts a new session with each harness. Leave blank to use the harness's own default. Voice Companion can also set its own separate model override in Settings › Voice & Control.")
                 .font(Type.meta).foregroundStyle(.secondary)
         }
     }

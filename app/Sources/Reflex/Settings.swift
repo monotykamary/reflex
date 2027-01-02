@@ -22,6 +22,30 @@ final class Settings: ObservableObject {
         }
     }
     @Published var harness: String { didSet { d.set(harness, forKey: "harness"); Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine) } }
+    /// Optional custom `--model` override per harness (`claude`, `codex`, `agy`, `pi`, `pi-fabric`).
+    @Published var harnessModels: [String: String] {
+        didSet {
+            d.set(harnessModels, forKey: "harnessModels")
+            Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine, harnessModels: harnessModels)
+        }
+    }
+
+    func model(for harnessKind: String) -> String {
+        harnessModels[harnessKind] ?? ""
+    }
+
+    func setModel(_ value: String, for harnessKind: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = harnessModels
+        if trimmed.isEmpty {
+            next.removeValue(forKey: harnessKind)
+        } else {
+            next[harnessKind] = trimmed
+        }
+        if next != harnessModels {
+            harnessModels = next
+        }
+    }
     /// Saying this asks for a new project folder (rare by design; see the Ask bar).
     @Published var newKeyword: String { didSet { d.set(newKeyword, forKey: "newKeyword"); writeProjectSettings() } }
     /// Where new project folders are made. Empty: the first project root.
@@ -159,6 +183,7 @@ final class Settings: ObservableObject {
         // Profiles only where a harness has them: a bare "agy" saved before
         // becomes "agy[tom]" (this Mac's default profile for it).
         harness = Profiles.resolve(d.string(forKey: "harness") ?? "claude")
+        harnessModels = (d.dictionary(forKey: "harnessModels") as? [String: String]) ?? [:]
         newKeyword = d.string(forKey: "newKeyword") ?? "new project"
         newRoot = d.string(forKey: "newRoot") ?? ""
         extraFolders = d.stringArray(forKey: "extraFolders") ?? []
@@ -213,7 +238,8 @@ final class Settings: ObservableObject {
     private func writeProjectSettings() {
         Settings.writeDaemonSettings(harness: harness, defaultMachine: defaultMachine,
                                      decisionImages: decisionImages, newFolderParent: newFolderParent, newKeyword: newKeyword,
-                                     gcpProject: gcpProject, gcpZone: gcpZone, gcpMachineType: gcpMachineType)
+                                     gcpProject: gcpProject, gcpZone: gcpZone, gcpMachineType: gcpMachineType,
+                                     harnessModels: harnessModels)
     }
 
     /// Light, dark, or whatever macOS is using. (Agent terminals keep their
@@ -258,7 +284,7 @@ final class Settings: ObservableObject {
 
     /// Persists the Mac's default harness/profile, target machine, GCP sandbox settings, and signed-in
     /// harness choices for reflexd, the Rust CLI, and the remote web UI.
-    static func writeDaemonSettings(harness: String, defaultMachine: String, choices: [String]? = nil, decisionImages: Bool? = nil, newFolderParent: String? = nil, newKeyword: String? = nil, gcpProject: String? = nil, gcpZone: String? = nil, gcpMachineType: String? = nil) {
+    static func writeDaemonSettings(harness: String, defaultMachine: String, choices: [String]? = nil, decisionImages: Bool? = nil, newFolderParent: String? = nil, newKeyword: String? = nil, gcpProject: String? = nil, gcpZone: String? = nil, gcpMachineType: String? = nil, harnessModels: [String: String]? = nil) {
         var payload: [String: Any] = [:]
         if let existing = try? Data(contentsOf: daemonSettingsFile),
            let obj = try? JSONSerialization.jsonObject(with: existing) as? [String: Any] {
@@ -273,6 +299,7 @@ final class Settings: ObservableObject {
         if let gcpProject { payload["gcpProject"] = gcpProject }
         if let gcpZone { payload["gcpZone"] = gcpZone }
         if let gcpMachineType { payload["gcpMachineType"] = gcpMachineType }
+        if let harnessModels { payload["harnessModels"] = harnessModels }
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) {
             try? data.write(to: daemonSettingsFile, options: .atomic)
         }

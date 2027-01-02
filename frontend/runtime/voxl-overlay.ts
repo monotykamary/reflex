@@ -19,6 +19,64 @@
   if (window.__reflexVoxlOverlay) return
   window.__reflexVoxlOverlay = true
 
+  // Fix WebKit / Safari / WKWebView AudioWorkletNode pull-graph bug for voxl mic-capture:
+  // Stock voxl client.js creates AudioWorkletNode('mic-capture', {numberOfOutputs: 0}) and
+  // never connects it to destination. In WebKit, a disconnected 0-output AudioWorkletNode is
+  // never pulled by the audio render thread, producing silent mic passthrough.
+  ;(() => {
+    const NativeAWN = window.AudioWorkletNode
+    if (typeof NativeAWN === 'function') {
+      const PatchedAWN = function (this: unknown, context: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
+        if (name === 'mic-capture') {
+          const patchedOpts: AudioWorkletNodeOptions = {
+            ...(options || {}),
+            numberOfOutputs: Math.max(1, options?.numberOfOutputs ?? 0),
+            outputChannelCount: [1],
+          }
+          const node = new NativeAWN(context, name, patchedOpts)
+          try {
+            const sink = context.createGain()
+            sink.gain.value = 0
+            node.connect(sink)
+            sink.connect(context.destination)
+            const ac = context as AudioContext
+            if (typeof ac.resume === 'function') {
+              const keepRunning = () => {
+                if (ac.state === 'suspended') ac.resume().catch(() => {})
+              }
+              keepRunning()
+              ac.addEventListener?.('statechange', keepRunning)
+            }
+          } catch {}
+          return node
+        }
+        return new NativeAWN(context, name, options)
+      } as unknown as typeof AudioWorkletNode
+      PatchedAWN.prototype = NativeAWN.prototype
+      try {
+        Object.setPrototypeOf(PatchedAWN, NativeAWN)
+      } catch {}
+      window.AudioWorkletNode = PatchedAWN
+    }
+
+    // On Safari / WKWebView, WebCodecs AudioEncoder for Opus has inconsistent frame sizes
+    // and silent drops. Prefer voxl's lossless 48 kHz PCM (0x13) path on WebKit.
+    const uaStr = navigator.userAgent || ''
+    const isWebKitBrowser =
+      Boolean(window.webkit?.messageHandlers?.reflexNative) ||
+      (/AppleWebKit/i.test(uaStr) && !/Chrome|Chromium|Edg|CriOS|FxiOS/i.test(uaStr))
+    const NativeAE = (window as unknown as {AudioEncoder?: {isConfigSupported?: (cfg: {codec?: string}) => Promise<{supported: boolean}>}}).AudioEncoder
+    if (isWebKitBrowser && NativeAE && typeof NativeAE.isConfigSupported === 'function') {
+      const origIsSupported = NativeAE.isConfigSupported.bind(NativeAE)
+      NativeAE.isConfigSupported = async (cfg: {codec?: string}) => {
+        if (cfg && typeof cfg.codec === 'string' && cfg.codec.toLowerCase() === 'opus') {
+          return {supported: false}
+        }
+        return origIsSupported(cfg)
+      }
+    }
+  })()
+
   const embeddedStream = window !== window.top && new URLSearchParams(location.search).get('reflexHost') === 'stream'
   const inIframe = window !== window.top && !embeddedStream
   const nativeHost = Boolean(window.webkit?.messageHandlers?.reflexNative)
@@ -450,7 +508,7 @@
       transition: opacity 180ms var(--rx-out);
     }
     #rx-toolbar.snapping {
-      transition: opacity 180ms var(--rx-out), transform 220ms cubic-bezier(0.22, 1.12, 0.36, 1), left 220ms cubic-bezier(0.22, 1.12, 0.36, 1), right 220ms cubic-bezier(0.22, 1.12, 0.36, 1), top 220ms cubic-bezier(0.22, 1.12, 0.36, 1), bottom 220ms cubic-bezier(0.22, 1.12, 0.36, 1);
+      transition: opacity 180ms var(--rx-out), transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
     }
     @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
       #rx-toolbar { background: var(--tb-solid); }
@@ -486,7 +544,7 @@
     }
     #rx-toolbar.tucking[data-edge="seam"] {
       transition: transform 180ms var(--rx-out), opacity 180ms var(--rx-out);
-      transform: translateX(-50%) translateY(calc(100% + 18px));
+      transform: translateY(calc(100% + 18px));
       opacity: 0.15;
     }
     #rx-toolbar.unfurling-shell {
@@ -521,7 +579,7 @@
     }
     .rx-tb-grip:active { cursor: grabbing; }
     #rx-toolbar[data-orientation="horizontal"] .rx-tb-grip {
-      width: 14px;
+      width: 18px;
       height: 36px;
     }
     #rx-toolbar[data-orientation="horizontal"] .rx-tb-grip::after {
@@ -533,7 +591,7 @@
     }
     #rx-toolbar[data-orientation="vertical"] .rx-tb-grip {
       width: 38px;
-      height: 14px;
+      height: 18px;
     }
     #rx-toolbar[data-orientation="vertical"] .rx-tb-grip::after {
       content: "";
@@ -766,6 +824,14 @@
       touch-action: none;
       appearance: none;
       -webkit-appearance: none;
+      opacity: 0.34;
+      transition: opacity 160ms var(--rx-out);
+    }
+    #rx-tuck-tab:hover,
+    #rx-tuck-tab:focus-visible,
+    #rx-tuck-tab:active,
+    #rx-tuck-tab:has(.rx-tuck-amber-dot:not([hidden])) {
+      opacity: 1;
     }
     body.reflex-nimvo-active.reflex-toolbar-slim.reflex-toolbar-tucked:not(.reflex-hotbar-collapsed) #rx-tuck-tab {
       display: inline-flex;
@@ -786,7 +852,7 @@
       bottom: max(0px, env(safe-area-inset-bottom, 0px));
       align-items: flex-end;
       justify-content: center;
-      padding-bottom: 4px;
+      padding-bottom: 0;
     }
     #rx-tuck-tab .rx-tuck-pill {
       display: inline-flex;
@@ -811,7 +877,21 @@
     #rx-tuck-tab[data-edge="seam"] .rx-tuck-pill {
       width: 44px;
       height: 12px;
-      border-radius: 9999px;
+      border-bottom: 0;
+      border-radius: 10px 10px 0 0;
+    }
+    /* Desktop fine-pointer: tighten hidden tab hit box to the visible handle so it never
+       creates an oversized click deadzone over the remote Mac's Dock or edge controls. */
+    @media (pointer: fine) and (hover: hover) {
+      body:not(.reflex-touch) #rx-tuck-tab[data-edge="left"],
+      body:not(.reflex-touch) #rx-tuck-tab[data-edge="right"] {
+        width: 16px;
+        height: 40px;
+      }
+      body:not(.reflex-touch) #rx-tuck-tab[data-edge="seam"] {
+        width: 46px;
+        height: 14px;
+      }
     }
     #rx-tuck-tab .rx-tuck-bar {
       width: 3px;
@@ -838,7 +918,7 @@
       left: 4px;
     }
     #rx-tuck-tab[data-edge="seam"] .rx-tuck-amber-dot {
-      top: 12px;
+      top: -5px;
       right: auto;
       left: 50%;
       transform: translateX(-50%);
@@ -970,8 +1050,7 @@
     }
     body.reflex-posture-clamshell #rx-hinge-gutter { display: block; }
 
-    #rx-drag-pill,
-    #rx-mic-banner {
+    #rx-drag-pill {
       position: fixed;
       top: max(12px, env(safe-area-inset-top, 0px));
       left: 50%;
@@ -996,33 +1075,10 @@
       transition: opacity 200ms var(--rx-out), transform 220ms var(--rx-out);
       white-space: nowrap;
     }
-    #rx-drag-pill.show,
-    #rx-mic-banner.show {
+    #rx-drag-pill.show {
       opacity: 1;
       pointer-events: auto;
       transform: translateX(-50%) translateY(0) scale(1);
-    }
-    #rx-mic-banner {
-      border-color: rgba(255, 138, 43, 0.55);
-      background: rgba(52, 28, 12, 0.82);
-    }
-    .rx-mic-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 99px;
-      background: var(--rx-tone-mic);
-      box-shadow: 0 0 10px var(--rx-tone-mic);
-    }
-    .rx-mic-off {
-      margin-left: 4px;
-      padding: 3px 8px;
-      border: 0;
-      border-radius: 9999px;
-      background: rgba(255, 255, 255, 0.14);
-      color: #fff;
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
     }
 
     #rx-drag-frame {
@@ -2445,6 +2501,7 @@
   type ToolbarPrefs = {
     edge: DockEdge
     offsetRatio: number
+    seamOffsetRatio: number
     maxSlots: number
     tucked: boolean
     order: string[]
@@ -2643,6 +2700,7 @@
     return {
       edge: 'seam',
       offsetRatio: 0.5,
+      seamOffsetRatio: 0.5,
       maxSlots: 10,
       tucked: false,
       order: [...DEFAULT_TOOLBAR_ORDER],
@@ -2668,6 +2726,9 @@
         if (parsed.edge === 'seam' || parsed.edge === 'left' || parsed.edge === 'right') base.edge = parsed.edge
         if (typeof parsed.offsetRatio === 'number' && Number.isFinite(parsed.offsetRatio)) {
           base.offsetRatio = Math.max(0, Math.min(1, parsed.offsetRatio))
+        }
+        if (typeof parsed.seamOffsetRatio === 'number' && Number.isFinite(parsed.seamOffsetRatio)) {
+          base.seamOffsetRatio = Math.max(0, Math.min(1, parsed.seamOffsetRatio))
         }
         if (typeof parsed.maxSlots === 'number' && Number.isFinite(parsed.maxSlots)) {
           base.maxSlots = Math.max(3, Math.min(16, Math.round(parsed.maxSlots)))
@@ -2777,16 +2838,6 @@
     releaseDragLock()
   })
   document.body.appendChild(dragPill)
-
-  const micBanner = document.createElement('div')
-  micBanner.id = 'rx-mic-banner'
-  micBanner.className = 'rx-ov'
-  micBanner.innerHTML = `<span class="rx-mic-dot"></span><span>Your Mac hears this phone</span><button type="button" class="rx-mic-off">Turn off</button>`
-  micBanner.querySelector('.rx-mic-off')?.addEventListener('click', (e) => {
-    e.stopPropagation()
-    setMacMicLive(false)
-  })
-  document.body.appendChild(micBanner)
 
   const unlockPill = document.createElement('button')
   unlockPill.id = 'rx-unlock-pill'
@@ -3690,7 +3741,8 @@
   tuckTab.id = 'rx-tuck-tab'
   tuckTab.type = 'button'
   tuckTab.className = 'rx-ov'
-  tuckTab.setAttribute('aria-label', 'Unfurl remote controls toolbar')
+  tuckTab.setAttribute('aria-label', 'Show remote controls toolbar')
+  tuckTab.title = 'Show toolbar'
   tuckTab.dataset.edge = toolbarPrefs.edge
   tuckTab.innerHTML = `<span class="rx-tuck-amber-dot" hidden></span><span class="rx-tuck-pill"><span class="rx-tuck-bar"></span></span>`
   document.body.appendChild(tuckTab)
@@ -3843,6 +3895,9 @@
     cancel: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>`,
     ret: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 10l-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>`,
     check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
+    tuckDown: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 9 5 5 5-5"/><path d="M6 18h12"/></svg>`,
+    tuckRight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 7 5 5-5 5"/><path d="M18 6v12"/></svg>`,
+    tuckLeft: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 7-5 5 5 5"/><path d="M6 6v12"/></svg>`,
   }
 
   function findCachedApp(bundleId: string | null): MacApp | undefined {
@@ -4028,7 +4083,7 @@
     // Unified width/height budget across Zone 1 + Zone 2 + Zone 3 (every visible button >= 36px, zero overlap!)
     const totalBudget = computeTotalToolbarButtonBudget()
 
-    const z1Required = new Set<string>(['displays'])
+    const z1Required = new Set<string>(['displays', 'tuck'])
     if (embeddedStream) z1Required.add('back')
 
     const z3All: string[] = ['quick', 'abc', 'mac']
@@ -4381,6 +4436,15 @@
         }),
       )
     }
+    const tuckIcon =
+      toolbarPrefs.edge === 'right' ? TB_SVG.tuckRight : toolbarPrefs.edge === 'left' ? TB_SVG.tuckLeft : TB_SVG.tuckDown
+    z3Nodes.push(
+      makeTbBtn('tuck', {
+        title: 'Hide toolbar',
+        ariaLabel: 'Hide toolbar',
+        html: tuckIcon,
+      }),
+    )
     syncZoneChildren(tbZone3, z3Nodes)
 
     // Update tuck tab amber dot & edge
@@ -4391,6 +4455,14 @@
     positionSlimToolbar()
   }
 
+  function computeHorizontalBounds() {
+    const vw = window.innerWidth || 1024
+    const sai = readSafeAreaInsets()
+    const leftMin = Math.max(8, Math.ceil(sai.left) + 6)
+    const rightMax = Math.max(leftMin + 120, vw - Math.max(8, Math.ceil(sai.right) + 6))
+    return {leftMin, rightMax}
+  }
+
   function positionSlimToolbar() {
     if (toolbarEl.classList.contains('dragging')) return
     const edge = toolbarPrefs.edge
@@ -4399,13 +4471,19 @@
     const {topMin, bottomMax} = computeVerticalBounds()
 
     if (edge === 'seam') {
-      toolbarEl.style.left = '50%'
+      const {leftMin, rightMax} = computeHorizontalBounds()
+      const barW = toolbarEl.offsetWidth || Math.min(rightMax - leftMin, 480)
+      const hSpan = Math.max(0, rightMax - leftMin - barW)
+      const clampedLeft = Math.round(leftMin + hSpan * toolbarPrefs.seamOffsetRatio)
+      toolbarEl.style.left = `${clampedLeft}px`
       toolbarEl.style.right = ''
       toolbarEl.style.top = ''
       toolbarEl.style.maxHeight = ''
-      toolbarEl.style.transform = 'translateX(-50%)'
+      toolbarEl.style.transform = ''
       const bottomPx = deckH > 0 ? deckH + 6 : 8
       toolbarEl.style.bottom = `max(${bottomPx}px, env(safe-area-inset-bottom, 0px))`
+      const tabCenterX = Math.max(leftMin + 28, Math.min(rightMax - 28, Math.round(clampedLeft + barW / 2)))
+      tuckTab.style.left = `${tabCenterX}px`
       tuckTab.style.top = ''
       tuckTab.style.bottom = deckH > 0 ? `${deckH + 6}px` : ''
     } else {
@@ -4423,6 +4501,7 @@
         toolbarEl.style.right = 'max(8px, env(safe-area-inset-right, 0px))'
         toolbarEl.style.left = ''
       }
+      tuckTab.style.left = ''
       const tabTop = Math.max(topMin + 12, Math.min(bottomMax - 52, Math.round(clampedTop + railH / 2 - 20)))
       tuckTab.style.top = `${tabTop}px`
       tuckTab.style.bottom = ''
@@ -4436,9 +4515,15 @@
     keyDeckCtrl?.setExternalToolbar?.(toolbarStyle === 'slim')
   }
 
-  function setToolbarDock(edge: DockEdge, offsetRatio = toolbarPrefs.offsetRatio) {
+  function setToolbarDock(edge: DockEdge, offsetRatio = toolbarPrefs.offsetRatio, seamRatio?: number) {
     toolbarPrefs.edge = edge
-    toolbarPrefs.offsetRatio = Math.max(0, Math.min(1, offsetRatio))
+    if (edge === 'seam') {
+      if (typeof seamRatio === 'number' && Number.isFinite(seamRatio)) {
+        toolbarPrefs.seamOffsetRatio = Math.max(0, Math.min(1, seamRatio))
+      }
+    } else {
+      toolbarPrefs.offsetRatio = Math.max(0, Math.min(1, offsetRatio))
+    }
     saveToolbarPrefsForPosture()
     renderSlimToolbar()
     fitDeck()
@@ -4511,35 +4596,60 @@
     pointerId: number
     startX: number
     startY: number
+    startLeft: number
+    startTop: number
+    startW: number
+    startH: number
     offsetX: number
     offsetY: number
+    moved: boolean
     snapEdge: DockEdge
     snapRatio: number
+    snapSeamRatio: number
   } | null = null
 
-  function computeSnapLanding(clientX: number, clientY: number) {
+  function computeSnapLanding(dragLeft: number, dragTop: number, clientX: number, clientY: number) {
     const vw = window.innerWidth || 1024
     const vh = window.innerHeight || 768
-    const edgeThreshold = Math.min(110, vw * 0.24)
-    const edge: DockEdge = clientX < edgeThreshold ? 'left' : clientX > vw - edgeThreshold ? 'right' : 'seam'
+    const baseThreshold = Math.min(92, vw * 0.18)
+    const leftThresh = toolbarPrefs.edge === 'left' ? baseThreshold + 24 : baseThreshold
+    const rightThresh = toolbarPrefs.edge === 'right' ? baseThreshold + 24 : baseThreshold
+    const edge: DockEdge = clientX < leftThresh ? 'left' : clientX > vw - rightThresh ? 'right' : 'seam'
     const {topMin, bottomMax, deckH} = computeVerticalBounds()
-    const span = Math.max(1, bottomMax - topMin)
-    const ratio = Math.max(0, Math.min(1, (clientY - topMin) / span))
+    const {leftMin, rightMax} = computeHorizontalBounds()
     if (edge === 'seam') {
-      const w = Math.min(vw - 24, 480)
+      const w =
+        toolbarPrefs.edge === 'seam' && toolbarEl.offsetWidth > 120
+          ? toolbarEl.offsetWidth
+          : Math.min(rightMax - leftMin, 480)
       const h = 46
-      const left = Math.round((vw - w) / 2)
+      const hSpan = Math.max(1, rightMax - leftMin - w)
+      const desiredLeft =
+        toolbarPrefs.edge === 'seam' ? dragLeft : Math.round(clientX - w / 2)
+      const clampedLeft = Math.max(leftMin, Math.min(rightMax - w, Math.round(desiredLeft)))
+      const seamRatio = Math.max(0, Math.min(1, (clampedLeft - leftMin) / hSpan))
       let top = vh - (deckH > 0 ? deckH + 6 : 8) - h
       if (resolvedPosture === 'clamshell' && deckH === 0) {
         top = Math.min(top, Math.floor(vh / 2) - 11 - h)
       }
-      return {edge, ratio, rect: {left, top: Math.max(topMin, top), width: w, height: h}}
+      return {
+        edge,
+        ratio: toolbarPrefs.offsetRatio,
+        seamRatio,
+        rect: {left: clampedLeft, top: Math.max(topMin, top), width: w, height: h},
+      }
     }
     const w = 48
-    const h = Math.min(Math.max(140, toolbarEl.offsetHeight || 260), Math.max(140, bottomMax - topMin))
-    const left = edge === 'left' ? 8 : vw - w - 8
-    const top = Math.round(topMin + Math.max(0, bottomMax - topMin - h) * ratio)
-    return {edge, ratio, rect: {left, top, width: w, height: h}}
+    const h = Math.min(
+      toolbarPrefs.edge !== 'seam' && toolbarEl.offsetHeight > 100 ? toolbarEl.offsetHeight : 280,
+      Math.max(140, bottomMax - topMin),
+    )
+    const vSpan = Math.max(1, bottomMax - topMin - h)
+    const desiredTop = toolbarPrefs.edge !== 'seam' ? dragTop : Math.round(clientY - h / 2)
+    const clampedTop = Math.max(topMin, Math.min(bottomMax - h, Math.round(desiredTop)))
+    const ratio = Math.max(0, Math.min(1, (clampedTop - topMin) / vSpan))
+    const left = edge === 'left' ? leftMin : rightMax - w
+    return {edge, ratio, seamRatio: toolbarPrefs.seamOffsetRatio, rect: {left, top: clampedTop, width: w, height: h}}
   }
 
   function showDockPreview(snap: ReturnType<typeof computeSnapLanding>) {
@@ -4557,48 +4667,83 @@
     if (!e.isPrimary) return
     closeRemotePopovers()
     tbGrip.setPointerCapture?.(e.pointerId)
+    clearTimeout(snapAnimTimer)
+    toolbarEl.classList.remove('snapping')
     const r = toolbarEl.getBoundingClientRect()
-    const snap = computeSnapLanding(e.clientX, e.clientY)
     gripDragState = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
+      startLeft: r.left,
+      startTop: r.top,
+      startW: r.width,
+      startH: r.height,
       offsetX: e.clientX - r.left,
       offsetY: e.clientY - r.top,
-      snapEdge: snap.edge,
-      snapRatio: snap.ratio,
+      moved: false,
+      snapEdge: toolbarPrefs.edge,
+      snapRatio: toolbarPrefs.offsetRatio,
+      snapSeamRatio: toolbarPrefs.seamOffsetRatio,
     }
-    toolbarEl.classList.add('dragging')
-    toolbarEl.style.left = `${r.left}px`
-    toolbarEl.style.top = `${r.top}px`
-    toolbarEl.style.right = ''
-    toolbarEl.style.bottom = ''
-    toolbarEl.style.transform = ''
-    showDockPreview(snap)
   })
   const onGripMove = (e: PointerEvent) => {
     if (!gripDragState || e.pointerId !== gripDragState.pointerId) return
     e.stopPropagation()
     e.preventDefault()
-    toolbarEl.style.left = `${Math.round(e.clientX - gripDragState.offsetX)}px`
-    toolbarEl.style.top = `${Math.round(e.clientY - gripDragState.offsetY)}px`
-    const snap = computeSnapLanding(e.clientX, e.clientY)
+    const dist = Math.hypot(e.clientX - gripDragState.startX, e.clientY - gripDragState.startY)
+    if (!gripDragState.moved) {
+      if (dist < 4) return
+      gripDragState.moved = true
+      toolbarEl.classList.add('dragging')
+      toolbarEl.style.left = `${Math.round(gripDragState.startLeft)}px`
+      toolbarEl.style.top = `${Math.round(gripDragState.startTop)}px`
+      toolbarEl.style.right = ''
+      toolbarEl.style.bottom = ''
+      toolbarEl.style.transform = ''
+    }
+    const vw = window.innerWidth || 1024
+    const vh = window.innerHeight || 768
+    const dragLeft = Math.max(4, Math.min(vw - gripDragState.startW - 4, Math.round(e.clientX - gripDragState.offsetX)))
+    const dragTop = Math.max(4, Math.min(vh - gripDragState.startH - 4, Math.round(e.clientY - gripDragState.offsetY)))
+    toolbarEl.style.left = `${dragLeft}px`
+    toolbarEl.style.top = `${dragTop}px`
+    const snap = computeSnapLanding(dragLeft, dragTop, e.clientX, e.clientY)
     gripDragState.snapEdge = snap.edge
     gripDragState.snapRatio = snap.ratio
+    gripDragState.snapSeamRatio = snap.seamRatio
     showDockPreview(snap)
   }
   let snapAnimTimer = 0
   const finishGripDrag = (pointerId?: number) => {
     if (!gripDragState) return
     if (typeof pointerId === 'number' && pointerId !== gripDragState.pointerId) return
-    const {snapEdge, snapRatio} = gripDragState
+    const {moved, snapEdge, snapRatio, snapSeamRatio} = gripDragState
     gripDragState = null
     toolbarEl.classList.remove('dragging')
     dockPreview.classList.remove('show')
+    if (!moved) return
+    const before = toolbarEl.getBoundingClientRect()
+    toolbarEl.style.transition = 'none'
+    setToolbarDock(snapEdge, snapRatio, snapSeamRatio)
+    const after = toolbarEl.getBoundingClientRect()
+    const dx = Math.round(before.left - after.left)
+    const dy = Math.round(before.top - after.top)
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+    if (reducedMotion || (Math.abs(dx) < 2 && Math.abs(dy) < 2)) {
+      toolbarEl.style.transition = ''
+      toolbarEl.style.transform = ''
+      return
+    }
+    toolbarEl.style.transform = `translate3d(${dx}px, ${dy}px, 0)`
+    void toolbarEl.offsetWidth
+    toolbarEl.style.transition = ''
     toolbarEl.classList.add('snapping')
+    toolbarEl.style.transform = 'translate3d(0, 0, 0)'
     clearTimeout(snapAnimTimer)
-    snapAnimTimer = window.setTimeout(() => toolbarEl.classList.remove('snapping'), 240)
-    setToolbarDock(snapEdge, snapRatio)
+    snapAnimTimer = window.setTimeout(() => {
+      toolbarEl.classList.remove('snapping')
+      toolbarEl.style.transform = ''
+    }, 220)
   }
   const endGripDrag = (e: PointerEvent) => {
     if (!gripDragState || e.pointerId !== gripDragState.pointerId) return
@@ -4940,6 +5085,8 @@
       setInputMode(inputMode === 'trackpad' ? 'none' : 'trackpad')
     } else if (action === 'touch') {
       setPointerMode(pointerMode === 'direct-touch' ? 'screen-trackpad' : 'direct-touch')
+    } else if (action === 'tuck') {
+      setToolbarTucked(true)
     }
   }
 
@@ -5063,7 +5210,6 @@
       countEl.hidden = agentState.blockedCount <= 0
       countEl.textContent = String(agentState.blockedCount)
     }
-    micBanner.classList.toggle('show', macMicLive)
     unlockPill.classList.toggle('show', hostLocked === true)
     fitDeck()
   }
@@ -7208,7 +7354,7 @@
     if (!target) return false
     if (
       target.closest?.(
-        '#tools, #rx-toolbar, #rx-tuck-tab, #rx-dock-preview, #rx-unlock-pill, #rx-fold-veil, #rx-mini-pad, #rx-hotbar, #rx-hotbar-pill, #rx-keydeck-host, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill, #rx-mic-banner, #files, #display-menu',
+        '#tools, #rx-toolbar, #rx-tuck-tab, #rx-dock-preview, #rx-unlock-pill, #rx-fold-veil, #rx-mini-pad, #rx-hotbar, #rx-hotbar-pill, #rx-keydeck-host, #rx-popover, #rx-peek-sheet, #rx-trackpad-deck, #rx-drag-pill, #files, #display-menu',
       )
     )
       return false

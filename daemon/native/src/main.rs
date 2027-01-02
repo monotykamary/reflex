@@ -133,6 +133,7 @@ struct App {
     cfg: Config,
     relay: Option<String>,
     broker: Arc<cua::Broker>,
+    voice: Arc<cua::VoiceManager>,
     feed: Arc<feed::Feed>,
     gate: Arc<gate::Gate>,
     state: Mutex<state::Model>,
@@ -207,6 +208,10 @@ async fn api(
                     | "/api/desktops/stats"
                     | "/api/jev/ping"
                     | "/api/decision/ping"
+                    | "/api/voice/status"
+                    | "/api/voice/skills"
+                    | "/api/voice/entities"
+                    | "/api/voice/replays"
             ))
     {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -253,6 +258,12 @@ async fn api(
         | "/api/candidates" | "/api/explain" | "/api/jev/ping" | "/api/decision/ping" => {
             routing::api(&app, &path, &body).await
         }
+        "/api/voice/status" | "/api/voice/config" | "/api/voice/stop" | "/api/voice/partial"
+        | "/api/voice/utterance" | "/api/voice/steer" | "/api/voice/ambient" | "/api/voice/confirm"
+        | "/api/voice/entities" | "/api/voice/replays" | "/api/voice/companion/warm"
+        | "/api/voice/companion/send" | "/api/voice/companion/reset" | "/api/voice/hud"
+        | "/api/voice/hud/answer" | "/api/voice/skills" | "/api/voice/skills/action"
+        | "/api/cua/do" => app.voice.api(&app, &path, &body).await,
         "/api/desktops" | "/api/machine/pausing" => app.desktop.api(&app, &path, &body).await,
         p if p.starts_with("/api/desktops/") => app.desktop.api(&app, &path, &body).await,
         "/api/state" | "/api/focus" | "/api/note" | "/api/dismiss" | "/api/answer"
@@ -355,6 +366,8 @@ async fn main() -> Result<()> {
         &format!("{:x}", sha2::Sha256::digest(cfg.token.as_bytes())),
     );
     let broker = cua::Broker::new(&cfg.data, gate.clone()).await?;
+    let voice = cua::VoiceManager::new(cfg.data.clone());
+    broker.attach_voice(voice.clone()).await;
     let relay = if cfg!(target_os = "macos") && parent.is_some() {
         auth::create_relay(&cfg).ok()
     } else {
@@ -366,6 +379,7 @@ async fn main() -> Result<()> {
         feed,
         alerts,
         broker,
+        voice,
         relay,
         state: Mutex::new(state::Model::default()),
         snapshots: tokio::sync::watch::channel(String::new()).0,

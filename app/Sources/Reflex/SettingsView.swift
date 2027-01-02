@@ -8,7 +8,7 @@ import SwiftUI
 // the control on the right — so nothing is ever cut off.
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, rail, terminal, routing, projects, machines, profiles, phone, setup, about
+    case general, rail, terminal, routing, voice, projects, machines, profiles, phone, setup, about
     var id: String { rawValue }
 
     var title: String {
@@ -17,6 +17,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .rail: return "Edge & Rail"
         case .terminal: return "Terminal"
         case .routing: return "Routing"
+        case .voice: return "Voice & Control"
         case .projects: return "Projects"
         case .machines: return "Machines"
         case .profiles: return "Profiles"
@@ -32,6 +33,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .rail: return "sidebar.right"
         case .terminal: return "terminal.fill"
         case .routing: return "arrow.triangle.branch"
+        case .voice: return "waveform.circle.fill"
         case .projects: return "folder.fill"
         case .machines: return "desktopcomputer"
         case .profiles: return "person.2.fill"
@@ -47,6 +49,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .rail: return Tone.working
         case .terminal: return Color(white: 0.16)
         case .routing: return Tone.route
+        case .voice: return Color(red: 0.36, green: 0.44, blue: 0.98)
         case .projects: return Color(red: 0.2, green: 0.6, blue: 0.95)
         case .machines: return Tone.remote
         case .profiles: return Color(red: 0.93, green: 0.36, blue: 0.55)
@@ -62,6 +65,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .rail: return "The tab and rail at the right edge of your screen."
         case .terminal: return "Font and colours for agent terminals."
         case .routing: return "A System 1 decision model routes your requests and can guard agent permissions. Pick a provider; it learns from your choices."
+        case .voice: return "Hands-free desktop control with local Command Voice, speculative pre-warming, phone mic passthrough, and bounded CUA loops."
         case .projects: return "The folders Reflex can start new sessions in."
         case .machines: return "Your Macs and your Google Cloud, boat, and instabox sandboxes, one mesh: their sessions show up here with this Mac's, and move between them."
         case .profiles: return "Your harnesses' other accounts. Each keeps its own login and sessions, stays signed in on every machine, and a machine can start in one by default."
@@ -78,6 +82,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .rail: return "edge tab rail hover delay rest questions surface visible sliver menu bar menubar status icon dock"
         case .terminal: return "font geist mono size theme colour color tokyo night ghostty optimistic typing local echo latency remote sandbox"
         case .routing: return "jev decision provider api key keychain credential typesafe gemini google openai luna openrouter vercel subq extended context 262k test dry run candidates memory forget permission guard auto approve overnight away hook shadow harmless intent"
+        case .voice: return "voice control hands free command mic microphone passthrough phone skydive benson speculative early open live call gemini realtime openai cua driver loop jev-fabric gdp-wired privacy shield redact wake word"
         case .projects: return "folders roots repositories index herdr session new project keyword"
         case .machines: return "remote machines ssh tunnel herdr saved machine other mac work laptop tailscale remove forget delete gcp google cloud gcloud compute boat instabox sandbox box template skill move sessions retire approve files commands run trust resume voxl stream desktop screen parsec"
         case .profiles: return "profile account login sign in work personal gig claude codex agy pi pi-fabric opencode amp default holder refresh keys token keychain"
@@ -155,6 +160,7 @@ struct SettingsView: View {
                 case .rail: RailPane()
                 case .terminal: TerminalPane()
                 case .routing: RoutingPane()
+                case .voice: VoicePane()
                 case .projects: ProjectsPane()
                 case .machines: MachinesPane()
                 case .profiles: ProfilesPane()

@@ -33,7 +33,7 @@ mod prompt;
 mod remote;
 mod script;
 mod topic;
-mod transcript;
+pub(crate) mod transcript;
 mod turn;
 use turn::{Operation, PaneGate};
 fn now() -> u64 {
@@ -567,7 +567,10 @@ impl Gate {
     }
 }
 
-pub(crate) use decision::start_key_reader;
+pub(crate) use decision::{
+    apply_key as apply_decision_key, current_provider as decision_provider,
+    has_decision_key, live_call_provider, start_key_reader,
+};
 pub use decision::{decide, decision_wire, supports_images};
 pub use prompt::{codex_question, menu_options, same_prompt};
 

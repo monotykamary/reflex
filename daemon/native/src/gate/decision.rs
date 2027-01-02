@@ -965,12 +965,42 @@ pub(crate) fn start_key_reader() -> Result<()> {
     Ok(())
 }
 
-async fn apply_key(cmd: &mut Command) {
+pub(crate) async fn apply_key(cmd: &mut Command) {
     let mut rx = key_sender().subscribe();
     let _ = rx.wait_for(|s| s.key.is_some() || s.stdin_done).await;
     if let Some((name, key)) = rx.borrow().key.as_ref() {
         cmd.env(name, key);
     };
+}
+
+pub(crate) fn current_provider() -> String {
+    provider_name()
+}
+
+pub(crate) fn live_call_provider() -> Option<&'static str> {
+    match provider_name().as_str() {
+        "gemini" => Some("gemini"),
+        "openai" => Some("openai"),
+        _ => None,
+    }
+}
+
+pub(crate) fn has_decision_key() -> bool {
+    let rx = key_sender().subscribe();
+    if rx.borrow().key.is_some() {
+        return true;
+    }
+    let env_name = match provider_name().as_str() {
+        "gemini" => "GEMINI_API_KEY",
+        "openai" => "OPENAI_API_KEY",
+        "openrouter" => "OPENROUTER_API_KEY",
+        "vercel" => "AI_GATEWAY_API_KEY",
+        "subq" => "SUBQ_API_KEY",
+        _ => "TYPESAFE_API_KEY",
+    };
+    !env::var(env_name).unwrap_or_default().is_empty()
+        || !env::var("JEV_CREDENTIAL_COMMAND").unwrap_or_default().is_empty()
+        || !env::var("DECISION_CREDENTIAL_COMMAND").unwrap_or_default().is_empty()
 }
 
 fn sanitize_provider_error(raw: &str) -> &'static str {

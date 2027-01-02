@@ -84,6 +84,18 @@ ditto "$(dirname "$bin")/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.fr
 rm -rf "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$app/Contents/Frameworks/Sparkle.framework/XPCServices"
 cp "$icon" "$app/Contents/Resources/AppIcon.icns"
 cp build/reflexd "$app/Contents/Resources/reflexd"
+if [ -x voice-core/build.sh ]; then
+  sh voice-core/build.sh
+fi
+if [ -f build/reflex-voice-core ]; then
+  cp build/reflex-voice-core "$app/Contents/Resources/reflex-voice-core"
+  mkdir -p "$app/Contents/Resources/voice-core/include" "$app/Contents/Resources/voice-core/src"
+  cp voice-core/include/reflex_skill.h "$app/Contents/Resources/voice-core/include/"
+  cp voice-core/src/reflex_skill_rt.c "$app/Contents/Resources/voice-core/src/"
+fi
+if [ -f build/libgdp_wired_ffi.dylib ]; then
+  cp build/libgdp_wired_ffi.dylib "$app/Contents/Resources/libgdp_wired_ffi.dylib"
+fi
 xcrun clang -fobjc-arc -Wall -Werror -O2 -arch arm64 -arch x86_64 \
   -mmacosx-version-min=13.0 -framework Foundation -framework CoreGraphics \
   app/ReflexViewer/Viewer.m -o "$app/Contents/Resources/reflex-viewer"
@@ -187,7 +199,8 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAudioCaptureUsageDescription</key><string>Reflex uses system audio to play sound on the remote viewer and silence this Mac during streaming.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Reflex uses your microphone to stream audio into a remote Mac during desktop sessions.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Reflex uses your microphone to stream audio into a remote Mac during desktop sessions and listen for voice control commands.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Reflex uses on-device speech recognition to turn spoken commands into local desktop actions.</string>
   <key>NSCameraUsageDescription</key><string>Reflex uses your camera when sharing video during remote Mac desktop sessions.</string>
   <key>SUFeedURL</key><string>https://reflex.farm/appcast.xml</string>
   <key>SUPublicEDKey</key><string>nZ4HvEpyNprzUA/CbKoJfrxbQYhE35SU3UGC0YPDD3Y=</string>
@@ -200,6 +213,8 @@ if [ -d "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemexte
   codesign --force --sign - "$app/Contents/Library/SystemExtensions/dev.reflex.app.camera.systemextension"
 fi
 codesign --force --sign - "$app/Contents/Resources/reflexd"
+[ -f "$app/Contents/Resources/reflex-voice-core" ] && codesign --force --sign - "$app/Contents/Resources/reflex-voice-core"
+[ -f "$app/Contents/Resources/libgdp_wired_ffi.dylib" ] && codesign --force --sign - "$app/Contents/Resources/libgdp_wired_ffi.dylib"
 codesign --force --sign - "$app/Contents/Resources/reflex-viewer"
 codesign --force --sign - "$app/Contents/Resources/reflex-host-audio"
 codesign --force --sign - "$app/Contents/Resources/reflex-keys"

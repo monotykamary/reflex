@@ -451,23 +451,6 @@ public struct RemoteTopBannerOverlay: View {
                 .frame(maxWidth: 330)
                 .meniscusGlass(RoundedRectangle(cornerRadius: 20, style: .continuous), tint: Tone.working.opacity(0.18))
                 .transition(.surface(reduce: reduce))
-            } else if case .live = speech.macMicState {
-                // Active Orange Mac Mic Slim Pill
-                Button {
-                    remote.setMicrophone(false)
-                } label: {
-                    HStack(spacing: 7) {
-                        Circle().fill(Tone.micLive).frame(width: 8, height: 8)
-                        Text("Microphone shared with Mac · Turn off")
-                            .font(Type.hudPill)
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: 32)
-                    .meniscusGlassCapsule(tint: Tone.micLive.opacity(0.28), interactive: true)
-                }
-                .buttonStyle(Pressable())
-                .transition(.surface(reduce: reduce))
             } else if let toast = remote.toastMessage {
                 Text(toast)
                     .font(Type.hudPill)

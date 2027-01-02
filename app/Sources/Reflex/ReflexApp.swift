@@ -120,8 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.toggleBar()
         }
         hotkey?.start()
+        VoiceOverlayController.shared.start()
         AccessGuide.shared.onGranted = { [weak self] in
             self?.hotkey?.restart()
+            VoiceOverlayController.shared.restartHotkey()
             Onboarding.shared.refresh()
             SetupState.shared.update()
             // Back to where the user asked for it.
@@ -150,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard Onboarding.shared.controlAccess != access else { return }
                 Onboarding.shared.controlAccess = access
                 self?.hotkey?.restart()
+                VoiceOverlayController.shared.restartHotkey()
                 SetupState.shared.update()
             }.store(in: &bag)
         // Opening Reflex through Launch Services (see activateSelf) makes it a

@@ -26,7 +26,10 @@ use tokio::{
 };
 use uuid::Uuid;
 mod live;
+mod loop_runner;
+mod privacy;
 use live::{read, write, Live, MAX};
+pub use loop_runner::VoiceManager;
 fn success(v: impl Into<Value>) -> Value {
     json!({"ok":true,"result":v.into()})
 }
@@ -40,11 +43,12 @@ fn name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.@:/-".contains(&b))
 }
 fn supported(tool: &str) -> bool {
-    "apps computer list_apps list_windows get_window_state get_accessibility_tree get_desktop_state check_permissions get_guide get_screen_size get_cursor_position get_browser_state get_agent_cursor_state verify_state zoom click double_click right_click drag scroll move_cursor type_text set_value hotkey press_key invoke_menu launch_app bring_to_front set_window_frame browser_prepare browser_click browser_type browser_select browser_navigate browser_dialog browser_pointer run_steps run_script".split_whitespace().any(|x|x==tool)
+    "apps computer active_context list_apps list_windows get_window_state get_accessibility_tree get_desktop_state check_permissions get_guide get_screen_size get_cursor_position get_browser_state get_agent_cursor_state set_agent_cursor verify_state zoom click double_click right_click drag scroll move_cursor type_text set_value hotkey press_key invoke_menu launch_app bring_to_front set_window_frame browser_prepare browser_click browser_type browser_select browser_navigate browser_dialog browser_pointer run_steps run_script".split_whitespace().any(|x|x==tool)
 }
 fn read_only_call(tool: &str, args: &Value) -> bool {
     let keys=match tool{
- "apps"=>"select","computer"=>"stop window query image_only replay wait_for wait_ms",
+ "apps"=>"select","computer"=>"stop window query image_only replay wait_for wait_ms format quality max_width",
+ "active_context"|"get_agent_cursor_state"=>"session",
  "list_windows"|"list_apps"|"get_window_state"|"get_desktop_state"|"check_permissions"=>"app pid window_id query include_screenshot include_accessibility_tree max_elements max_depth max_image_dimension prompt",
  _=>return false};
     args.as_object()
@@ -113,7 +117,11 @@ fn valid_prepare(args: &Value) -> bool {
 }
 
 fn bind_session(tool: &str, args: &mut Value, id: &str) {
-    if tool == "get_browser_state" || tool.starts_with("browser_") {
+    if tool == "get_browser_state"
+        || tool == "set_agent_cursor"
+        || tool == "get_agent_cursor_state"
+        || tool.starts_with("browser_")
+    {
         args["session"] = json!(id);
     }
 }
@@ -561,8 +569,17 @@ pub struct Broker {
     boot_id: String,
     gate: Arc<Gate>,
     sessions: Mutex<Sessions>,
+    voice: Mutex<Option<Arc<VoiceManager>>>,
 }
 impl Broker {
+    pub async fn attach_voice(&self, voice: Arc<VoiceManager>) {
+        *self.voice.lock().await = Some(voice);
+    }
+
+    pub(crate) async fn dispatch_internal(&self, req: Value) -> Result<Value> {
+        Box::pin(self.request(&req)).await
+    }
+
     pub async fn new(data: &Path, gate: Arc<Gate>) -> Result<Arc<Self>> {
         let path = data.join("cua.sock");
         if let Ok(meta) = fs::symlink_metadata(&path) {
@@ -583,6 +600,7 @@ impl Broker {
             boot_id: Uuid::new_v4().simple().to_string(),
             gate,
             sessions: Mutex::default(),
+            voice: Mutex::default(),
         });
         let weak = Arc::downgrade(&service);
         tokio::spawn(async move {
@@ -931,6 +949,22 @@ impl Broker {
             } else {
                 "released"
             }));
+        }
+        if op == "do" {
+            let goal = text(b, "goal");
+            ensure!(!goal.trim().is_empty(), "Missing goal");
+            let voice = self
+                .voice
+                .lock()
+                .await
+                .clone()
+                .context("Voice/CUA loop engine unavailable")?;
+            let max_steps = b["maxSteps"].as_u64();
+            let watch_only = b["watch"] == true;
+            let res = voice
+                .run_tier1_loop(self, machine, goal, max_steps, watch_only)
+                .await?;
+            return Ok(success(res));
         }
         let machines = crate::desktop::machines();
         if op == "ls" {

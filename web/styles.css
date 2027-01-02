@@ -487,6 +487,13 @@ button:disabled {
   }
 }
 
+@media (min-width: 921px) {
+  .top {
+    border-radius: 0 0 16px 16px;
+    box-shadow: inset 1px 0 0 var(--ink-line), inset -1px 0 0 var(--ink-line), inset 0 -1px 0 var(--ink-line);
+  }
+}
+
 /* Pointer changes control terminal hit testing, never the page width. */
 :root[data-posture="desktop"] .term-touch {
   pointer-events: none;
@@ -6724,13 +6731,16 @@ button.reel-opt:hover {
   html.feed-mode,
   html.feed-mode body {
     background: var(--bg);
+    height: var(--vvh);
+    overflow: hidden;
   }
   html.feed-mode .shell {
-    max-width: 960px;
+    max-width: 920px;
     padding: 0 16px;
     height: var(--vvh);
     display: flex;
     flex-direction: column;
+    overflow: visible;
   }
   html.feed-mode #feedTop {
     display: block;
@@ -6783,13 +6793,16 @@ button.reel-opt:hover {
 :root[data-posture="desktop"].feed-mode,
 :root[data-posture="desktop"].feed-mode body {
   background: var(--bg);
+  height: var(--vvh);
+  overflow: hidden;
 }
 :root[data-posture="desktop"].feed-mode .shell {
-  max-width: 960px;
+  max-width: 920px;
   padding: 0 16px;
   height: var(--vvh);
   display: flex;
   flex-direction: column;
+  overflow: visible;
 }
 :root[data-posture="desktop"].feed-mode #feedTop {
   display: block;

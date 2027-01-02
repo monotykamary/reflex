@@ -988,6 +988,20 @@ pub(crate) fn launch_params(b: &Value, resume: bool) -> Result<Value> {
     } else if !session.is_empty() {
         args.extend(["--session-id".into(), session.clone()])
     }
+    let model = text(b, "model").trim();
+    ensure!(
+        model.is_empty()
+            || (!model.starts_with('-')
+                && model.len() <= 128
+                && !model.contains(['\r', '\n', '\0'])),
+        "invalid model"
+    );
+    if !model.is_empty()
+        && !resume
+        && matches!(kind, "claude" | "codex" | "agy" | "pi" | "pi-fabric")
+    {
+        args.extend(["--model".into(), model.to_owned()]);
+    }
     let prompt = text(b, "text");
     if !prompt.trim().is_empty() && !(resume && b["mode"] == "attach") {
         match kind {
@@ -1028,6 +1042,9 @@ pub(crate) fn launch_params(b: &Value, resume: bool) -> Result<Value> {
     }
     if !profile.is_empty() {
         params["labels"]["reflex.profile"] = json!(profile)
+    }
+    if !model.is_empty() {
+        params["labels"]["reflex.model"] = json!(model)
     }
     if kind == "pi-fabric" {
         params["env"]["PI_FABRIC_WINDOW_ENV"] = json!("HC_*,HERDR_*,REFLEX_*,PI_CLIPBOARD_OSC52")
@@ -1333,6 +1350,41 @@ pub(crate) async fn send_feed(
     let r = rpc(core, "terminal.send", params).await?;
     ensure!(r["ok"] != false, "send rejected");
     Ok(())
+}
+
+#[test]
+fn launch_params_injects_custom_model_flag_for_supported_harnesses() {
+    for (spec, expected_kind) in [
+        ("agy[mono]", "agy"),
+        ("claude[tom]", "claude"),
+        ("codex[tom]", "codex"),
+        ("pi", "pi"),
+        ("pi-fabric", "pi-fabric"),
+    ] {
+        let params = launch_params(
+            &json!({"kind": spec, "cwd": "/tmp", "model": "gemini-4-hydrogen"}),
+            false,
+        )
+        .expect("valid launch params");
+        assert_eq!(params["labels"]["reflex.kind"], expected_kind);
+        assert_eq!(params["labels"]["reflex.model"], "gemini-4-hydrogen");
+        let argv: Vec<&str> = params["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let idx = argv
+            .iter()
+            .position(|a| *a == "--model")
+            .expect("missing --model flag");
+        assert_eq!(argv.get(idx + 1).copied(), Some("gemini-4-hydrogen"));
+    }
+    assert!(launch_params(
+        &json!({"kind": "agy[mono]", "cwd": "/tmp", "model": "--bad-flag"}),
+        false
+    )
+    .is_err());
 }
 
 #[test]

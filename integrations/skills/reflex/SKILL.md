@@ -49,6 +49,12 @@ this skill directory.
   requesting a supervised Mac or Linux desktop with `reflex cua`. Respect
   pending, denied, and revoked access. Prefer the live view and action loop
   for interactive GUI work.
+- **Floating HUD overlay** — The HUD stays quiet until written. Replies from
+  the warm companion stream live into it once text appears. Any agent can also
+  write or close a HUD card directly with `reflex hud say "..." [--ttl S]`,
+  `reflex hud ask "..." --options "Allow,Cancel"`, `reflex hud status "..."`,
+  or `reflex hud close` / `reflex hud clear`. Both the user (`×` / Esc) and the
+  agent (`reflex hud close`) can close it.
 - **Move or resume a session** — Read [migration](references/migration.md)
   to choose a destination, include required files, or fetch missing files
   from the originating Mac. Moves happen between turns. After requesting

@@ -191,7 +191,7 @@ const MAX_PROPOSAL_BYTES: usize = 24_000;
 
 // Context for a short user reply, never independent evidence of consent.
 // Keep whole messages only, so truncation cannot drop an important condition.
-pub(super) fn assistant_text(kind: &str, v: &Value) -> Option<String> {
+pub(crate) fn assistant_text(kind: &str, v: &Value) -> Option<String> {
     let payload = &v["payload"];
     let raw = match (kind, s(v, "type")) {
         ("agy", "PLANNER_RESPONSE") if v["source"] == "MODEL" => &v["content"],

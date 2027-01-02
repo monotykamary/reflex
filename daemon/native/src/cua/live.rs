@@ -64,7 +64,7 @@ pub(crate) async fn handshake(
 ) -> Result<()> {
     write(
         w,
-        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"reflex","version":"0.88.1"}}}),
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"reflex","version":"0.91.1"}}}),
     )
     .await?;
     ensure!(

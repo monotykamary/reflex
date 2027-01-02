@@ -2518,9 +2518,11 @@ private struct LivePromptReelCard: View {
                         .buttonStyle(Pressable())
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 18)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
 
             // Right-side action rail: Open terminal & Dismiss
             VStack {

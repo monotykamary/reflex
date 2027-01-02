@@ -162,6 +162,18 @@ async fn forward(app: Shared, req: Request) -> Result<Response> {
                 .into_response());
         }
     }
+    if path == "/mic.js" && parts.method == Method::GET {
+        if let Ok(js) = tokio::fs::read_to_string(app.cfg.web.join("voxl-mic.js")).await {
+            return Ok((
+                [
+                    ("content-type", "application/javascript"),
+                    ("cache-control", "no-store"),
+                ],
+                js,
+            )
+                .into_response());
+        }
+    }
     let mut url = url::Url::parse(&up.url(&path))?;
     if let Some(query) = parts.uri.query() {
         for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {

@@ -26,7 +26,7 @@ await Bun.write(
 // and the daemon VM tests. Type erasure preserves their script-level globals.
 const {default: stripTypes} = await import('ts-blank-space')
 await Promise.all(
-  ['app', 'term', 'voxl-audio', 'voxl-overlay'].map(async (name) => {
+  ['app', 'term', 'voxl-audio', 'voxl-mic', 'voxl-overlay'].map(async (name) => {
     const sources = name === 'app' ? ['harness-capabilities.generated', 'links', 'feed', 'session-close.generated', 'palette', 'app'] : name === 'term' ? ['links', 'term'] : [name]
     const bodies = await Promise.all(
       sources.map(async (source) => stripTypes(await Bun.file('runtime/' + source + '.ts').text())),

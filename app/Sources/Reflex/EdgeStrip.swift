@@ -1637,10 +1637,19 @@ private struct AgentRow: View {
     var open: () -> Void
     var ask: () -> Void
     var reveal: () -> Void
+    @ObservedObject private var voice = VoiceEngine.shared
     @State private var hover = false
 
-    private var title: String { AgentRow.title(agent) }
-    private var subtitle: String { AgentRow.subtitle(agent, place) }
+    private var isVoiceCompanion: Bool {
+        agent.cwd.hasSuffix("/.reflex/voice-workspace")
+            || (!agent.pane.isEmpty && agent.pane == voice.companionPane)
+    }
+
+    private var title: String {
+        if isVoiceCompanion { return "Reflex Companion" }
+        return AgentRow.title(agent)
+    }
+    private var subtitle: String { AgentRow.subtitle(agent, isVoiceCompanion ? "voice & hud" : place) }
 
     static func title(_ agent: AgentInfo) -> String { agent.title.isEmpty ? agent.label : agent.title }
 
@@ -1653,6 +1662,25 @@ private struct AgentRow: View {
         default: state = "idle"
         }
         return ([agent.kind] + (place.map { [$0] } ?? []) + [state]).joined(separator: " · ")
+    }
+
+    private var rowBackground: Color {
+        if isVoiceCompanion {
+            return Color.accentColor.opacity(hover ? 0.14 : 0.08)
+        }
+        return hover ? Color.primary.opacity(0.08) : .clear
+    }
+
+    private var rowBorder: Color {
+        isVoiceCompanion ? Color.accentColor.opacity(hover ? 0.34 : 0.22) : .clear
+    }
+
+    private var rowHelp: String {
+        if isVoiceCompanion {
+            let prof = agent.profile.flatMap { $0.isEmpty ? nil : "[\($0)]" } ?? ""
+            return "Warm Reflex Companion (\(agent.kind)\(prof)) — click to view live traces"
+        }
+        return "\(agent.kind) in \(agent.place)" + (startedBy.map { ", parent \($0)" } ?? "")
     }
 
     var body: some View {
@@ -1669,6 +1697,18 @@ private struct AgentRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
                     Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
+                    if isVoiceCompanion {
+                        HStack(spacing: 3) {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text("Companion")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    }
                     ProfileChip(kind: agent.kind, profile: agent.profile)
                     MachineChip(machine: agent.machine)
                 }
@@ -1683,13 +1723,14 @@ private struct AgentRow: View {
             }
             .opacity(hover ? 1 : 0.45)
         }
-        .padding(.horizontal, 8).padding(.vertical, 3)
-        .background(hover ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 8).padding(.vertical, isVoiceCompanion ? 4 : 3)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(rowBackground))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(rowBorder, lineWidth: 0.75))
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .onHover { h in withAnimation(Motion.micro) { hover = h } }
         .contextMenu { OpenInItems(agent: agent, pane: agent.pane) }
-        .help("\(agent.kind) in \(agent.place)" + (startedBy.map { ", parent \($0)" } ?? ""))
+        .help(rowHelp)
     }
 
     private func action(_ symbol: String, _ help: String, _ run: @escaping () -> Void) -> some View {

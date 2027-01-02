@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+mod hud;
 mod machine;
 mod mailbox;
 mod profile;
@@ -311,6 +312,7 @@ fn dispatch(a: &[String]) -> Result<()> {
     }
     match cmd {
         "cua" => Err(Command::new(helper()).args(a).exec().into()),
+        "hud" => hud::run(rest),
         "_cuaBus" => Err(Command::new(helper())
             .args(["cua", "_bus"])
             .args(rest)

@@ -618,6 +618,29 @@ async fn execute(app: &Shared, d: &Value) -> Result<String> {
     }
     let r = if path == "/api/resume" {
         app.feed.resume_action(a).await?
+    } else if path == "/api/spawn" && text(a, "model").trim().is_empty() {
+        let mut spawn_payload = a.clone();
+        if let Ok(raw) = tokio::fs::read(app.cfg.data.join("settings.json")).await {
+            if let Ok(settings) = serde_json::from_slice::<Value>(&raw) {
+                let spec = [
+                    text(a, "kind"),
+                    settings["harness"].as_str().unwrap_or(""),
+                    "claude",
+                ]
+                .into_iter()
+                .find(|s| !s.trim().is_empty())
+                .unwrap_or("claude");
+                let base_kind = spec.split_once('[').map(|(k, _)| k).unwrap_or(spec).trim();
+                if let Some(m) = settings["harnessModels"][base_kind]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                {
+                    spawn_payload["model"] = json!(m);
+                }
+            }
+        }
+        terminal::api(&app.cfg.core, path, &spawn_payload).await?
     } else {
         terminal::api(&app.cfg.core, path, a).await?
     };
@@ -996,7 +1019,7 @@ pub async fn api(app: &Shared, path: &str, b: &Value) -> Result<Value> {
                 &path[5..]
             };
             let mut action = json!({});
-            for field in ["kind", "profile", "session", "mode", "text", "pane", "cwd"] {
+            for field in ["kind", "profile", "model", "session", "mode", "text", "pane", "cwd"] {
                 if let Some(value) = b[field].as_str() {
                     action[field] = json!(value);
                 }
@@ -1195,10 +1218,12 @@ mod tests {
         let feed = feed::Feed::new(&cfg.data, &cfg.core).await.unwrap();
         let alerts = feed::Alerts::new(&cfg.data, "test-hash");
         let broker = cua::Broker::new(&cfg.data, gate.clone()).await.unwrap();
+        let voice = cua::VoiceManager::new(cfg.data.clone());
         let app = Arc::new(App {
             cfg,
             relay: None,
             broker,
+            voice,
             feed,
             gate,
             state: Mutex::new(Model::default()),
@@ -1671,10 +1696,12 @@ mod tests {
         let feed = feed::Feed::new(&cfg.data, &cfg.core).await.unwrap();
         let alerts = feed::Alerts::new(&cfg.data, "test-hash");
         let broker = cua::Broker::new(&cfg.data, gate.clone()).await.unwrap();
+        let voice = cua::VoiceManager::new(cfg.data.clone());
         let app = Arc::new(App {
             cfg,
             relay: None,
             broker,
+            voice,
             feed,
             gate,
             state: Mutex::new(Model::default()),

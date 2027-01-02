@@ -1,16 +1,42 @@
 // Run with osascript -l JavaScript on the Mac that owns the desktop.
 // Resolve a selection against a fresh inventory. Never open a supplied URL or path.
+// Uses pure ImageIO (`CGImageSourceCreateThumbnailAtIndex`) instead of AppKit
+// `NSWorkspace.iconForFile` + `NSImage.lockFocus`, which stalls for ~6s/app on
+// headless/SSH sessions and IconServices XPC.
+ObjC.import('Foundation')
+ObjC.import('ImageIO')
 ObjC.import('AppKit')
 
-function icon(path) {
-  const image = $.NSWorkspace.sharedWorkspace.iconForFile(path)
-  const size = $.NSMakeSize(48,48)
-  const thumbnail = $.NSImage.alloc.initWithSize(size)
-  thumbnail.lockFocus
-  image.drawInRectFromRectOperationFraction($.NSMakeRect(0,0,48,48), $.NSZeroRect, 2, 1)
-  thumbnail.unlockFocus
-  const bitmap = $.NSBitmapImageRep.imageRepWithData(thumbnail.TIFFRepresentation)
-  return ObjC.unwrap(bitmap.representationUsingTypeProperties(4, $({})).base64EncodedStringWithOptions(0))
+function icon(bundle) {
+  let iconName = ObjC.unwrap(bundle.objectForInfoDictionaryKey('CFBundleIconFile')) || ''
+  if (!iconName) {
+    const icons = bundle.objectForInfoDictionaryKey('CFBundleIcons')
+    if (icons) {
+      const prim = icons.objectForKey('CFBundlePrimaryIcon')
+      if (prim) iconName = ObjC.unwrap(prim.objectForKey('CFBundleIconName')) || ''
+    }
+  }
+  if (!iconName) return undefined
+  const base = iconName.replace(/\.(icns|png)$/i, '')
+  let iconPath = ObjC.unwrap(bundle.pathForResourceOfType(base, 'icns'))
+  if (!iconPath) iconPath = ObjC.unwrap(bundle.pathForResourceOfType(base, 'png'))
+  if (!iconPath) return undefined
+  const url = $.NSURL.fileURLWithPath(iconPath)
+  const src = $.CGImageSourceCreateWithURL(url, null)
+  if (!src) return undefined
+  const opts = $({
+    kCGImageSourceCreateThumbnailFromImageAlways: true,
+    kCGImageSourceThumbnailMaxPixelSize: 48,
+    kCGImageSourceCreateThumbnailWithTransform: true,
+  })
+  const cg = $.CGImageSourceCreateThumbnailAtIndex(src, 0, opts)
+  if (!cg) return undefined
+  const data = $.NSMutableData.data
+  const dst = $.CGImageDestinationCreateWithData(data, $('public.png'), 1, null)
+  if (!dst) return undefined
+  $.CGImageDestinationAddImage(dst, cg, null)
+  if (!$.CGImageDestinationFinalize(dst)) return undefined
+  return ObjC.unwrap(data.base64EncodedStringWithOptions(0))
 }
 
 function run(args) {
@@ -22,6 +48,7 @@ function run(args) {
     const process = processes.objectAtIndex(i)
     if (Number(process.activationPolicy) === 0) running.add(ObjC.unwrap(process.bundleIdentifier))
   }
+  const started = Date.now()
   const apps = []
   const roots = ['/System/Applications', '/System/Applications/Utilities', '/Applications',
     '/Applications/Utilities', ObjC.unwrap($.NSHomeDirectory()) + '/Applications']
@@ -39,8 +66,8 @@ function run(args) {
         return JSON.stringify({ok: true})
       }
       let png
-      if (!args.length && apps.length < 160) {
-        try { png = icon(path) } catch {}
+      if (!args.length && apps.length < 160 && (Date.now() - started) < 2500) {
+        try { png = icon(bundle) } catch {}
       }
       apps.push({id, png, name: file.slice(0, -4), running: running.has(id)})
     }

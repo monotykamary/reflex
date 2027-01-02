@@ -16,6 +16,7 @@ Reflex — run agents, share work and move sessions
   move --to MACHINE [PATH...]           Request a session move.
   machine ls|new|state|resume|pause|off|rm|available
   cua [--on MACHINE] COMMAND           Request supervised desktop control (cua --help).
+  hud say|ask|status|close|clear ...   Show, prompt, or close the floating HUD overlay.
   lane new|ls|fetch|rm                 Work on an isolated branch and machine (--desktop for GUI).
   files push MACHINE PATH...           Send projects or files to a connected machine.
   files fetch|ls MACHINE PATH          Use home for the machine you moved from.
