@@ -96,6 +96,8 @@ final class VoiceOverlayController {
     private var trackedModifierDown = false
     private var modifierTapDirty = false
     private let doubleTapWindow: TimeInterval = 0.35
+    private var lastGlobalEscAt: TimeInterval = 0
+    private var tier1MouseOrigin: NSPoint?
     private var lastFittedHeight: CGFloat = 0
     private var lastFittedScreen: CGRect = .zero
 
@@ -137,6 +139,8 @@ final class VoiceOverlayController {
             engine.$hudPrompt.map { _ in () }.eraseToAnyPublisher(),
             engine.$agenda.map { _ in () }.eraseToAnyPublisher(),
             engine.$pendingClarification.map { _ in () }.eraseToAnyPublisher(),
+            engine.$ignoredWhisper.map { _ in () }.eraseToAnyPublisher(),
+            engine.$lastUserFollowUp.map { _ in () }.eraseToAnyPublisher(),
             engine.$hudStatusLine.map { _ in () }.eraseToAnyPublisher(),
             engine.$showFloatingHUD.map { _ in () }.eraseToAnyPublisher(),
             state.$isTyping.map { _ in () }.eraseToAnyPublisher(),
@@ -201,7 +205,11 @@ final class VoiceOverlayController {
     }
 
     func openTyping() {
-        if engine.isListening { engine.stopListening() }
+        // Non-destructive voice -> typing switch: pause mic ONLY if the user isn't
+        // mid-agenda, and keep any open reply/agenda intact below the input bar.
+        if engine.isListening && !engine.isAgendaIntakeActive {
+            engine.stopListening()
+        }
         typingOpenedAt = Date()
         engine.triggerAmbientCapture()
         engine.showFloatingHUD = true
@@ -303,6 +311,8 @@ final class VoiceOverlayController {
             || engine.hudCard != nil
             || engine.hudPrompt != nil
             || engine.pendingClarification != nil
+            || engine.ignoredWhisper != nil
+            || engine.lastUserFollowUp != nil
             || hasActiveAgendaStrip
             || engine.hudStatusLine != nil
         if hasLiveActivity { return true }
@@ -369,6 +379,12 @@ final class VoiceOverlayController {
         var bodyH: CGFloat = 0
         if engine.statusError != nil {
             bodyH += 40
+        }
+        if engine.ignoredWhisper != nil {
+            bodyH += 34
+        }
+        if engine.lastUserFollowUp != nil && hasVisibleAgentReply {
+            bodyH += 30
         }
         if hasCaption && (hasVisibleAgentReply || engine.hudPrompt != nil || engine.pendingHandoff != nil || engine.hudCard != nil) {
             bodyH += 44
@@ -464,6 +480,57 @@ final class VoiceOverlayController {
             muteHandler(e) ? nil : e
         }) {
             hotkeyMonitors.append(lm)
+        }
+
+        // Global Skydive-style Double-Esc panic stop from ANY frontmost app
+        // while Reflex is actively working (no HUD focus required!).
+        if let escMon = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
+            guard let self, e.keyCode == 53, !e.isARepeat else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let working = self.engine.isRunningCommand || (self.engine.daemonPhase != "idle" && self.engine.daemonPhase != "live_call")
+                guard working else { self.lastGlobalEscAt = 0; return }
+                if now - self.lastGlobalEscAt <= 0.42 {
+                    self.lastGlobalEscAt = 0
+                    self.engine.stopActiveAction()
+                } else {
+                    self.lastGlobalEscAt = now
+                }
+            }
+        }) {
+            hotkeyMonitors.append(escMon)
+        }
+
+        // Zero-friction Skydive physical mouse takeover: if a Tier-1 autonomous
+        // GUI loop is running and the human deliberately moves their physical
+        // mouse (>120pt) or clicks outside the HUD, yield control immediately.
+        if let mouseMon = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown], handler: { [weak self] e in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard self.engine.daemonPhase == "running_tier1" else {
+                    self.tier1MouseOrigin = nil
+                    return
+                }
+                let pt = NSEvent.mouseLocation
+                if let p = self.panel, p.isVisible, p.frame.contains(pt) { return }
+                if e.type == .leftMouseDown {
+                    self.tier1MouseOrigin = nil
+                    self.engine.stopActiveAction()
+                    return
+                }
+                if let origin = self.tier1MouseOrigin {
+                    let dist = hypot(pt.x - origin.x, pt.y - origin.y)
+                    if dist >= 120 {
+                        self.tier1MouseOrigin = nil
+                        self.engine.stopActiveAction()
+                    }
+                } else {
+                    self.tier1MouseOrigin = pt
+                }
+            }
+        }) {
+            hotkeyMonitors.append(mouseMon)
         }
 
         let hotkey = VoiceHotkey.resolve(engine.settings.pushToTalkKey)
@@ -666,10 +733,14 @@ private struct VoiceOverlayView: View {
         guard let e = engine.statusError else { return false }
         return !e.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+    private var hasIgnoredWhisper: Bool { engine.ignoredWhisper != nil }
+    private var showFollowUpEcho: Bool { engine.lastUserFollowUp != nil && visibleReply != nil }
     private var showInlineCaptionStrip: Bool {
         hasCaption && activeBody != .caption
     }
-    private var hasExpandedContent: Bool { hasBody || hasClarification || showAgendaStrip || hasStatusError || showInlineCaptionStrip }
+    private var hasExpandedContent: Bool {
+        hasBody || hasClarification || showAgendaStrip || hasStatusError || hasIgnoredWhisper || showFollowUpEcho || showInlineCaptionStrip
+    }
     private var isWaitingAmber: Bool { headerMode == .waiting }
 
     private var surfaceWidth: CGFloat {
@@ -713,6 +784,18 @@ private struct VoiceOverlayView: View {
             if showInlineCaptionStrip {
                 stripDivider
                 captionBody
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            if let whisper = engine.ignoredWhisper {
+                stripDivider
+                ignoredWhisperStrip(whisper)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            if showFollowUpEcho, let followUp = engine.lastUserFollowUp {
+                stripDivider
+                followUpEchoStrip(followUp)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
@@ -1128,9 +1211,66 @@ private struct VoiceOverlayView: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 2.5)
             .rayPill(Capsule())
+
+            Button {
+                engine.dismissStatusError()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss error")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
+    }
+
+    private func ignoredWhisperStrip(_ whisper: VoiceIgnoredWhisper) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "ear.badge.waveform")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.tertiary)
+            Text("Ignored: \"\(whisper.text)\"")
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Send ↵") {
+                engine.sendIgnoredWhisperAnyway()
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .rayPill(Capsule())
+            .help("Send this utterance to Reflex anyway")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+    }
+
+    private func followUpEchoStrip(_ text: String) -> some View {
+        HStack(spacing: 6) {
+            Text("You")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 1.5)
+                .rayPill(Capsule())
+            Text(text)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.primary.opacity(0.85))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
     }
 
     private func clarificationPromptLine(_ slot: VoiceClarificationSlot) -> String {

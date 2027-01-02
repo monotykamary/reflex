@@ -391,30 +391,98 @@ enum VoiceReadingTime {
     }
 }
 
+struct VoiceIgnoredWhisper: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    let reason: String
+}
+
 /// Thread-safe bridge between CoreAudio's real-time input tap thread and
 /// `@MainActor` `SFSpeechAudioBufferRecognitionRequest` lifecycle swaps.
-/// Prevents data races when rotating recognition windows across utterances.
+/// Buffers up to ~1 second of audio frames while rotating recognition windows
+/// so ZERO syllables are dropped between consecutive spoken sentences.
 private final class SpeechRequestBox: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var isBufferingForRotation = false
+    private var pendingRing: [AVAudioPCMBuffer] = []
+    private let maxBuffered = 48
+
+    func beginRotation() {
+        lock.lock()
+        let prev = request
+        request = nil
+        isBufferingForRotation = true
+        pendingRing.removeAll(keepingCapacity: true)
+        lock.unlock()
+        prev?.endAudio()
+    }
 
     func set(_ next: SFSpeechAudioBufferRecognitionRequest?) {
         lock.lock()
         let prev = request
         request = next
+        isBufferingForRotation = false
+        let replay = (next != nil) ? pendingRing : []
+        pendingRing.removeAll(keepingCapacity: false)
         lock.unlock()
         prev?.endAudio()
+        if let next {
+            for buf in replay {
+                next.append(buf)
+            }
+        }
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
-        let current = request
+        if let current = request {
+            lock.unlock()
+            current.append(buffer)
+            return
+        }
+        if isBufferingForRotation {
+            if let copy = Self.copyBuffer(buffer) {
+                if pendingRing.count >= maxBuffered {
+                    pendingRing.removeFirst()
+                }
+                pendingRing.append(copy)
+            }
+        }
         lock.unlock()
-        current?.append(buffer)
     }
 
     func finish() {
-        set(nil)
+        lock.lock()
+        let prev = request
+        request = nil
+        isBufferingForRotation = false
+        pendingRing.removeAll(keepingCapacity: false)
+        lock.unlock()
+        prev?.endAudio()
+    }
+
+    private static func copyBuffer(_ src: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let copy = AVAudioPCMBuffer(pcmFormat: src.format, frameCapacity: src.frameLength) else {
+            return nil
+        }
+        copy.frameLength = src.frameLength
+        let channels = Int(src.format.channelCount)
+        if let sCh = src.floatChannelData, let dCh = copy.floatChannelData {
+            let bytes = Int(src.frameLength) * MemoryLayout<Float>.size
+            for c in 0..<channels {
+                memcpy(dCh[c], sCh[c], bytes)
+            }
+            return copy
+        }
+        if let sCh = src.int16ChannelData, let dCh = copy.int16ChannelData {
+            let bytes = Int(src.frameLength) * MemoryLayout<Int16>.size
+            for c in 0..<channels {
+                memcpy(dCh[c], sCh[c], bytes)
+            }
+            return copy
+        }
+        return nil
     }
 }
 
@@ -455,6 +523,8 @@ final class VoiceEngine: ObservableObject {
     @Published private(set) var hudPrompt: VoiceInteractivePrompt?
     @Published private(set) var agenda: VoiceAgendaSummary?
     @Published private(set) var pendingClarification: VoiceClarificationSlot?
+    @Published private(set) var ignoredWhisper: VoiceIgnoredWhisper?
+    @Published private(set) var lastUserFollowUp: String?
     @Published private(set) var successFlashTick = 0
     @Published var hudHovered = false
     @Published var showFloatingHUD: Bool = {
@@ -469,10 +539,15 @@ final class VoiceEngine: ObservableObject {
     private let speechRequestBox = SpeechRequestBox()
     private var speechTask: SFSpeechRecognitionTask?
     private var speechFencing = SpeechRecognitionFencing()
+    private var speechDelta = SpeechDeltaTracker()
+    private var wedgeDetector = ActiveSpeechWedgeDetector(speechThreshold: 0.028, wedgeTimeoutSec: 2.8)
+    private var lastFullTranscript = ""
     private var listeningSessionID: UInt64 = 0
     private var silenceCommitTask: Task<Void, Never>?
     private var recognitionRestartTask: Task<Void, Never>?
     private var audioWatchdogTask: Task<Void, Never>?
+    private var whisperDismissTask: Task<Void, Never>?
+    private var followUpDismissTask: Task<Void, Never>?
     private var audioConfigObserver: NSObjectProtocol?
     private var hasReceivedAudioFrames = false
     private var didRetryDefaultMic = false
@@ -648,6 +723,51 @@ final class VoiceEngine: ObservableObject {
         responseDismissTask?.cancel()
         responseDismissTask = nil
         hudResponse = nil
+    }
+
+    func dismissStatusError() {
+        statusError = nil
+    }
+
+    func dismissIgnoredWhisper() {
+        whisperDismissTask?.cancel()
+        whisperDismissTask = nil
+        ignoredWhisper = nil
+    }
+
+    func sendIgnoredWhisperAnyway() {
+        guard let whisper = ignoredWhisper else { return }
+        dismissIgnoredWhisper()
+        submitCommand(whisper.text, addressed: true, ptt: true, listening: isListening, openMic: false)
+    }
+
+    private func showIgnoredWhisper(text: String, reason: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count >= 2 else { return }
+        // Don't bother whispering for tiny filler artifacts ("um", "uh", "[silence]")
+        let low = trimmed.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        if ["um", "uh", "hmm", "hm", "mhm", "silence"].contains(low) { return }
+        whisperDismissTask?.cancel()
+        let whisper = VoiceIgnoredWhisper(text: trimmed, reason: reason)
+        ignoredWhisper = whisper
+        whisperDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(2600))
+            while let self, !Task.isCancelled, self.hudHovered {
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            guard let self, !Task.isCancelled, self.ignoredWhisper?.id == whisper.id else { return }
+            self.ignoredWhisper = nil
+        }
+    }
+
+    private func noteUserFollowUp(_ text: String) {
+        followUpDismissTask?.cancel()
+        lastUserFollowUp = text
+        followUpDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard let self, !Task.isCancelled, self.lastUserFollowUp == text else { return }
+            self.lastUserFollowUp = nil
+        }
     }
 
     func dismissHandoff() {
@@ -1005,6 +1125,9 @@ final class VoiceEngine: ObservableObject {
         speechRequestBox.finish()
         speechTask?.cancel()
         speechTask = nil
+        speechDelta.reset(now: Date().timeIntervalSinceReferenceDate)
+        wedgeDetector.reset(now: Date().timeIntervalSinceReferenceDate)
+        lastFullTranscript = ""
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -1194,6 +1317,10 @@ final class VoiceEngine: ObservableObject {
         request: SFSpeechAudioBufferRecognitionRequest
     ) {
         let gen = speechFencing.beginNextGeneration()
+        let nowSec = Date().timeIntervalSinceReferenceDate
+        speechDelta.reset(now: nowSec)
+        wedgeDetector.reset(now: nowSec)
+        lastFullTranscript = ""
         let wasOnDevice = request.requiresOnDeviceRecognition
         let oldTask = speechTask
         speechTask = nil
@@ -1203,13 +1330,14 @@ final class VoiceEngine: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, self.isListening, self.speechFencing.isCurrent(gen) else { return }
                 if let result {
-                    let text = result.bestTranscription.formattedString
-                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let full = result.bestTranscription.formattedString
+                    if !full.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         self.speechFencing.noteTranscriptionProgress()
+                        self.wedgeDetector.noteTranscript(full, now: Date().timeIntervalSinceReferenceDate)
                     }
-                    self.handlePartial(text, isFinal: result.isFinal)
+                    self.handlePartial(full, isFinal: result.isFinal)
                     if result.isFinal && self.isListening && self.speechFencing.isCurrent(gen) {
-                        self.scheduleRecognitionRestart(delayMs: 120)
+                        self.scheduleRecognitionRestart(delayMs: 140)
                     }
                     return
                 }
@@ -1222,6 +1350,12 @@ final class VoiceEngine: ObservableObject {
 
     private func scheduleRecognitionRestart(delayMs: UInt64) {
         recognitionRestartTask?.cancel()
+        // Buffer live audio frames into the ring during the settle gap so zero
+        // spoken syllables are lost while rotating Apple Speech's task.
+        speechRequestBox.beginRotation()
+        let oldTask = speechTask
+        speechTask = nil
+        oldTask?.cancel()
         let sid = listeningSessionID
         recognitionRestartTask = Task { [weak self] in
             if delayMs > 0 {
@@ -1232,23 +1366,28 @@ final class VoiceEngine: ObservableObject {
         }
     }
 
-    private func restartRecognitionWindow() {
+    private func restartRecognitionWindow(forceNewRecognizer: Bool = false) {
         recognitionRestartTask?.cancel()
         recognitionRestartTask = nil
-        guard isListening, let recognizer = resolveSpeechRecognizer() else { return }
-        // Advance generation FIRST so the cancelled task's async Code=216 callback
-        // is ignored instead of triggering a cancellation storm!
+        guard isListening else { return }
+        if forceNewRecognizer {
+            speechRecognizer = nil
+        }
+        guard let recognizer = resolveSpeechRecognizer() else { return }
         let nextReq = makeRecognitionRequest(for: recognizer)
         speechRequestBox.set(nextReq)
         startRecognitionTask(recognizer: recognizer, request: nextReq)
     }
 
-    private func handlePartial(_ text: String, isFinal: Bool) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func handlePartial(_ fullText: String, isFinal: Bool) {
+        lastFullTranscript = fullText
+        let trimmed = speechDelta.liveDelta(from: fullText)
         guard !trimmed.isEmpty else { return }
+        dismissIgnoredWhisper()
         liveTranscript = trimmed
 
-        // Speculative EarlyOpen while the user is still speaking.
+        // Speculative EarlyOpen while the user is still speaking (Benson/Skydive
+        // mid-sentence launch: user manually opened the mic, so addressed = true!).
         if settings.speculativePrewarm && !isFinal {
             let now = Date()
             if trimmed != lastPartialSent && now.timeIntervalSince(lastPartialSentAt) >= 0.25 {
@@ -1262,7 +1401,7 @@ final class VoiceEngine: ObservableObject {
 
         silenceCommitTask?.cancel()
         if isFinal {
-            commitUtterance(trimmed)
+            commitUtterance(trimmed, fullTranscript: fullText, forceRotate: true)
             return
         }
         // Natural phrase-aware silence commit so pauses/breaths mid-sentence
@@ -1286,22 +1425,23 @@ final class VoiceEngine: ObservableObject {
         let agendaConsolidation = isAgendaIntakeActive || Self.isAgendaOpener(trimmed)
         let delayMs: UInt64
         if lowerWords.count <= 2 && hardStopWords.contains(lastWord) {
-            delayMs = 650
+            delayMs = 600
         } else if agendaConsolidation {
             // Extended 3.0s silence window during Monologue Consolidation Mode so
             // multi-item spoken agendas are never split mid-thought.
             delayMs = 3000
         } else if lowerWords.count <= 2 && instantCommands.contains(lastWord) {
-            delayMs = 650
+            delayMs = 620
         } else if trailingConnectors.contains(lastWord) {
             delayMs = 1850
         } else {
-            delayMs = 1350
+            delayMs = 1250
         }
+        let snapshotFull = fullText
         silenceCommitTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(delayMs))
             guard !Task.isCancelled else { return }
-            self?.commitUtterance(trimmed)
+            self?.commitUtterance(trimmed, fullTranscript: snapshotFull, forceRotate: false)
         }
     }
 
@@ -1332,7 +1472,7 @@ final class VoiceEngine: ObservableObject {
     private func sendPartial(_ text: String) async {
         let req = Client.local.request(
             "/api/voice/partial",
-            body: ["text": text, "addressed": false, "ptt": false],
+            body: ["text": text, "addressed": true, "ptt": micOpenedByHotkey],
             timeout: 3
         )
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
@@ -1468,8 +1608,12 @@ final class VoiceEngine: ObservableObject {
         let tier = obj["tier"] as? String ?? "ignored"
         let ms = obj["ms"] as? Int ?? 0
 
-        // Ignored side-chatter / addressee-filtered speech: silent no-op.
+        // Ignored side-chatter / addressee-filtered speech: show ultra-subtle
+        // 2.6s whisper with 1-click "Send ↵" rescue so the user NEVER thinks
+        // their mic broke, while keeping execution completely silent & $0.
         if tier == "ignored" {
+            let reason = (obj["reason"] as? String) ?? "side_chatter"
+            showIgnoredWhisper(text: trimmed, reason: reason)
             return
         }
 
@@ -1803,7 +1947,7 @@ final class VoiceEngine: ObservableObject {
         }
     }
 
-    private func commitUtterance(_ text: String) {
+    private func commitUtterance(_ text: String, fullTranscript: String? = nil, forceRotate: Bool = false) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
 
@@ -1819,12 +1963,19 @@ final class VoiceEngine: ObservableObject {
         liveTranscript = ""
         lastPartialSent = ""
 
-        // Keep the microphone continuously live across turns & replies (just like
-        // Skydive!) so the user can speak follow-ups, clarifications, or barge-in
-        // commands right while Reflex is replying. Rotate cleanly to a fresh
-        // generation-fenced recognition window immediately.
-        if isListening {
-            restartRecognitionWindow()
+        if agentReply != nil && !isHardStop {
+            noteUserFollowUp(clean)
+        }
+
+        // Keep the SAME SFSpeechRecognitionTask 100% HOT across consecutive spoken
+        // sentences using SpeechDeltaTracker so the next syllable is captured with
+        // ZERO teardown gap and ZERO cancel storm. Only perform a ring-buffered
+        // graceful rotation when approaching Apple's 60s limit, long buffer, or isFinal.
+        let full = fullTranscript ?? lastFullTranscript
+        let shouldRotate = forceRotate
+            || speechDelta.markCommitted(fullTranscript: full, now: Date().timeIntervalSinceReferenceDate)
+        if isListening && shouldRotate {
+            scheduleRecognitionRestart(delayMs: 140)
         }
 
         // Monologue Consolidation Mode: stream agenda chunks to `/api/voice/agenda/intake`
@@ -2303,6 +2454,15 @@ final class VoiceEngine: ObservableObject {
             next.removeFirst()
             next.append(clamped)
             barLevels = next
+        }
+        // Self-heal wedged Apple Speech task: if user is clearly speaking for
+        // >= 2.8s with zero transcript progress, flip to server fallback and
+        // recreate SFSpeechRecognizer cleanly while ring-buffering live audio!
+        if isListening && wedgeDetector.noteAudioRMS(rms, now: now.timeIntervalSinceReferenceDate) {
+            _ = speechFencing.noteError(for: speechFencing.generation, wasOnDevice: true)
+            _ = speechFencing.noteError(for: speechFencing.generation, wasOnDevice: true)
+            speechRecognizer = nil
+            scheduleRecognitionRestart(delayMs: 140)
         }
     }
 

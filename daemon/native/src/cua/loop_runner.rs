@@ -3749,6 +3749,10 @@ impl VoiceManager {
                         }
                         Ok(json!({"ok": true, "closed": true}))
                     }
+                    "clear_clarification" => {
+                        rt.pending_clarification = None;
+                        Ok(json!({"ok": true}))
+                    }
                     "clear" => {
                         rt.hud_card = None;
                         rt.hud_prompt = None;
@@ -3847,15 +3851,21 @@ impl VoiceManager {
                 });
                 let mut rt = self.runtime.lock().await;
                 if policy.close_and_ignore {
-                    let res = rt.agenda.ingest_chunk(&cleaned, true, now());
+                    let mut res = rt.agenda.ingest_chunk(&cleaned, true, now());
                     if !dry_run {
                         let _ = rt.agenda.save_to_disk(&self.data_dir);
                     }
+                    if let Some(obj) = res.as_object_mut() {
+                        obj.insert("agenda".into(), rt.agenda.to_json());
+                    }
                     return Ok(res);
                 }
-                let res = rt.agenda.ingest_chunk(&cleaned, false, now());
+                let mut res = rt.agenda.ingest_chunk(&cleaned, false, now());
                 if !dry_run {
                     let _ = rt.agenda.save_to_disk(&self.data_dir);
+                }
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert("agenda".into(), rt.agenda.to_json());
                 }
                 Ok(res)
             }
@@ -3922,10 +3932,12 @@ impl VoiceManager {
                             .await;
                     }
                 }
+                let agenda_json = self.runtime.lock().await.agenda.to_json();
                 Ok(json!({
                     "ok": true,
                     "dispatched": dispatched,
                     "pausedForConfirmation": paused,
+                    "agenda": agenda_json,
                 }))
             }
             "/api/voice/agenda/clear" => {
@@ -4149,9 +4161,15 @@ impl VoiceManager {
                 }
                 if priv_verdict.require_readback_confirm {
                     if let Some(rb) = readback {
+                        let title = format!(
+                            "Confirm {} action",
+                            rb.category.replace('_', " ")
+                        );
                         return Ok(json!({
                             "ok": true,
                             "tier": "confirm_readback",
+                            "title": title,
+                            "readbackSummary": rb.summary,
                             "requiresReadback": true,
                             "needsConfirmation": true,
                             "parameterReadback": rb,
