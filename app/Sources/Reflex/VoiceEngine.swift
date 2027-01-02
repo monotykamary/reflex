@@ -391,6 +391,33 @@ enum VoiceReadingTime {
     }
 }
 
+/// Thread-safe bridge between CoreAudio's real-time input tap thread and
+/// `@MainActor` `SFSpeechAudioBufferRecognitionRequest` lifecycle swaps.
+/// Prevents data races when rotating recognition windows across utterances.
+private final class SpeechRequestBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+
+    func set(_ next: SFSpeechAudioBufferRecognitionRequest?) {
+        lock.lock()
+        let prev = request
+        request = next
+        lock.unlock()
+        prev?.endAudio()
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        let current = request
+        lock.unlock()
+        current?.append(buffer)
+    }
+
+    func finish() {
+        set(nil)
+    }
+}
+
 @MainActor
 final class VoiceEngine: ObservableObject {
     static let shared = VoiceEngine()
@@ -439,9 +466,17 @@ final class VoiceEngine: ObservableObject {
 
     private var audioEngine: AVAudioEngine?
     private var speechRecognizer: SFSpeechRecognizer?
-    private var speechRequest: SFSpeechAudioBufferRecognitionRequest?
+    private let speechRequestBox = SpeechRequestBox()
     private var speechTask: SFSpeechRecognitionTask?
+    private var speechFencing = SpeechRecognitionFencing()
+    private var listeningSessionID: UInt64 = 0
     private var silenceCommitTask: Task<Void, Never>?
+    private var recognitionRestartTask: Task<Void, Never>?
+    private var audioWatchdogTask: Task<Void, Never>?
+    private var audioConfigObserver: NSObjectProtocol?
+    private var hasReceivedAudioFrames = false
+    private var didRetryDefaultMic = false
+    private var activeCommandCount = 0
     private var pollTask: Task<Void, Never>?
     private var responseDismissTask: Task<Void, Never>?
     private var prewarmClearTask: Task<Void, Never>?
@@ -911,47 +946,76 @@ final class VoiceEngine: ObservableObject {
 
     func startListening(fromHotkey: Bool = false) {
         guard !isListening else { return }
+        listeningSessionID &+= 1
+        let sid = listeningSessionID
         micOpenedByHotkey = fromHotkey
         triggerAmbientCapture()
         isMuted = false
         statusError = nil
-        Task {
-            let speechOK = await withCheckedContinuation { cont in
-                SFSpeechRecognizer.requestAuthorization { status in
-                    cont.resume(returning: status == .authorized)
+        didRetryDefaultMic = false
+
+        let speechAuthorized = SFSpeechRecognizer.authorizationStatus() == .authorized
+        let micAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        if speechAuthorized && micAuthorized {
+            beginAudioAndRecognition(sessionID: sid, allowCustomDevice: true)
+            return
+        }
+
+        Task { [weak self] in
+            let speechOK: Bool
+            if speechAuthorized {
+                speechOK = true
+            } else {
+                speechOK = await withCheckedContinuation { cont in
+                    SFSpeechRecognizer.requestAuthorization { status in
+                        cont.resume(returning: status == .authorized)
+                    }
                 }
             }
+            guard let self, sid == self.listeningSessionID else { return }
             guard speechOK else {
-                statusError = "Grant Speech Recognition access to Reflex in System Settings."
+                self.statusError = "Grant Speech Recognition access to Reflex in System Settings."
                 return
             }
-            let micOK = await AVCaptureDevice.requestAccess(for: .audio)
+            let micOK = micAuthorized ? true : await AVCaptureDevice.requestAccess(for: .audio)
+            guard sid == self.listeningSessionID else { return }
             guard micOK else {
-                statusError = "Grant Microphone access to Reflex in System Settings."
+                self.statusError = "Grant Microphone access to Reflex in System Settings."
                 return
             }
-            beginAudioAndRecognition()
+            self.beginAudioAndRecognition(sessionID: sid, allowCustomDevice: true)
         }
     }
 
     func stopListening() {
+        // Invalidate generation & session FIRST so zero stale callbacks from
+        // cancelled SFSpeechRecognitionTasks or in-flight auth checks can fire.
+        listeningSessionID &+= 1
+        speechFencing.invalidateAll()
         silenceCommitTask?.cancel()
         silenceCommitTask = nil
-        speechRequest?.endAudio()
-        speechRequest = nil
+        recognitionRestartTask?.cancel()
+        recognitionRestartTask = nil
+        audioWatchdogTask?.cancel()
+        audioWatchdogTask = nil
+        if let obs = audioConfigObserver {
+            NotificationCenter.default.removeObserver(obs)
+            audioConfigObserver = nil
+        }
+        speechRequestBox.finish()
         speechTask?.cancel()
         speechTask = nil
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
-            engine.reset()
         }
         audioEngine = nil
-        speechRecognizer = nil
         activeDeviceID = nil
+        hasReceivedAudioFrames = false
         isListening = false
         micOpenedByHotkey = false
         liveTranscript = ""
+        lastPartialSent = ""
         barLevels = Array(repeating: 0.08, count: 12)
     }
 
@@ -974,61 +1038,99 @@ final class VoiceEngine: ObservableObject {
     }
 
     private func restartListeningForInputSwitch() {
+        let wasHotkey = micOpenedByHotkey
         stopListening()
-        beginAudioAndRecognition()
+        startListening(fromHotkey: wasHotkey)
     }
 
-    private func beginAudioAndRecognition() {
+    private func resolveSpeechRecognizer() -> SFSpeechRecognizer? {
+        if let existing = speechRecognizer, existing.isAvailable {
+            return existing
+        }
+        let preferred = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+            ?? SFSpeechRecognizer(locale: Locale.current)
+            ?? SFSpeechRecognizer()
+        if let preferred, preferred.isAvailable {
+            speechRecognizer = preferred
+            return preferred
+        }
+        return nil
+    }
+
+    private func makeRecognitionRequest(for recognizer: SFSpeechRecognizer) -> SFSpeechAudioBufferRecognitionRequest {
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        if #available(macOS 13.0, *) {
+            req.addsPunctuation = true
+        }
+        // Prefer on-device recognition for speed/privacy, but automatically fall
+        // back to Apple's standard recognizer if on-device hits repeated errors.
+        if recognizer.supportsOnDeviceRecognition && !speechFencing.forceServerFallback {
+            req.requiresOnDeviceRecognition = true
+        }
+        return req
+    }
+
+    private func beginAudioAndRecognition(sessionID: UInt64, allowCustomDevice: Bool) {
+        guard sessionID == listeningSessionID else { return }
+
+        guard let recognizer = resolveSpeechRecognizer() else {
+            statusError = "Speech Recognition is unavailable right now. Check macOS Dictation / Speech settings."
+            return
+        }
+
         let engine = AVAudioEngine()
         // If phone mic passthrough is live and auto-switch is enabled, bind the
-        // AVAudioEngine input unit directly to Reflex Microphone without altering
-        // macOS System Sound Settings.
-        if settings.autoMicPassthrough && micPassthroughActive,
-           let devID = Self.findAudioInputDevice(named: MicrophoneInstaller.name) {
+        // AVAudioEngine input unit to Reflex Microphone only when it actually
+        // exposes live input channels; otherwise use the Mac default microphone.
+        if allowCustomDevice && settings.autoMicPassthrough && micPassthroughActive,
+           let devID = Self.findAudioInputDevice(named: MicrophoneInstaller.name),
+           Self.deviceHasInputChannels(devID),
+           let au = engine.inputNode.audioUnit {
             var mutableID = devID
-            if let au = engine.inputNode.audioUnit {
-                AudioUnitSetProperty(
-                    au,
-                    kAudioOutputUnitProperty_CurrentDevice,
-                    kAudioUnitScope_Global,
-                    0,
-                    &mutableID,
-                    UInt32(MemoryLayout<AudioDeviceID>.size)
-                )
-                activeDeviceID = devID
-            }
+            let status = AudioUnitSetProperty(
+                au,
+                kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global,
+                0,
+                &mutableID,
+                UInt32(MemoryLayout<AudioDeviceID>.size)
+            )
+            activeDeviceID = (status == noErr) ? devID : nil
         } else {
             activeDeviceID = nil
         }
         updateActiveInputLabel()
 
-        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
-        guard let recognizer, recognizer.isAvailable else {
-            statusError = "On-device Speech Recognition is unavailable right now."
-            return
-        }
-        speechRecognizer = recognizer
-
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-        }
-        speechRequest = request
-
         let inputNode = engine.inputNode
-        let format = inputNode.outputFormat(forBus: 0)
-        guard format.channelCount > 0 && format.sampleRate > 0 else {
-            statusError = "Selected audio input is unavailable (0 channels)."
+        let hwFormat = inputNode.inputFormat(forBus: 0)
+        guard hwFormat.channelCount > 0 && hwFormat.sampleRate > 0 else {
+            if allowCustomDevice && activeDeviceID != nil {
+                beginAudioAndRecognition(sessionID: sessionID, allowCustomDevice: false)
+                return
+            }
+            statusError = "Selected audio input is unavailable (0 channels). Check your microphone."
             stopListening()
             return
         }
+
+        let request = makeRecognitionRequest(for: recognizer)
+        speechRequestBox.set(request)
+        hasReceivedAudioFrames = false
+
+        let requestBox = speechRequestBox
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            self?.speechRequest?.append(buffer)
+        // Use `format: nil` so AVAudioEngine binds natively to the live hardware
+        // input bus format — preventing silent zero-buffer taps and CoreAudio
+        // format-mismatch failures after OFF -> ON toggles or device switches.
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+            guard buffer.frameLength > 0 else { return }
+            requestBox.append(buffer)
             let rms = Self.computeRMS(buffer)
             Task { @MainActor [weak self] in
-                self?.pushLevel(rms)
+                guard let self, self.isListening else { return }
+                self.hasReceivedAudioFrames = true
+                self.pushLevel(rms)
             }
         }
 
@@ -1037,8 +1139,51 @@ final class VoiceEngine: ObservableObject {
             try engine.start()
             audioEngine = engine
             isListening = true
+            statusError = nil
             startRecognitionTask(recognizer: recognizer, request: request)
+
+            // Recover cleanly if macOS changes default audio input mid-session
+            // (e.g. AirPods connect/disconnect, Bluetooth profile switch).
+            if let oldObs = audioConfigObserver {
+                NotificationCenter.default.removeObserver(oldObs)
+            }
+            audioConfigObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: engine,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isListening else { return }
+                    self.restartListeningForInputSwitch()
+                }
+            }
+
+            // Watchdog: verify real audio frames actually arrive within 1.8s.
+            // If zero frames arrive (e.g. dead custom device binding), retry once
+            // on the Mac default mic before surfacing a clear error in the HUD.
+            audioWatchdogTask?.cancel()
+            audioWatchdogTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(1800))
+                guard let self, !Task.isCancelled, self.isListening, self.listeningSessionID == sessionID else { return }
+                if !self.hasReceivedAudioFrames {
+                    if !self.didRetryDefaultMic {
+                        self.didRetryDefaultMic = true
+                        let wasHotkey = self.micOpenedByHotkey
+                        self.stopListening()
+                        self.listeningSessionID &+= 1
+                        let retrySid = self.listeningSessionID
+                        self.micOpenedByHotkey = wasHotkey
+                        self.beginAudioAndRecognition(sessionID: retrySid, allowCustomDevice: false)
+                    } else {
+                        self.statusError = "No microphone audio captured. Check macOS Microphone permission or input device."
+                    }
+                }
+            }
         } catch {
+            if allowCustomDevice && activeDeviceID != nil {
+                beginAudioAndRecognition(sessionID: sessionID, allowCustomDevice: false)
+                return
+            }
             statusError = "Could not start audio input: \(error.localizedDescription)"
             stopListening()
         }
@@ -1048,32 +1193,53 @@ final class VoiceEngine: ObservableObject {
         recognizer: SFSpeechRecognizer,
         request: SFSpeechAudioBufferRecognitionRequest
     ) {
-        speechTask?.cancel()
+        let gen = speechFencing.beginNextGeneration()
+        let wasOnDevice = request.requiresOnDeviceRecognition
+        let oldTask = speechTask
+        speechTask = nil
+        oldTask?.cancel()
+
         speechTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor [weak self] in
-                guard let self, self.isListening else { return }
+                guard let self, self.isListening, self.speechFencing.isCurrent(gen) else { return }
                 if let result {
                     let text = result.bestTranscription.formattedString
+                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.speechFencing.noteTranscriptionProgress()
+                    }
                     self.handlePartial(text, isFinal: result.isFinal)
+                    if result.isFinal && self.isListening && self.speechFencing.isCurrent(gen) {
+                        self.scheduleRecognitionRestart(delayMs: 120)
+                    }
+                    return
                 }
-                if error != nil && self.isListening {
-                    // Restart recognition stream cleanly after Apple Speech's ~60s rolling limit.
-                    self.restartRecognitionWindow()
+                if error != nil, let backoffMs = self.speechFencing.noteError(for: gen, wasOnDevice: wasOnDevice) {
+                    self.scheduleRecognitionRestart(delayMs: backoffMs)
                 }
             }
         }
     }
 
-    private func restartRecognitionWindow() {
-        guard isListening, let recognizer = speechRecognizer else { return }
-        speechTask?.cancel()
-        speechRequest?.endAudio()
-        let nextReq = SFSpeechAudioBufferRecognitionRequest()
-        nextReq.shouldReportPartialResults = true
-        if recognizer.supportsOnDeviceRecognition {
-            nextReq.requiresOnDeviceRecognition = true
+    private func scheduleRecognitionRestart(delayMs: UInt64) {
+        recognitionRestartTask?.cancel()
+        let sid = listeningSessionID
+        recognitionRestartTask = Task { [weak self] in
+            if delayMs > 0 {
+                try? await Task.sleep(for: .milliseconds(delayMs))
+            }
+            guard let self, !Task.isCancelled, self.isListening, self.listeningSessionID == sid else { return }
+            self.restartRecognitionWindow()
         }
-        speechRequest = nextReq
+    }
+
+    private func restartRecognitionWindow() {
+        recognitionRestartTask?.cancel()
+        recognitionRestartTask = nil
+        guard isListening, let recognizer = resolveSpeechRecognizer() else { return }
+        // Advance generation FIRST so the cancelled task's async Code=216 callback
+        // is ignored instead of triggering a cancellation storm!
+        let nextReq = makeRecognitionRequest(for: recognizer)
+        speechRequestBox.set(nextReq)
         startRecognitionTask(recognizer: recognizer, request: nextReq)
     }
 
@@ -1197,20 +1363,26 @@ final class VoiceEngine: ObservableObject {
         guard !trimmed.isEmpty else { return }
         let isListeningNow = listening ?? isListening
         let isOpenMicNow = openMic ?? !micOpenedByHotkey
-        let isMidTaskNow = midTaskRunning ?? (daemonPhase != "idle" || isRunningCommand)
+        let isMidTaskNow = midTaskRunning ?? (daemonPhase != "idle" || isRunningCommand || agentReply?.streaming == true)
+        let hasReplyNow = agentReply != nil
+        let isReplyStreamingNow = agentReply?.streaming == true
         statusError = nil
         pendingHandoff = nil
         responseDismissTask?.cancel()
         hudResponse = nil
+        activeCommandCount += 1
         isRunningCommand = true
         activeCommandLabel = trimmed
 
         Task { [weak self] in
             guard let self else { return }
             defer {
-                self.isRunningCommand = false
-                self.activeCommandLabel = nil
-                self.lastPrewarmTarget = nil
+                self.activeCommandCount = max(0, self.activeCommandCount - 1)
+                if self.activeCommandCount == 0 {
+                    self.isRunningCommand = false
+                    self.activeCommandLabel = nil
+                    self.lastPrewarmTarget = nil
+                }
             }
             let req = Client.local.request(
                 "/api/voice/utterance",
@@ -1221,6 +1393,8 @@ final class VoiceEngine: ObservableObject {
                     "listening": isListeningNow,
                     "openMic": isOpenMicNow,
                     "midTaskRunning": isMidTaskNow,
+                    "hasActiveReply": hasReplyNow,
+                    "replyStreaming": isReplyStreamingNow,
                 ],
                 timeout: 120
             )
@@ -1636,29 +1810,30 @@ final class VoiceEngine: ObservableObject {
         let wasHotkey = micOpenedByHotkey
         let wasListening = isListening
         let wasOpenMic = !micOpenedByHotkey
-        let wasMidTask = daemonPhase != "idle" || isRunningCommand
+        let wasMidTask = daemonPhase != "idle" || isRunningCommand || agentReply?.streaming == true
         let lowerClean = clean.lowercased().trimmingCharacters(in: .punctuationCharacters)
         let isHardStop = ["stop", "cancel", "abort"].contains(lowerClean)
 
+        silenceCommitTask?.cancel()
+        silenceCommitTask = nil
         liveTranscript = ""
         lastPartialSent = ""
 
-        // Monologue Consolidation Mode: stream agenda chunks to `/api/voice/agenda/intake`
-        // and keep the microphone open until the daemon signals `closedIntake == true`
-        // or the user manually taps Stop / Mute.
-        if !isHardStop && (isAgendaIntakeActive || Self.isAgendaOpener(clean)) {
+        // Keep the microphone continuously live across turns & replies (just like
+        // Skydive!) so the user can speak follow-ups, clarifications, or barge-in
+        // commands right while Reflex is replying. Rotate cleanly to a fresh
+        // generation-fenced recognition window immediately.
+        if isListening {
             restartRecognitionWindow()
+        }
+
+        // Monologue Consolidation Mode: stream agenda chunks to `/api/voice/agenda/intake`
+        // until the daemon signals `closedIntake == true` or the user stops/mutes.
+        if !isHardStop && (isAgendaIntakeActive || Self.isAgendaOpener(clean)) {
             submitAgendaIntake(clean)
             return
         }
 
-        if wasHotkey {
-            // One-shot hotkey session: close the mic cleanly as soon as the user finishes
-            // speaking so room noise cannot trigger phantom follow-ups while Reflex answers.
-            stopListening()
-        } else {
-            restartRecognitionWindow()
-        }
         // The user manually opened the mic (hotkey or mic button), so treat as addressed.
         submitCommand(
             clean,
@@ -2141,6 +2316,25 @@ final class VoiceEngine: ObservableObject {
             sum += v * v
         }
         return Double(sqrt(sum / Float(count)))
+    }
+
+    private static func deviceHasInputChannels(_ id: AudioDeviceID) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamConfiguration,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr, size > 0 else {
+            return false
+        }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { raw.deallocate() }
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, raw) == noErr else {
+            return false
+        }
+        let list = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+        return list.contains { $0.mNumberChannels > 0 }
     }
 
     private static func findAudioInputDevice(named target: String) -> AudioDeviceID? {

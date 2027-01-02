@@ -4166,10 +4166,17 @@ impl VoiceManager {
                     .as_str()
                     .map(|s| s.to_owned())
                     .or_else(|| None);
-                let (intake_active, cached_screen_text) = {
+                let (intake_active, cached_screen_text, daemon_has_active_reply) = {
                     let rt = self.runtime.lock().await;
-                    (rt.agenda.intake_active, rt.last_screen_text.clone())
+                    (
+                        rt.agenda.intake_active,
+                        rt.last_screen_text.clone(),
+                        rt.active_reply.is_some(),
+                    )
                 };
+                let has_active_reply = body["hasActiveReply"] == true
+                    || body["replyStreaming"] == true
+                    || daemon_has_active_reply;
                 let effective_screen_text = screen_text_owned
                     .as_deref()
                     .or(cached_screen_text.as_deref());
@@ -4180,6 +4187,17 @@ impl VoiceManager {
                     mid_task_running,
                     intake_active,
                 );
+                // When the user is actively speaking to an open/streaming Companion reply,
+                // never drop conversational follow-ups ("make it shorter", "also add pricing",
+                // "actually try X") as unaddressed commentary — only filter unmistakable
+                // praise/backchannels, screen echoes, or explicit room chatter.
+                if has_active_reply
+                    && matches!(analysis.class, AddresseeClass::AmbientChatter)
+                    && analysis.reason == "unaddressed_commentary"
+                {
+                    analysis.class = AddresseeClass::DirectCommand;
+                    analysis.reason = "active_reply_followup";
+                }
                 // Optional Stage-2 typed `jev-fabric` confirmation for ambiguous live open-mic
                 // utterances (skipped in dryRun or when deterministic stop/echo/praise already fired).
                 if !dry_run

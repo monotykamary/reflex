@@ -923,6 +923,11 @@ def suite_h_cases() -> list[EvalCase]:
             "Zero Idle Burn (@BreezeOg1)",
             lambda h: _case_h8_zero_idle_burn(h),
         ),
+        EvalCase(
+            "H9", "H. Barge-In & Audio Hygiene", "Follow-up spoken while Companion is actively replying is NEVER dropped",
+            "Live Reply Barge-In",
+            lambda h: _case_h9_active_reply_followup(h),
+        ),
     ]
 
 
@@ -1077,6 +1082,24 @@ def _case_h8_zero_idle_burn(h: Harness) -> tuple[bool, str, float]:
     ms = (time.perf_counter() - t0) * 1000.0
     ok = http_errors == 0 and len(burned) == 0
     return ok, f"burned_tier1_or_2={len(burned)}/10 http_errors={http_errors} leaked={burned[:3]!r}", ms
+
+
+def _case_h9_active_reply_followup(h: Harness) -> tuple[bool, str, float]:
+    code, res, ms = h.post(
+        "/api/voice/utterance",
+        {
+            "text": "Actually make it 3 bullets and also include the pricing",
+            "dryRun": True,
+            "listening": True,
+            "openMic": True,
+            "addressed": True,
+            "hasActiveReply": True,
+            "replyStreaming": True,
+        },
+    )
+    tier = res.get("tier")
+    ok = code == 200 and tier in ("tier1", "tier2")
+    return ok, f"tier={tier!r} (expected tier1/tier2 follow-up while replying)", ms
 
 
 # ---------------------------------------------------------------------------

@@ -127,6 +127,7 @@ final class VoiceOverlayController {
             engine.$micPassthroughActive.map { _ in () }.eraseToAnyPublisher(),
             engine.$liveTranscript.map { _ in () }.eraseToAnyPublisher(),
             engine.$lastPrewarmTarget.map { _ in () }.eraseToAnyPublisher(),
+            engine.$statusError.map { _ in () }.eraseToAnyPublisher(),
             engine.$isRunningCommand.map { _ in () }.eraseToAnyPublisher(),
             engine.$backgroundPreview.map { _ in () }.eraseToAnyPublisher(),
             engine.$hudResponse.map { _ in () }.eraseToAnyPublisher(),
@@ -295,6 +296,7 @@ final class VoiceOverlayController {
             || engine.daemonPhase != "idle"
             || !engine.liveTranscript.isEmpty
             || engine.lastPrewarmTarget != nil
+            || engine.statusError != nil
             || engine.hudResponse != nil
             || engine.pendingHandoff != nil
             || hasVisibleAgentReply
@@ -365,6 +367,12 @@ final class VoiceOverlayController {
         let hasPiP = isWorking && !state.isTyping && engine.backgroundPreview != nil
 
         var bodyH: CGFloat = 0
+        if engine.statusError != nil {
+            bodyH += 40
+        }
+        if hasCaption && (hasVisibleAgentReply || engine.hudPrompt != nil || engine.pendingHandoff != nil || engine.hudCard != nil) {
+            bodyH += 44
+        }
         if engine.pendingClarification != nil {
             bodyH += 36
         }
@@ -654,7 +662,14 @@ private struct VoiceOverlayView: View {
             return st == "running" || st == "in_progress" || st == "preview" || st == "previewing" || st == "awaiting_confirmation"
         }
     }
-    private var hasExpandedContent: Bool { hasBody || hasClarification || showAgendaStrip }
+    private var hasStatusError: Bool {
+        guard let e = engine.statusError else { return false }
+        return !e.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    private var showInlineCaptionStrip: Bool {
+        hasCaption && activeBody != .caption
+    }
+    private var hasExpandedContent: Bool { hasBody || hasClarification || showAgendaStrip || hasStatusError || showInlineCaptionStrip }
     private var isWaitingAmber: Bool { headerMode == .waiting }
 
     private var surfaceWidth: CGFloat {
@@ -688,6 +703,18 @@ private struct VoiceOverlayView: View {
         VStack(spacing: 0) {
             headerRow
                 .background(isWaitingAmber ? amberTint.opacity(scheme == .dark ? 0.68 : 0.34) : .clear)
+
+            if hasStatusError, let err = engine.statusError {
+                stripDivider
+                errorStrip(err)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            if showInlineCaptionStrip {
+                stripDivider
+                captionBody
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             if let clarification = engine.pendingClarification {
                 stripDivider
@@ -814,24 +841,38 @@ private struct VoiceOverlayView: View {
 
                 case .thinking:
                     Button(action: onOpenTyping) {
-                        Text("Thinking")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                        HStack(spacing: 8) {
+                            Text("Thinking")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if engine.isListening || engine.isLiveCallActive {
+                                CenteredLiveWaveform(levels: engine.barLevels, color: waveColor)
+                                    .frame(width: 58, height: 18)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .transition(.opacity)
 
                 case .acting:
                     Button(action: onOpenTyping) {
-                        Text(liveActionLabel ?? "Working")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                        HStack(spacing: 8) {
+                            Text(liveActionLabel ?? "Working")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if engine.isListening || engine.isLiveCallActive {
+                                CenteredLiveWaveform(levels: engine.barLevels, color: waveColor)
+                                    .frame(width: 58, height: 18)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .transition(.opacity)
@@ -927,17 +968,43 @@ private struct VoiceOverlayView: View {
     private func primaryTrailingButton(isInputEmpty: Bool) -> some View {
         switch headerMode {
         case .thinking, .acting:
-            Button {
-                if engine.isRunningCommand || (engine.daemonPhase != "idle" && engine.daemonPhase != "live_call") {
-                    engine.stopActiveAction()
-                } else {
-                    engine.dismissAgentReply()
+            HStack(spacing: 6) {
+                // Keep the mic button always accessible while Reflex is thinking
+                // or replying so the user can speak follow-ups or toggle mic anytime.
+                Button {
+                    if engine.settings.mode == "live_call" {
+                        engine.toggleLiveCall()
+                    } else {
+                        engine.toggleListening()
+                    }
+                } label: {
+                    Image(systemName: engine.isMuted ? "mic.slash.fill" : "mic.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(engine.isListening ? Color.white : Color.primary.opacity(0.8))
+                        .frame(width: 28, height: 28)
+                        .background(
+                            Circle().fill(
+                                engine.isListening
+                                    ? (engine.micPassthroughActive ? Color.green : Color(red: 0.18, green: 0.76, blue: 0.34))
+                                    : (scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08))
+                            )
+                        )
                 }
-            } label: {
-                circularStopGlyph
+                .buttonStyle(.plain)
+                .help(engine.isListening ? "Listening — speak to add or steer (click to stop mic)" : "Turn on mic while Reflex replies")
+
+                Button {
+                    if engine.isRunningCommand || (engine.daemonPhase != "idle" && engine.daemonPhase != "live_call") {
+                        engine.stopActiveAction()
+                    } else {
+                        engine.dismissAgentReply()
+                    }
+                } label: {
+                    circularStopGlyph
+                }
+                .buttonStyle(.plain)
+                .help("Stop (Esc)")
             }
-            .buttonStyle(.plain)
-            .help("Stop (Esc)")
 
         case .waiting:
             Button {
@@ -993,10 +1060,13 @@ private struct VoiceOverlayView: View {
             Button {
                 if showSend {
                     onSubmit()
-                } else if engine.settings.mode == "live_call" {
-                    engine.toggleLiveCall()
                 } else {
-                    engine.toggleListening()
+                    if state.isTyping { onCloseTyping() }
+                    if engine.settings.mode == "live_call" {
+                        engine.toggleLiveCall()
+                    } else {
+                        engine.toggleListening()
+                    }
                 }
             } label: {
                 ZStack {
@@ -1037,6 +1107,31 @@ private struct VoiceOverlayView: View {
     }
 
     // MARK: - Connected Unfolding Body Sections
+
+    private func errorStrip(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.orange)
+            Text(message)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Retry") {
+                engine.stopListening()
+                engine.startListening(fromHotkey: false)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .rayPill(Capsule())
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
 
     private func clarificationPromptLine(_ slot: VoiceClarificationSlot) -> String {
         let q = slot.question.trimmingCharacters(in: .whitespacesAndNewlines)

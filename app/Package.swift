@@ -48,5 +48,11 @@ let package = Package(
             path: "Tests/InlineEmulationTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        .testTarget(
+            name: "VoiceLifecycleTests",
+            dependencies: ["ReflexShared"],
+            path: "Tests/VoiceLifecycleTests",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
     ]
 )
