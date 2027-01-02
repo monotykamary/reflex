@@ -366,13 +366,10 @@ final class VoiceEngine: ObservableObject {
         if let ev = payload.events { events = ev.reversed() }
 
         // Automatically switch input device to Reflex Microphone when phone mic
-        // passthrough goes live (or return to default mic when it ends).
-        if passthroughChanged && settings.autoMicPassthrough {
-            if isListening {
-                restartListeningForInputSwitch()
-            } else if nextPassthrough && settings.enabled && settings.mode == "command" {
-                startListening()
-            }
+        // passthrough goes live ONLY if the user already turned the mic on — never
+        // auto-open the microphone on launch, rollout, or reconnect.
+        if passthroughChanged && settings.autoMicPassthrough && isListening {
+            restartListeningForInputSwitch()
         }
         updateActiveInputLabel()
     }
@@ -617,6 +614,16 @@ final class VoiceEngine: ObservableObject {
         isListening = false
         liveTranscript = ""
         barLevels = Array(repeating: 0.08, count: 12)
+    }
+
+    /// Used by the voice hotkey when pressed a second time: stops the mic and
+    /// immediately dispatches whatever the user just finished speaking (if any).
+    func stopListeningAndCommit() {
+        let pending = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        stopListening()
+        if !pending.isEmpty {
+            submitCommand(pending, addressed: true, ptt: true)
+        }
     }
 
     func stopActiveWork() async {

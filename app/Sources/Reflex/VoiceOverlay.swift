@@ -160,6 +160,33 @@ final class VoiceOverlayController {
         installHotkey()
     }
 
+    /// Global voice hotkey handler: turns on the microphone (showing the HUD) on
+    /// press, and stops/commits (or closes typing) on a second press. Never fires
+    /// automatically on launch — strictly user-initiated.
+    func toggleVoiceHotkey() {
+        if state.isTyping {
+            closeTyping()
+            return
+        }
+        if engine.settings.mode == "live_call" {
+            if engine.isLiveCallActive {
+                engine.stopLiveCall()
+            } else {
+                engine.showFloatingHUD = true
+                syncPanel()
+                engine.startLiveCall()
+            }
+            return
+        }
+        if engine.isListening {
+            engine.stopListeningAndCommit()
+        } else {
+            engine.showFloatingHUD = true
+            syncPanel()
+            engine.startListening()
+        }
+    }
+
     func toggleTyping() {
         if state.isTyping {
             closeTyping()
@@ -169,6 +196,7 @@ final class VoiceOverlayController {
     }
 
     func openTyping() {
+        if engine.isListening { engine.stopListening() }
         typingOpenedAt = Date()
         engine.triggerAmbientCapture()
         engine.showFloatingHUD = true
@@ -439,7 +467,7 @@ final class VoiceOverlayController {
                 let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 if e.keyCode == 49 && mods == targetMod {
                     Task { @MainActor [weak self] in
-                        self?.toggleTyping()
+                        self?.toggleVoiceHotkey()
                     }
                     return true
                 }
@@ -471,7 +499,7 @@ final class VoiceOverlayController {
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastModifierTap < doubleTapWindow {
                 lastModifierTap = 0
-                toggleTyping()
+                toggleVoiceHotkey()
             } else {
                 lastModifierTap = now
             }
@@ -990,7 +1018,7 @@ private struct VoiceOverlayView: View {
                     .foregroundStyle(cardAccent(card.kind))
 
                 if !card.title.isEmpty {
-                    Text(card.title)
+                    Text(FeedMarkdown.inline(card.title, fontSize: 13, baseBold: true, onDark: scheme == .dark))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -1030,10 +1058,8 @@ private struct VoiceOverlayView: View {
             }
 
             ScrollView(.vertical, showsIndicators: true) {
-                Text(card.text)
-                    .font(.system(size: 13))
+                FeedMarkdownView(text: card.text, fontSize: 13, onDark: scheme == .dark)
                     .foregroundStyle(.primary.opacity(0.92))
-                    .lineSpacing(2.5)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1069,10 +1095,8 @@ private struct VoiceOverlayView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(reply.text)
-                            .font(.system(size: 13))
+                        FeedMarkdownView(text: reply.text, fontSize: 13, onDark: scheme == .dark)
                             .foregroundStyle(.primary.opacity(0.92))
-                            .lineSpacing(2.5)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1169,10 +1193,8 @@ private struct VoiceOverlayView: View {
                 Spacer(minLength: 4)
             }
 
-            Text(prompt.body)
-                .font(.system(size: 12.5))
+            FeedMarkdownView(text: prompt.body, fontSize: 12.5, onDark: scheme == .dark)
                 .foregroundStyle(.primary.opacity(0.86))
-                .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 7) {
@@ -1300,12 +1322,15 @@ private struct VoiceOverlayView: View {
             }
 
             if !response.message.isEmpty {
-                Text(response.message)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.primary.opacity(0.86))
-                    .lineSpacing(2)
-                    .lineLimit(5)
-                    .fixedSize(horizontal: false, vertical: true)
+                ScrollView(.vertical, showsIndicators: true) {
+                    FeedMarkdownView(text: response.message, fontSize: 12.5, onDark: scheme == .dark)
+                        .foregroundStyle(.primary.opacity(0.86))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxHeight: 180)
+                .fixedSize(horizontal: false, vertical: response.message.count < 260)
             }
 
             if !response.detail.isEmpty {
