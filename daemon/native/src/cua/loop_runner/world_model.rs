@@ -876,6 +876,117 @@ pub(super) fn extract_goal_input_text(goal: &str) -> Option<String> {
     None
 }
 
+pub(super) fn normalize_control_tokens(raw: &str) -> Vec<String> {
+    raw.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+pub(super) fn goal_search_tokens(goal: &str) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "click", "tap", "press", "select", "hit", "open", "on", "the", "a", "an", "in", "at",
+        "to", "of", "for", "my", "this", "that", "sidebar", "left", "right", "top", "bottom",
+        "button", "tab", "link", "item", "icon", "menu", "channel", "option", "please", "now",
+    ];
+    normalize_control_tokens(goal)
+        .into_iter()
+        .filter(|t| t.len() >= 2 && !STOP.contains(&t.as_str()))
+        .collect()
+}
+
+pub(super) fn goal_relevance_score(label: &str, role: &str, goal_tokens: &[String]) -> u32 {
+    if goal_tokens.is_empty() || label.trim().is_empty() {
+        return 0;
+    }
+    let ctrl_tokens = normalize_control_tokens(label);
+    if ctrl_tokens.is_empty() {
+        return 0;
+    }
+    let mut score: u32 = 0;
+    let ctrl_joined = ctrl_tokens.join(" ");
+    let goal_joined = goal_tokens.join(" ");
+    if ctrl_joined == goal_joined {
+        score += 1000;
+    } else if ctrl_tokens.len() >= goal_tokens.len()
+        && ctrl_tokens
+            .windows(goal_tokens.len())
+            .any(|w| w == goal_tokens)
+    {
+        score += 850;
+    } else {
+        let mut matched = 0u32;
+        for gt in goal_tokens {
+            if ctrl_tokens.iter().any(|ct| ct == gt) {
+                matched += 1;
+            } else if gt.len() >= 4
+                && ctrl_tokens
+                    .iter()
+                    .any(|ct| ct.starts_with(gt.as_str()) || gt.starts_with(ct.as_str()))
+            {
+                matched += 1;
+            }
+        }
+        if matched > 0 {
+            score += matched * 150;
+            if matched as usize == goal_tokens.len() {
+                score += 300;
+            }
+        }
+    }
+    if score > 0 {
+        let is_primary = matches!(
+            role,
+            "button"
+                | "link"
+                | "tab"
+                | "treeitem"
+                | "listitem"
+                | "menuitem"
+                | "AXButton"
+                | "AXLink"
+                | "AXMenuItem"
+                | "AXRadioButton"
+                | "AXCheckBox"
+        );
+        if is_primary {
+            score += 25;
+        }
+    }
+    score
+}
+
+pub(super) fn titles_overlap(a: &str, b: &str) -> bool {
+    let ta: HashSet<String> = normalize_control_tokens(a)
+        .into_iter()
+        .filter(|t| t.len() >= 3 && t != "ardia" && t != "window")
+        .collect();
+    let tb: HashSet<String> = normalize_control_tokens(b)
+        .into_iter()
+        .filter(|t| t.len() >= 3 && t != "ardia" && t != "window")
+        .collect();
+    if ta.is_empty() || tb.is_empty() {
+        return true;
+    }
+    ta.intersection(&tb).next().is_some()
+}
+
+pub(super) fn has_goal_match_in_ardia_refs(
+    refs: &serde_json::Map<String, Value>,
+    goal: &str,
+) -> bool {
+    let gtoks = goal_search_tokens(goal);
+    if gtoks.is_empty() {
+        return !refs.is_empty();
+    }
+    refs.values().any(|meta| {
+        let role = meta["role"].as_str().unwrap_or("");
+        let name = meta["name"].as_str().unwrap_or("");
+        goal_relevance_score(name, role, &gtoks) >= 150
+    })
+}
+
 pub(super) fn parse_live_row(line: &str) -> Option<(u64, String, String)> {
     let lb = line.find('[')?;
     let rb = line[lb + 1..].find(']')? + lb + 1;
@@ -892,10 +1003,21 @@ pub(super) fn parse_live_row(line: &str) -> Option<(u64, String, String)> {
         }
         String::new()
     });
-    if label.is_empty() && !matches!(role.as_str(), "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox") {
+    if label.is_empty()
+        && !matches!(
+            role.as_str(),
+            "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
+        )
+    {
         return None;
     }
-    if matches!(role.as_str(), "AXWindow" | "AXGroup" | "AXRow" | "AXOutline" | "AXScrollArea" | "AXSplitGroup" | "AXStaticText") {
+    // Always skip pure chrome/scroll containers, but keep labeled AXStaticText /
+    // AXGroup / AXRow / AXCell because Electron & web apps (Discord, Slack, Notion)
+    // expose clickable sidebar channels and rows with those roles!
+    if matches!(
+        role.as_str(),
+        "AXWindow" | "AXOutline" | "AXScrollArea" | "AXSplitGroup"
+    ) {
         return None;
     }
     Some((row, role, label))
@@ -962,22 +1084,50 @@ pub(super) fn build_ardia_candidates(
         labels.insert(key, format!("press {ardia_key}"));
     }
 
-    let mut count = 0usize;
+    // Score ALL refs across the entire DOM against goal tokens first (never blind-truncate
+    // at 44 in lexicographic BTreeMap order on 200+ element apps like Discord/Slack/Notion!).
+    let gtoks = goal_search_tokens(goal);
+    let mut ranked: Vec<(u32, u64, &String, &Value, &str, &str, bool)> = Vec::new();
     for (ref_id, meta) in refs {
-        if count >= 44 {
-            break;
-        }
         let role = meta["role"].as_str().unwrap_or("");
         let name = meta["name"].as_str().unwrap_or("").trim();
-        let selector = format!("@{ref_id}");
         let is_input = matches!(role, "textbox" | "searchbox" | "combobox" | "spinbutton");
-        let is_clickable = matches!(
+        let is_primary_clickable = matches!(
             role,
-            "button" | "link" | "tab" | "radio" | "checkbox" | "menuitem" | "option" | "switch"
+            "button"
+                | "link"
+                | "tab"
+                | "radio"
+                | "checkbox"
+                | "menuitem"
+                | "menuitemcheckbox"
+                | "menuitemradio"
+                | "option"
+                | "switch"
+                | "treeitem"
+                | "listitem"
+                | "row"
+                | "gridcell"
+                | "heading"
         ) || is_input;
-        if !is_clickable {
+        let score = goal_relevance_score(name, role, &gtoks);
+        if !is_primary_clickable && (name.is_empty() || score == 0) {
             continue;
         }
+        let ref_num = ref_id
+            .trim_start_matches(|c: char| !c.is_ascii_digit())
+            .parse::<u64>()
+            .unwrap_or(u64::MAX);
+        ranked.push((score, ref_num, ref_id, meta, role, name, is_input));
+    }
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut count = 0usize;
+    for (_score, _ref_num, ref_id, _meta, role, name, is_input) in ranked {
+        if count >= 64 {
+            break;
+        }
+        let selector = format!("@{ref_id}");
         let display = if name.is_empty() {
             format!("{role} ({selector})")
         } else {
@@ -1084,44 +1234,61 @@ pub(super) fn build_action_criteria(
         labels.insert("insert_text".into(), format!("insert \"{txt}\""));
     }
 
-    // Extract up to 44 actionable row-indexed controls from `cua-driver` live output.
-    let mut count = 0usize;
-    for line in screen_text.lines() {
-        if count >= 44 {
-            break;
-        }
+    // Score ALL row-indexed controls from `cua-driver` live output against `goal`
+    // first so deep sidebar items (e.g. Discord row #140 "🎯 • project-talk") are
+    // NEVER truncated away by an arbitrary top-44 cutoff!
+    let gtoks = goal_search_tokens(goal);
+    let mut ranked_rows: Vec<(u32, usize, u64, String, String)> = Vec::new();
+    for (idx, line) in screen_text.lines().enumerate() {
         let trimmed = line.trim();
-        if trimmed.len() < 4 || trimmed.len() > 220 {
+        if trimmed.len() < 4 || trimmed.len() > 260 {
             continue;
         }
         if let Some((row, role, label)) = parse_live_row(trimmed) {
-            let is_input = matches!(
-                role.as_str(),
-                "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
-            );
-            let display = if label.is_empty() {
-                format!("{role} [row {row}]")
-            } else {
-                format!("{role} \"{label}\" [row {row}]")
-            };
-            if is_input {
-                if let Some(txt) = match_goal_value_for_field(goal, &label) {
-                    let tkey = format!("type_r{row}");
-                    criteria.insert(
-                        tkey.clone(),
-                        json!(format!("Type \"{txt}\" into {display}")),
-                    );
-                    payloads.insert(tkey.clone(), json!({"type": {"row": row, "value": txt}}));
-                    labels.insert(tkey, format!("type \"{txt}\" -> {display}"));
-                    count += 1;
-                }
+            let is_soft_role = matches!(role.as_str(), "AXStaticText" | "AXGroup" | "AXRow");
+            let score = goal_relevance_score(&label, &role, &gtoks);
+            // Keep labeled AXStaticText / AXGroup / AXRow ONLY when they match a goal
+            // token (so non-matching prose doesn't crowd out real buttons, while
+            // Electron/Discord channels matching the user's request jump straight to #1!).
+            if is_soft_role && score == 0 {
+                continue;
             }
-            let key = format!("click_r{row}");
-            criteria.insert(key.clone(), json!(format!("Click {display}")));
-            payloads.insert(key.clone(), json!({"click": {"row": row}}));
-            labels.insert(key, format!("click {display}"));
-            count += 1;
+            ranked_rows.push((score, idx, row, role, label));
         }
+    }
+    ranked_rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut count = 0usize;
+    for (_score, _idx, row, role, label) in ranked_rows {
+        if count >= 64 {
+            break;
+        }
+        let is_input = matches!(
+            role.as_str(),
+            "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
+        );
+        let display = if label.is_empty() {
+            format!("{role} [row {row}]")
+        } else {
+            format!("{role} \"{label}\" [row {row}]")
+        };
+        if is_input {
+            if let Some(txt) = match_goal_value_for_field(goal, &label) {
+                let tkey = format!("type_r{row}");
+                criteria.insert(
+                    tkey.clone(),
+                    json!(format!("Type \"{txt}\" into {display}")),
+                );
+                payloads.insert(tkey.clone(), json!({"type": {"row": row, "value": txt}}));
+                labels.insert(tkey, format!("type \"{txt}\" -> {display}"));
+                count += 1;
+            }
+        }
+        let key = format!("click_r{row}");
+        criteria.insert(key.clone(), json!(format!("Click {display}")));
+        payloads.insert(key.clone(), json!({"click": {"row": row}}));
+        labels.insert(key, format!("click {display}"));
+        count += 1;
     }
 
     ActionCandidates {

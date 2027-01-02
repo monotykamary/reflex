@@ -1770,7 +1770,21 @@ final class VoiceEngine: ObservableObject {
                     ?? (!allowHandoff && executedAnyOk)
 
                 if !allowHandoff {
-                    if silentFinish { triggerSuccessFlash() }
+                    if silentFinish {
+                        triggerSuccessFlash()
+                    } else if !executedAnyOk {
+                        // Never silently swallow a 0-step GUI miss: clearly tell the user
+                        // what wasn't found so it never feels like voice was ignored!
+                        showHUDResponse(VoiceHUDResponse(
+                            title: "Couldn't find target on screen",
+                            message: trimmed,
+                            detail: hint,
+                            tier: "tier1",
+                            ms: ms,
+                            kind: .info,
+                            askAgentGoal: trimmed
+                        ))
+                    }
                     return
                 }
 

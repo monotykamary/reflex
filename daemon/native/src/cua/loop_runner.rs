@@ -1077,7 +1077,28 @@ fn extract_single_click_target(goal: &str) -> Option<String> {
         }
     }
     for tail in [
-        " button", " tab", " link", " item", " icon", " menu", " option", " toggle", " switch",
+        " on the sidebar",
+        " in the sidebar",
+        " on the left sidebar",
+        " in the left sidebar",
+        " on the left",
+        " on the right",
+        " at the top",
+        " at the bottom",
+        " in the list",
+        " from the list",
+        " on the page",
+        " on screen",
+        " channel",
+        " button",
+        " tab",
+        " link",
+        " item",
+        " icon",
+        " menu",
+        " option",
+        " toggle",
+        " switch",
     ] {
         if target.to_ascii_lowercase().ends_with(tail) {
             let keep = target.len().saturating_sub(tail.len());
@@ -1296,9 +1317,11 @@ fn find_exact_click_candidate(
     target: &str,
 ) -> Option<(String, Value, String)> {
     let target_low = target.trim().to_ascii_lowercase();
-    if target_low.is_empty() {
+    let target_tokens = normalize_control_tokens(target);
+    if target_low.is_empty() || target_tokens.is_empty() {
         return None;
     }
+    let target_norm = target_tokens.join(" ");
     let mut exact: Vec<(String, Value, String)> = Vec::new();
     let mut strong: Vec<(String, Value, String)> = Vec::new();
 
@@ -1313,11 +1336,16 @@ fn find_exact_click_candidate(
             continue;
         };
         let ctrl_low = ctrl_name.to_ascii_lowercase();
-        if ctrl_low == target_low {
+        let ctrl_tokens = normalize_control_tokens(ctrl_name);
+        let ctrl_norm = ctrl_tokens.join(" ");
+        if ctrl_low == target_low || ctrl_norm == target_norm {
             exact.push((key.clone(), payload.clone(), ctrl_name.to_string()));
-        } else if (ctrl_low.starts_with(&target_low)
-            || ctrl_low.split(|c: char| !c.is_alphanumeric()).any(|w| w == target_low))
-            && ctrl_low.len() <= target_low.len() + 18
+        } else if (ctrl_tokens.len() >= target_tokens.len()
+            && ctrl_tokens
+                .windows(target_tokens.len())
+                .any(|w| w == target_tokens.as_slice())
+            && ctrl_norm.len() <= target_norm.len() + 22)
+            || (ctrl_low.starts_with(&target_low) && ctrl_low.len() <= target_low.len() + 18)
         {
             strong.push((key.clone(), payload.clone(), ctrl_name.to_string()));
         }
@@ -2403,8 +2431,11 @@ impl VoiceManager {
             let cancelled = *stop_rx.borrow()
                 || self.cancel_gen.load(Ordering::SeqCst) != loop_cancel_gen;
 
-            // Ardia fast-path: use Ardia's DOM snapshot + batched commands when available.
-            // If we opened a true `--background` tab, read that session tab without touching the user's visible tab!
+            // Ardia fast-path: use Ardia's DOM snapshot + batched commands ONLY when
+            // Ardia's active tab actually has interactive refs AND matches the visible
+            // window (or contains the requested target). If Ardia reports a 0-ref canvas
+            // tab or a different window/Space (e.g. PokeRogue while user is viewing Discord),
+            // fall straight through to `cua-driver` live vision + macOS AX tree!
             let ardia_tab = if let Some(ref bin) = ardia_bin {
                 let t_view = Instant::now();
                 let res = if ardia_bg_tab {
@@ -2412,7 +2443,24 @@ impl VoiceManager {
                 } else {
                     ardia_here(bin).await
                 };
-                res.map(|tab| (tab, t_view.elapsed().as_millis() as u64))
+                res.and_then(|tab| {
+                    if !ardia_bg_tab {
+                        if tab.refs.is_empty() {
+                            return None;
+                        }
+                        let title_matches = initial_title.is_empty()
+                            || tab.title.is_empty()
+                            || titles_overlap(&initial_title, &tab.title);
+                        let goal_matches = has_goal_match_in_ardia_refs(&tab.refs, goal);
+                        if !title_matches && !goal_matches {
+                            return None;
+                        }
+                        if extract_single_click_target(goal).is_some() && !goal_matches {
+                            return None;
+                        }
+                    }
+                    Some((tab, t_view.elapsed().as_millis() as u64))
+                })
             } else {
                 None
             };
@@ -6407,6 +6455,72 @@ mod tests {
             desktop_allowed: true,
         });
         assert!(t2.tier2 && !t2.tier1);
+    }
+
+    #[test]
+    fn discord_200_element_sidebar_click_and_ardia_mismatch_guard() {
+        // 1. Wrong-tab / canvas Ardia window title check (PokeRogue vs Discord)
+        assert!(!titles_overlap(
+            "Discord | #logs | Dwarves Network",
+            "PokéRogue"
+        ));
+        assert!(titles_overlap(
+            "Discord | #logs | Dwarves Network",
+            "• Discord | #logs | Dwarves Network"
+        ));
+
+        // 2. Spatial tail stripping ("on the sidebar", "channel")
+        assert_eq!(
+            extract_single_click_target("Click on project talk on the sidebar").as_deref(),
+            Some("project talk")
+        );
+        assert_eq!(
+            extract_single_click_target("Click on project-talk").as_deref(),
+            Some("project-talk")
+        );
+
+        // 3. 200-row cua-driver Discord AX tree where "🎯 • project-talk" is at row 142
+        //    (way past the old 44-row cutoff!) with role AXStaticText.
+        let mut ax_lines = String::new();
+        for i in 1..=200 {
+            if i == 142 {
+                ax_lines.push_str(&format!("- [{i}] AXStaticText \"🎯 • project-talk\"\n"));
+            } else {
+                ax_lines.push_str(&format!("- [{i}] AXButton \"Channel {i}\"\n"));
+            }
+        }
+        let goal = "Click on project talk on the sidebar";
+        let cands = build_action_criteria(&ax_lines, goal, 640, 400, false);
+        let target = extract_single_click_target(goal).unwrap();
+        let hit = find_exact_click_candidate(&cands, &target);
+        assert!(
+            hit.as_ref().is_some_and(|(k, _, _)| k == "click_r142"),
+            "expected Tier-0.5 exact click on row 142, got {hit:?}"
+        );
+
+        // 4. 200-ref Ardia DOM where treeitem "🎯 • project-talk" is at e184
+        //    (past lexicographic BTreeMap 44-cap).
+        let mut refs = serde_json::Map::new();
+        for i in 1..=200 {
+            if i == 184 {
+                refs.insert(
+                    format!("e{i}"),
+                    json!({"role": "treeitem", "name": "🎯 • project-talk"}),
+                );
+            } else {
+                refs.insert(
+                    format!("e{i}"),
+                    json!({"role": "button", "name": format!("Item {i}")}),
+                );
+            }
+        }
+        assert!(has_goal_match_in_ardia_refs(&refs, "Click on project talk"));
+        let ardia_cands = build_ardia_candidates(&refs, "Click on project talk", false);
+        let ardia_hit = find_exact_click_candidate(&ardia_cands, "project talk");
+        assert!(
+            ardia_hit.as_ref().is_some_and(|(k, _, _)| k == "click_e184"),
+            "expected Tier-0.5 exact click on e184, got {ardia_hit:?}"
+        );
     }
 
     #[test]
