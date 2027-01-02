@@ -351,6 +351,9 @@ fn canonical_program(program: &str) -> &str {
         "/usr/bin/uniq" => "uniq",
         "/usr/bin/find" => "find",
         "/usr/bin/diff" => "diff",
+        "/usr/bin/du" => "du",
+        "/bin/df" => "df",
+        "/usr/bin/strings" => "strings",
         "/usr/bin/shasum" => "shasum",
         "/usr/bin/xargs" => "xargs",
         "/usr/bin/true" => "true",
@@ -442,7 +445,7 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
                 || std::env::var("HOME").as_deref() != Ok(home)
                 || !rest
                     .first()
-                    .is_some_and(|p| matches!(p.as_str(), "hc" | "reflex"))
+                    .is_some_and(|p| matches!(p.as_str(), "hc" | "reflex" | "ovnfs"))
             {
                 return false;
             }
@@ -708,6 +711,58 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
             .iter()
             .skip_while(|x| flags(x, "alh1dtSr"))
             .all(|x| workspace_path(x, cwd)),
+        "du" if first => {
+            let mut rest = args;
+            while let Some((arg, tail)) = rest.split_first() {
+                if flags(arg, "shckmdxa") {
+                    rest = tail;
+                } else if arg == "-d" {
+                    let [depth, next @ ..] = tail else {
+                        return false;
+                    };
+                    if depth.parse::<u32>().is_err() {
+                        return false;
+                    }
+                    rest = next;
+                } else {
+                    break;
+                }
+            }
+            rest.iter().all(|x| workspace_path(x, cwd))
+        }
+        "df" if first => args
+            .iter()
+            .skip_while(|x| flags(x, "hkmgiP"))
+            .all(|x| x == "/" || workspace_path(x, cwd)),
+        "strings" if first => {
+            let mut rest = args;
+            while let Some((arg, tail)) = rest.split_first() {
+                if flags(arg, "a") {
+                    rest = tail;
+                } else if arg == "-n" {
+                    let [n, next @ ..] = tail else {
+                        return false;
+                    };
+                    if n.parse::<u32>().is_err() {
+                        return false;
+                    }
+                    rest = next;
+                } else {
+                    break;
+                }
+            }
+            !rest.is_empty() && paths(rest)
+        }
+        "ovnfs" if first => match args {
+            [sub, rest @ ..]
+                if matches!(sub.as_str(), "ls" | "list" | "status" | "diff" | "info") =>
+            {
+                rest.iter().all(|x| {
+                    matches!(x.as_str(), "--json" | "--stat" | "--name-only") || path(x)
+                })
+            }
+            _ => false,
+        },
         "head" | "tail" => {
             let rest = match args {
                 [n, rest @ ..]
@@ -723,7 +778,7 @@ fn stage(words: &[String], pos: Position, cwd: &str) -> bool {
         }
         "sort" | "wc" | "cat" | "uniq" => {
             let allowed = match program {
-                "sort" => "nru",
+                "sort" => "nruh",
                 "wc" => "clmw",
                 "cat" => "nb",
                 _ => "cdu",
@@ -762,6 +817,7 @@ mod tests {
             "reflex profile ls",
             "reflex machine ls",
             "reflex run --help",
+            "ovnfs ls",
         ] {
             assert!(local_read(&format!("HOME={home} {cmd}"), ""), "{cmd}");
             assert!(!local_read(&format!("HOME=/other {cmd}"), ""), "{cmd}");
@@ -770,6 +826,11 @@ mod tests {
                 "{cmd}"
             );
         }
+        assert!(!local_read("ovnfs drop s126", ""));
+        assert!(!local_read("ovnfs diff /etc/passwd", ""));
+        assert!(!local_read("du -sh . | sort -hr > out.txt", ""));
+        assert!(!local_read("du -sh /etc", ""));
+        assert!(!local_read("strings /etc/passwd", ""));
         for cmd in [
             "hc read remote/t42",
             "hc send t42 x",
@@ -857,6 +918,11 @@ mod tests {
             "reflex feed --peek 2>&1 || true",
             "grep 'x' src/a || true",
             "ls src && echo ok",
+            "du -sh . | sort -hr | head -n 15",
+            "df -h /",
+            "strings build/Reflex.app | grep -E Foo",
+            "ovnfs ls",
+            "ovnfs status my-lane --json",
         ] {
             assert!(local_read(cmd, ""), "{cmd}");
             for suffix in [

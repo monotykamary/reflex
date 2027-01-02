@@ -749,10 +749,10 @@ private struct VoiceOverlayView: View {
         }
         switch headerMode {
         case .typing: return 436
-        case .acting: return (engine.isListening || engine.isLiveCallActive) ? 324 : 292
+        case .acting: return (engine.isListening || engine.isLiveCallActive) ? 304 : 288
         case .waiting: return 288
         case .listening: return 284
-        case .thinking: return (engine.isListening || engine.isLiveCallActive) ? 304 : 256
+        case .thinking: return (engine.isListening || engine.isLiveCallActive) ? 272 : 256
         case .muted: return 266
         case .idle: return 268
         }
@@ -924,39 +924,25 @@ private struct VoiceOverlayView: View {
 
                 case .thinking:
                     Button(action: onOpenTyping) {
-                        HStack(spacing: 10) {
-                            Text("Thinking")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            if engine.isListening || engine.isLiveCallActive {
-                                CompactInlineWaveform(levels: engine.barLevels, color: waveColor)
-                                    .padding(.trailing, 2)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                        Text("Thinking")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .transition(.opacity)
 
                 case .acting:
                     Button(action: onOpenTyping) {
-                        HStack(spacing: 10) {
-                            Text(liveActionLabel ?? "Working")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer(minLength: 8)
-                            if engine.isListening || engine.isLiveCallActive {
-                                CompactInlineWaveform(levels: engine.barLevels, color: waveColor)
-                                    .padding(.trailing, 2)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                        Text(liveActionLabel ?? "Working")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .transition(.opacity)
@@ -2168,31 +2154,6 @@ private struct SleepyEyeArc: Shape {
             control: CGPoint(x: rect.midX, y: rect.maxY)
         )
         return p
-    }
-}
-
-// MARK: - Compact 5-Bar Inline Waveform (Thinking/Acting + Listening Header)
-
-private struct CompactInlineWaveform: View {
-    let levels: [Double]
-    let color: Color
-
-    private static let envelope: [Double] = [0.55, 0.85, 1.0, 0.85, 0.55]
-
-    var body: some View {
-        HStack(spacing: 2.5) {
-            ForEach(0..<5, id: \.self) { i in
-                let srcIdx = min(levels.count - 1, (i * levels.count) / 5)
-                let raw = levels[srcIdx]
-                let shaped = max(0.20, min(1.0, (0.24 + raw * 1.1) * Self.envelope[i]))
-                let height = max(3.5, shaped * 14.0)
-                Capsule()
-                    .fill(color.opacity(0.88))
-                    .frame(width: 2.5, height: height)
-                    .animation(.easeOut(duration: 0.08), value: height)
-            }
-        }
-        .frame(width: 24, height: 16)
     }
 }
 
