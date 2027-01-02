@@ -241,6 +241,70 @@ final class WorkingArcView: NSView {
     }
 }
 
+/// Renders single-line title + pill rows without wrapping or mid-letter ellipsis:
+/// when the unwrapped content overflows its available width, the trailing edge
+/// smoothly blurs and fades out (matching the web `.agent-line.fade-right` mask).
+struct OverflowFadeStrip<Content: View>: View {
+    var fadeWidth: CGFloat = 26
+    @ViewBuilder var content: () -> Content
+    @State private var containerWidth: CGFloat = 0
+    @State private var contentWidth: CGFloat = 0
+
+    private var overflows: Bool {
+        containerWidth > 1 && contentWidth > containerWidth + 1
+    }
+
+    var body: some View {
+        let base = content()
+            .fixedSize(horizontal: true, vertical: false)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
+
+        ZStack(alignment: .leading) {
+            if overflows {
+                let stop = max(0, (containerWidth - fadeWidth) / max(containerWidth, 1))
+                let mid = max(stop, (containerWidth - fadeWidth * 0.35) / max(containerWidth, 1))
+                base
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0),
+                                .init(color: .black, location: stop),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                content()
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .clipped()
+                    .blur(radius: 2.2)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .clear, location: stop),
+                                .init(color: .black.opacity(0.65), location: mid),
+                                .init(color: .clear, location: 1),
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .allowsHitTesting(false)
+            } else {
+                base
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
+    }
+}
+
 /// The name of another Mac, beside an agent or item that lives on it.
 struct MachineChip: View {
     var machine: String
@@ -1504,15 +1568,20 @@ private struct StartingRow: View {
             AgentGlyph(status: "working", size: 9, machine: session.machine).frame(width: 12)
             HarnessLogo(harness: session.kind, size: 16, tile: false)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 5) {
-                    Text(session.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
-                    ProfileChip(kind: session.kind, profile: session.profile)
-                    MachineChip(machine: session.machine)
+                OverflowFadeStrip {
+                    HStack(spacing: 5) {
+                        Text(session.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
+                        ProfileChip(kind: session.kind, profile: session.profile)
+                        MachineChip(machine: session.machine)
+                    }
                 }
-                Text(session.subtitle).font(.system(size: 10.5)).foregroundStyle(Tone.working).lineLimit(1)
+                OverflowFadeStrip {
+                    Text(session.subtitle).font(.system(size: 10.5)).foregroundStyle(Tone.working).lineLimit(1)
+                }
             }
-            Spacer(minLength: 4)
-            ProgressView().controlSize(.mini)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(-1)
+            ProgressView().controlSize(.mini).fixedSize()
         }
         .padding(.horizontal, 8).padding(.vertical, 3)
         .help("\(session.kind) in \(Place.short(session.cwd)) — \(session.stage)")
@@ -1532,11 +1601,16 @@ private struct BackgroundRow: View {
                 .font(.system(size: 9.5)).foregroundStyle(session.state == .running ? Tone.working : Ink.dim).frame(width: 12)
             HarnessLogo(harness: session.agent, size: 16, tile: false)
             VStack(alignment: .leading, spacing: 0) {
-                Text(session.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
-                Text("\(session.agent) · \(session.folder) · " + (session.state == .running ? "running" : "stopped") + " · \(session.ago)")
-                    .font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
+                OverflowFadeStrip {
+                    Text(session.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
+                }
+                OverflowFadeStrip {
+                    Text("\(session.agent) · \(session.folder) · " + (session.state == .running ? "running" : "stopped") + " · \(session.ago)")
+                        .font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
+                }
             }
-            Spacer(minLength: 4)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(-1)
             if busy { ProgressView().controlSize(.mini) }
             if hover && session.agent == "claude" {
                 CloseSessionButton(pane: "", size: 20, tint: Ink.dim, word: "Remove",
@@ -1584,14 +1658,19 @@ private struct StoppedRow: View {
             AgentGlyph(status: "stopped", size: 9, machine: stopped.machine).frame(width: 12)
             HarnessLogo(harness: stopped.kind, size: 16, tile: false, templateColor: Ink.dim).opacity(0.65)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 5) {
-                    Text(stopped.title_).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.dim).lineLimit(1)
-                    ProfileChip(kind: stopped.kind, profile: stopped.profile)
-                    MachineChip(machine: stopped.machine)
+                OverflowFadeStrip {
+                    HStack(spacing: 5) {
+                        Text(stopped.title_).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.dim).lineLimit(1)
+                        ProfileChip(kind: stopped.kind, profile: stopped.profile)
+                        MachineChip(machine: stopped.machine)
+                    }
                 }
-                Text(StoppedRow.subtitle(stopped, failed: failed)).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
+                OverflowFadeStrip {
+                    Text(StoppedRow.subtitle(stopped, failed: failed)).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
+                }
             }
-            Spacer(minLength: 4)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(-1)
             if busy { ProgressView().controlSize(.mini) }
             if hover && !busy {
                 CloseSessionButton(pane: stopped.pane, size: 20, tint: Ink.dim, word: "Dismiss",
@@ -1695,32 +1774,40 @@ private struct AgentRow: View {
             AgentGlyph(status: agent.status, size: 9, pulse: pulse, machine: agent.machine).frame(width: 12)
             HarnessLogo(harness: agent.kind, size: 16, tile: false)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 5) {
-                    Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
-                    if isVoiceCompanion {
-                        HStack(spacing: 3) {
-                            Image(systemName: "waveform")
-                                .font(.system(size: 8.5, weight: .semibold))
-                            Text("Companion")
-                                .font(.system(size: 9.5, weight: .semibold))
+                OverflowFadeStrip {
+                    HStack(spacing: 5) {
+                        Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
+                        if isVoiceCompanion {
+                            HStack(spacing: 3) {
+                                Image(systemName: "waveform")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                Text("Companion")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            .fixedSize()
                         }
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 1.5)
-                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        ProfileChip(kind: agent.kind, profile: agent.profile)
+                        MachineChip(machine: agent.machine)
                     }
-                    ProfileChip(kind: agent.kind, profile: agent.profile)
-                    MachineChip(machine: agent.machine)
                 }
-                Text(subtitle).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
+                OverflowFadeStrip {
+                    Text(subtitle).font(.system(size: 10.5)).foregroundStyle(Ink.dim).lineLimit(1)
+                }
             }
-            Spacer(minLength: 4)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(-1)
             HStack(spacing: 0) {
                 action("terminal", "Open terminal", open)
                 action("sparkle", "Message this agent", ask)
                 OpenInAction(agent: agent)
                 CloseSessionButton(pane: agent.pane)
             }
+            .fixedSize()
             .opacity(hover ? 1 : 0.45)
         }
         .padding(.horizontal, 8).padding(.vertical, isVoiceCompanion ? 4 : 3)
