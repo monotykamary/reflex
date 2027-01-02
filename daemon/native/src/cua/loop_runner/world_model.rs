@@ -47,8 +47,7 @@ pub(super) fn humanize_live_action(label: &str, app: &str) -> String {
 }
 
 pub(super) fn find_goal_app_mention(goal: &str) -> Option<String> {
-    let low = goal.to_ascii_lowercase();
-    find_installed_app_in_text(&low)
+    find_explicit_app_target(goal)
 }
 
 pub(super) fn parse_visible_apps(text: &str) -> Vec<(u64, String, String)> {

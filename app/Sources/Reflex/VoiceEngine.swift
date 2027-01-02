@@ -248,8 +248,10 @@ final class VoiceEngine: ObservableObject {
     private var lastPartialSent = ""
     private var lastPartialSentAt = Date.distantPast
     private var lastAmbientTriggerAt = Date.distantPast
+    private var lastLevelPushAt = Date.distantPast
     private var activeDeviceID: AudioDeviceID?
     private var resumeListeningAfterUnmute = false
+    private var micOpenedByHotkey = false
     var effectiveCompanionSpec: String {
         let dedicated = settings.companionHarness.trimmingCharacters(in: .whitespacesAndNewlines)
         if !dedicated.isEmpty { return dedicated }
@@ -306,20 +308,23 @@ final class VoiceEngine: ObservableObject {
               let payload = try? JSONDecoder().decode(VoiceStatusPayload.self, from: data)
         else { return }
 
-        if let s = payload.settings { settings = s }
-        if let p = payload.phase { daemonPhase = p }
-        activeGoal = payload.activeGoal
-        activeAction = payload.activeAction
-        hudStatusLine = payload.hudStatusLine
-        backgroundPreview = payload.backgroundPreview
+        // Diff-guard every @Published assignment so unchanged 350ms status polls
+        // never re-trigger SwiftUI markdown layout or NSPanel frame recalculation.
+        if let s = payload.settings, s != settings { settings = s }
+        if let p = payload.phase, p != daemonPhase { daemonPhase = p }
+        if activeGoal != payload.activeGoal { activeGoal = payload.activeGoal }
+        if activeAction != payload.activeAction { activeAction = payload.activeAction }
+        if hudStatusLine != payload.hudStatusLine { hudStatusLine = payload.hudStatusLine }
+        if backgroundPreview != payload.backgroundPreview { backgroundPreview = payload.backgroundPreview }
 
         let hadCompanion = companionPane != nil
-        let nextPane = payload.companionPane?.trimmingCharacters(in: .whitespacesAndNewlines)
-        companionPane = (nextPane?.isEmpty == false) ? nextPane : nil
-        if let h = payload.companionHarness, !h.isEmpty {
+        let nextPaneRaw = payload.companionPane?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextPane = (nextPaneRaw?.isEmpty == false) ? nextPaneRaw : nil
+        if companionPane != nextPane { companionPane = nextPane }
+        if let h = payload.companionHarness, !h.isEmpty, companionHarness != h {
             companionHarness = h
         }
-        if let m = payload.companionModel {
+        if let m = payload.companionModel, companionModel != m {
             companionModel = m
         }
         if companionPane != nil {
@@ -348,22 +353,28 @@ final class VoiceEngine: ObservableObject {
         }
 
         if let reply = payload.agentReply {
-            agentReply = reply
+            if agentReply != reply { agentReply = reply }
         } else if agentReply?.streaming == false {
             agentReply = nil
         }
 
-        hudCard = payload.hudCard
-        hudPrompt = payload.hudPrompt
+        if hudCard != payload.hudCard { hudCard = payload.hudCard }
+        if hudPrompt != payload.hudPrompt { hudPrompt = payload.hudPrompt }
 
         let nextPassthrough = payload.micPassthroughActive ?? false
         let passthroughChanged = nextPassthrough != micPassthroughActive
-        micPassthroughActive = nextPassthrough
-        decisionProvider = payload.decisionProvider ?? Settings.shared.jevProvider
-        hasDecisionKey = payload.hasDecisionKey ?? Settings.hasJevKey(for: decisionProvider)
-        liveCallProvider = payload.liveCallProvider
-        liveCallAvailable = payload.liveCallAvailable ?? false
-        if let ev = payload.events { events = ev.reversed() }
+        if micPassthroughActive != nextPassthrough { micPassthroughActive = nextPassthrough }
+        let nextProvider = payload.decisionProvider ?? Settings.shared.jevProvider
+        if decisionProvider != nextProvider { decisionProvider = nextProvider }
+        let nextHasKey = payload.hasDecisionKey ?? Settings.hasJevKey(for: decisionProvider)
+        if hasDecisionKey != nextHasKey { hasDecisionKey = nextHasKey }
+        if liveCallProvider != payload.liveCallProvider { liveCallProvider = payload.liveCallProvider }
+        let nextLiveAvail = payload.liveCallAvailable ?? false
+        if liveCallAvailable != nextLiveAvail { liveCallAvailable = nextLiveAvail }
+        if let ev = payload.events {
+            let rev = Array(ev.reversed())
+            if events != rev { events = rev }
+        }
 
         // Automatically switch input device to Reflex Microphone when phone mic
         // passthrough goes live ONLY if the user already turned the mic on — never
@@ -575,8 +586,9 @@ final class VoiceEngine: ObservableObject {
         }
     }
 
-    func startListening() {
+    func startListening(fromHotkey: Bool = false) {
         guard !isListening else { return }
+        micOpenedByHotkey = fromHotkey
         triggerAmbientCapture()
         isMuted = false
         statusError = nil
@@ -612,6 +624,7 @@ final class VoiceEngine: ObservableObject {
         }
         audioEngine = nil
         isListening = false
+        micOpenedByHotkey = false
         liveTranscript = ""
         barLevels = Array(repeating: 0.08, count: 12)
     }
@@ -760,9 +773,31 @@ final class VoiceEngine: ObservableObject {
             commitUtterance(trimmed)
             return
         }
-        // Adaptive silence commit (faster for short crisp commands like "stop" / "scroll down").
-        let words = trimmed.split(whereSeparator: \.isWhitespace).count
-        let delayMs: UInt64 = words <= 3 ? 480 : 780
+        // Natural phrase-aware silence commit so pauses/breaths mid-sentence
+        // don't cut off speech, while crisp stop/confirm words stay snappy.
+        let lowerWords = trimmed
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .map { $0.trimmingCharacters(in: CharacterSet.punctuationCharacters) }
+        let lastWord = lowerWords.last ?? ""
+        let instantCommands: Set<String> = [
+            "stop", "cancel", "abort", "undo", "copy", "paste",
+            "yes", "confirm", "no", "ok", "okay", "refresh", "reload",
+        ]
+        let trailingConnectors: Set<String> = [
+            "the", "a", "an", "to", "in", "on", "of", "for", "with", "about",
+            "from", "into", "and", "or", "but", "my", "this", "that", "these",
+            "those", "latest", "open", "click", "press", "type", "search",
+            "uh", "uhh", "um", "umm", "er", "erm", "like", "then",
+        ]
+        let delayMs: UInt64
+        if lowerWords.count <= 2 && instantCommands.contains(lastWord) {
+            delayMs = 650
+        } else if trailingConnectors.contains(lastWord) {
+            delayMs = 1850
+        } else {
+            delayMs = 1350
+        }
         silenceCommitTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(delayMs))
             guard !Task.isCancelled else { return }
@@ -1113,10 +1148,18 @@ final class VoiceEngine: ObservableObject {
     }
 
     private func commitUtterance(_ text: String) {
+        let wasHotkey = micOpenedByHotkey
         liveTranscript = ""
         lastPartialSent = ""
-        restartRecognitionWindow()
-        submitCommand(text, addressed: false, ptt: false)
+        if wasHotkey {
+            // One-shot hotkey session: close the mic cleanly as soon as the user finishes
+            // speaking so room noise cannot trigger phantom follow-ups while Reflex answers.
+            stopListening()
+        } else {
+            restartRecognitionWindow()
+        }
+        // The user manually opened the mic (hotkey or mic button), so treat as addressed.
+        submitCommand(text, addressed: true, ptt: true)
     }
 
     /// Dry-run test for the Settings › Voice & Control interactive tester.
@@ -1532,6 +1575,10 @@ final class VoiceEngine: ObservableObject {
     }
 
     private func pushLevel(_ rms: Double) {
+        guard isListening || isLiveCallActive else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastLevelPushAt) >= 0.055 else { return }
+        lastLevelPushAt = now
         let clamped = min(1.0, max(0.06, rms * 6.5))
         var next = barLevels
         if next.count == 12 {

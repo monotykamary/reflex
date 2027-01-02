@@ -445,7 +445,12 @@ enum FullScreen {
 
     /// The screen of the frontmost app's focused window, when it's full screen.
     nonisolated private static func frontmost(_ screens: [CGRect], me: pid_t) -> CGRect? {
-        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != me else { return nil }
+        guard AXIsProcessTrusted(),
+              let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != me,
+              app.activationPolicy == .regular,
+              !ignoredFullScreenBundles.contains(app.bundleIdentifier ?? "")
+        else { return nil }
         let ax = AXUIElementCreateApplication(app.processIdentifier)
         // (An app that's hung mustn't hold this up.)
         AXUIElementSetMessagingTimeout(ax, 0.2)
@@ -466,23 +471,57 @@ enum FullScreen {
         return screens.first { $0.contains(point) } ?? screens.first
     }
 
+    private static let ignoredFullScreenBundles: Set<String> = [
+        "com.trycua.driver",
+        "com.apple.PIPAgent",
+        "com.apple.WindowManager",
+        "com.apple.dock",
+        "com.apple.systemuiserver",
+        "com.apple.controlcenter",
+        "com.apple.screencaptureui",
+    ]
+
+    private static let ignoredFullScreenOwners: Set<String> = [
+        "cua-driver",
+        "reflex-viewer",
+        "reflexd",
+        "PIPAgent",
+        "PIP",
+        "WindowManager",
+        "Dock",
+        "SystemUIServer",
+        "ControlCenter",
+        "NotificationCenter",
+        "CoreServicesUIAgent",
+        "Screenshot",
+        "screencaptureui",
+        "UniversalControl",
+        "OSDUIHelper",
+    ]
+
     nonisolated private static func bounds(_ screens: [CGRect], me: pid_t) -> [CGRect] {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
         let primary = screens.first?.height ?? 0
-        let candidates: [(CGRect, pid_t)] = list.compactMap { w in
-            guard (w[kCGWindowLayer as String] as? Int) == 0, let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
+        let candidates: [(CGRect, pid_t, String)] = list.compactMap { w in
+            guard (w[kCGWindowLayer as String] as? Int) == 0,
+                  let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
                   (w[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
-            return (CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0), pid)
+            let owner = (w[kCGWindowOwnerName as String] as? String) ?? ""
+            return (CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0), pid, owner)
         }
         return screens.filter { s in
             // (CoreGraphics measures from the top of the primary screen.)
             let f = CGRect(x: s.minX, y: primary - s.maxY, width: s.width, height: s.height)
-            return candidates.contains { rect, pid in
+            return candidates.contains { rect, pid, owner in
                 guard rect.insetBy(dx: -1, dy: -1).contains(f) else { return false }
-                // Cua Driver leaves a transparent, normal-layer window over the
-                // desktop with CGWindowAlpha == 1. Only skip its bounds match.
-                return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier != "com.trycua.driver"
+                if ignoredFullScreenOwners.contains(owner) { return false }
+                // Only real user-facing foreground apps (.regular) can legitimately
+                // cover a screen as a borderless fullscreen app/game — never helper
+                // daemons, embedded cua-driver, PIPAgent, or WindowManager overlays!
+                guard let app = NSRunningApplication(processIdentifier: pid),
+                      app.activationPolicy == .regular else { return false }
+                return !ignoredFullScreenBundles.contains(app.bundleIdentifier ?? "")
             }
         }
     }

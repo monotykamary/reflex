@@ -482,20 +482,139 @@ fn resolve_installed_app_exact(target: &str) -> Option<String> {
         .map(|(_, display)| display)
 }
 
-fn find_installed_app_in_text(text_low: &str) -> Option<String> {
-    for (key, display) in discover_installed_apps() {
-        if key.len() < 3 {
+/// System/built-in apps whose names are also common English nouns in ordinary
+/// webpage requests ("open the latest news on...", "check my notes on...",
+/// "open the preview link"). Never launch or switch to these unless explicitly
+/// invoked as an app target ("open News", "open the News app", "in Notes").
+const COMMON_NOUN_APPS: &[&str] = &[
+    "news",
+    "mail",
+    "notes",
+    "messages",
+    "maps",
+    "music",
+    "photos",
+    "books",
+    "weather",
+    "home",
+    "clock",
+    "calendar",
+    "preview",
+    "tips",
+    "stocks",
+    "journal",
+    "dictionary",
+    "translate",
+    "shortcuts",
+    "contacts",
+    "podcasts",
+    "tv",
+    "chess",
+    "reminders",
+    "passwords",
+    "freeform",
+    "voice memos",
+    "finder",
+];
+
+fn is_common_noun_app(name: &str) -> bool {
+    let low = name.trim().to_ascii_lowercase();
+    COMMON_NOUN_APPS.iter().any(|&n| n == low)
+}
+
+/// Extract an app ONLY when the phrase explicitly addresses an app target:
+///   1. Directly after an open/switch verb ("open Calculator and...", "switch to Linear ...")
+///      — NOT when adjectives/articles intervene ("open the latest news on openai skydive")!
+///   2. Explicit "<App> app" ("open the news app and refresh")
+///   3. Explicit app context suffix/clause ("in Ardia", "in Calculator", "on Slack")
+fn find_explicit_app_target(raw: &str) -> Option<String> {
+    let low = raw.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return None;
+    }
+    let apps = discover_installed_apps();
+
+    // 1. Explicit "<app> app" anywhere (e.g. "open the news app", "switch to the notes app")
+    for (key, display) in &apps {
+        if key.len() < 2 {
             continue;
         }
-        if let Some(pos) = text_low.find(&key) {
-            let before_ok = pos == 0
-                || !text_low.as_bytes()[pos - 1].is_ascii_alphanumeric();
-            let after_idx = pos + key.len();
-            let after_ok = after_idx == text_low.len()
-                || !text_low.as_bytes()[after_idx].is_ascii_alphanumeric();
+        let needle = format!("{key} app");
+        if let Some(pos) = low.find(&needle) {
+            let before_ok = pos == 0 || !low.as_bytes()[pos - 1].is_ascii_alphanumeric();
+            let end = pos + needle.len();
+            let after_ok = end == low.len() || !low.as_bytes()[end].is_ascii_alphanumeric();
             if before_ok && after_ok {
-                return Some(display);
+                return Some(display.clone());
             }
+        }
+    }
+
+    // 2. Immediately following an open/launch/switch verb (zero intervening adjectives!)
+    for prefix in OPEN_PREFIXES {
+        if let Some(rest) = low.strip_prefix(prefix) {
+            let rest = rest.trim_start();
+            for (key, display) in &apps {
+                if key.len() < 2 {
+                    continue;
+                }
+                if let Some(after) = rest.strip_prefix(key.as_str()) {
+                    let boundary_ok = after.is_empty()
+                        || !after.as_bytes()[0].is_ascii_alphanumeric();
+                    if !boundary_ok {
+                        continue;
+                    }
+                    // For common-noun apps ("open news about X", "open weather for Tokyo"),
+                    // reject if followed by a content preposition rather than an app action.
+                    if is_common_noun_app(key) {
+                        let a_trim = after.trim_start();
+                        if a_trim.starts_with("on ")
+                            || a_trim.starts_with("about ")
+                            || a_trim.starts_with("for ")
+                            || a_trim.starts_with("from ")
+                            || a_trim.starts_with("of ")
+                        {
+                            continue;
+                        }
+                    }
+                    return Some(display.clone());
+                }
+            }
+        }
+    }
+
+    // 3. Explicit app scope preposition ("in Ardia", "in Calculator", "inside Notes")
+    for prep in [" in ", " inside ", " within "] {
+        let mut search = 0usize;
+        while let Some(rel) = low[search..].find(prep) {
+            let start = search + rel + prep.len();
+            let rest = low[start..].trim_start();
+            for (key, display) in &apps {
+                if key.len() < 3 {
+                    continue;
+                }
+                if let Some(after) = rest.strip_prefix(key.as_str()) {
+                    let boundary_ok = after.is_empty()
+                        || !after.as_bytes()[0].is_ascii_alphanumeric();
+                    if boundary_ok {
+                        // Common-noun apps after "in " must end the phrase or be followed by punctuation/conjunction
+                        // (e.g. "click Save in Notes", NOT "in news articles").
+                        if is_common_noun_app(key) {
+                            let a_trim = after.trim_start();
+                            if !a_trim.is_empty()
+                                && !a_trim.starts_with("and ")
+                                && !a_trim.starts_with("then ")
+                                && !a_trim.starts_with('.')
+                                && !a_trim.starts_with(',')
+                            {
+                                continue;
+                            }
+                        }
+                        return Some(display.clone());
+                    }
+                }
+            }
+            search = start;
         }
     }
     None
@@ -771,7 +890,8 @@ pub fn parse_tier0(raw: &str) -> Option<Tier0Action> {
 
 /// Benson-style EarlyOpen: extract a known or dynamically discovered installed app
 /// or site mentioned in a partial transcript ONLY once another word has started
-/// after it, avoiding premature fires on multi-word names like "google" -> "google chrome".
+/// after it AND the app is explicitly targeted (never firing on common-noun phrases
+/// like "open the latest news on openai skydive"!).
 pub fn extract_early_mention(partial: &str) -> Option<(String, Tier0Action)> {
     let words: Vec<&str> = partial.split_whitespace().collect();
     if words.len() < 3 {
@@ -779,8 +899,8 @@ pub fn extract_early_mention(partial: &str) -> Option<(String, Tier0Action)> {
     }
     // Exclude the trailing word because the user may still be finishing a multi-word name.
     let settled = &words[..words.len() - 1];
-    let joined = settled.join(" ").to_ascii_lowercase();
-    if let Some(app) = find_installed_app_in_text(&joined) {
+    let joined = settled.join(" ");
+    if let Some(app) = find_explicit_app_target(&joined) {
         return Some((app.clone(), Tier0Action::OpenApp(app)));
     }
     for (site, url) in KNOWN_SITES {
@@ -5996,5 +6116,22 @@ mod tests {
             Some(Tier0Action::OpenApp("Calculator".into()))
         );
         assert_eq!(strip_wake_prefix("um hey reflex, uh open Notes", "reflex"), (true, "open Notes".into()));
+
+        // Common-noun content phrases must NEVER falsely launch Apple News / Weather / Notes!
+        assert!(extract_early_mention("open the latest news on openai skydive").is_none());
+        assert!(find_goal_app_mention("open the latest news on openai skydive").is_none());
+        assert!(extract_early_mention("open the weather forecast for tomorrow").is_none());
+        assert_eq!(
+            extract_early_mention("open Calculator and compute").map(|(n, _)| n),
+            Some("Calculator".into())
+        );
+        assert_eq!(
+            find_goal_app_mention("click Save Draft in Ardia"),
+            Some("Ardia".into())
+        );
+        assert_eq!(
+            find_goal_app_mention("open the News app and refresh"),
+            Some("News".into())
+        );
     }
 }

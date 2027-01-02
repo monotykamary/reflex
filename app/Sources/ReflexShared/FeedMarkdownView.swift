@@ -481,6 +481,18 @@ public enum FeedMarkdown {
         }
     }
 
+    private final class InlineBox {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private static let inlineCache: NSCache<NSString, InlineBox> = {
+        let c = NSCache<NSString, InlineBox>()
+        c.countLimit = 384
+        c.totalCostLimit = 2 * 1024 * 1024
+        return c
+    }()
+
     public static func inline(
         _ text: String,
         fontSize: CGFloat = bodyFontSize,
@@ -488,6 +500,13 @@ public enum FeedMarkdown {
         baseColor: Color? = nil,
         onDark: Bool = false
     ) -> AttributedString {
+        let canCache = baseColor == nil && text.utf8.count <= 4096
+        let cacheKey: NSString? = canCache
+            ? "\(Int((fontSize * 10).rounded()))|\(baseBold ? 1 : 0)|\(onDark ? 1 : 0)|\(text)" as NSString
+            : nil
+        if let key = cacheKey, let hit = inlineCache.object(forKey: key) {
+            return hit.value
+        }
         let style = InlineStyle(
             fontSize: fontSize,
             bold: baseBold,
@@ -496,7 +515,11 @@ public enum FeedMarkdown {
             onDark: onDark,
             baseColor: baseColor
         )
-        return renderInline(Array(text), style: style)
+        let rendered = renderInline(Array(text), style: style)
+        if let key = cacheKey {
+            inlineCache.setObject(InlineBox(rendered), forKey: key, cost: text.utf8.count)
+        }
+        return rendered
     }
 
     private static func renderInline(_ chars: [Character], style: InlineStyle) -> AttributedString {

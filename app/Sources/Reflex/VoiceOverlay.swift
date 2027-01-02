@@ -96,6 +96,8 @@ final class VoiceOverlayController {
     private var trackedModifierDown = false
     private var modifierTapDirty = false
     private let doubleTapWindow: TimeInterval = 0.35
+    private var lastFittedHeight: CGFloat = 0
+    private var lastFittedScreen: CGRect = .zero
 
     private init() {}
 
@@ -183,7 +185,7 @@ final class VoiceOverlayController {
         } else {
             engine.showFloatingHUD = true
             syncPanel()
-            engine.startListening()
+            engine.startListening(fromHotkey: true)
         }
     }
 
@@ -394,7 +396,12 @@ final class VoiceOverlayController {
         guard let p = panel else { return }
         let screen = NSScreen.main?.visibleFrame ?? Panels.screen
         let minSz = minimumSizeForState()
-        let h = min(480, max(minSz.height, state.measuredSize.height))
+        let h = min(480, max(minSz.height, state.measuredSize.height)).rounded()
+        if abs(h - lastFittedHeight) < 1 && screen == lastFittedScreen && p.isVisible {
+            return
+        }
+        lastFittedHeight = h
+        lastFittedScreen = screen
         let top = screen.maxY
         Panels.fit(p, to: NSSize(width: HUDLayout.panelWidth, height: h), top: top, midX: screen.midX)
     }
@@ -1059,6 +1066,7 @@ private struct VoiceOverlayView: View {
 
             ScrollView(.vertical, showsIndicators: true) {
                 FeedMarkdownView(text: card.text, fontSize: 13, onDark: scheme == .dark)
+                    .equatable()
                     .foregroundStyle(.primary.opacity(0.92))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1096,6 +1104,7 @@ private struct VoiceOverlayView: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         FeedMarkdownView(text: reply.text, fontSize: 13, onDark: scheme == .dark)
+                            .equatable()
                             .foregroundStyle(.primary.opacity(0.92))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1105,13 +1114,11 @@ private struct VoiceOverlayView: View {
                             .id("reply-bottom")
                     }
                 }
-                .frame(maxHeight: 220)
-                .fixedSize(horizontal: false, vertical: reply.text.count < 320)
-                .onChange(of: reply.text) { _, _ in
+                .frame(maxHeight: 240)
+                .fixedSize(horizontal: false, vertical: !reply.streaming && reply.text.count < 320)
+                .onChange(of: reply.text.count) { _, _ in
                     if reply.streaming {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            proxy.scrollTo("reply-bottom", anchor: .bottom)
-                        }
+                        proxy.scrollTo("reply-bottom", anchor: .bottom)
                     }
                 }
             }
@@ -1194,6 +1201,7 @@ private struct VoiceOverlayView: View {
             }
 
             FeedMarkdownView(text: prompt.body, fontSize: 12.5, onDark: scheme == .dark)
+                .equatable()
                 .foregroundStyle(.primary.opacity(0.86))
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -1324,6 +1332,7 @@ private struct VoiceOverlayView: View {
             if !response.message.isEmpty {
                 ScrollView(.vertical, showsIndicators: true) {
                     FeedMarkdownView(text: response.message, fontSize: 12.5, onDark: scheme == .dark)
+                        .equatable()
                         .foregroundStyle(.primary.opacity(0.86))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
