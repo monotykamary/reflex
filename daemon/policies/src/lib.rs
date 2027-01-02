@@ -885,6 +885,158 @@ export!(AgendaSteerPolicy, AgendaSteerPolicyInput, agenda_steer_policy,
     o => o.abort as u32 | ((o.scratch_and_resume as u32) << 1) | ((o.scratch_only as u32) << 2)
         | ((o.queue_after as u32) << 3) | ((o.course_correct as u32) << 4) | ((o.interrupt_and_pause as u32) << 5));
 
+// Kernel-proved Voice Addressee Gate Policy (Skydive Frontier):
+// ensures spoken stop words always abort, while ambient room chatter, screen
+// audio echoes, and praise/backchannels never spuriously route as commands.
+gdp_fun! {
+    pub fn AddresseeGatePolicy {
+        inputs {
+            enabled: Bool,
+            stop_word: Bool,
+            explicit_wake: Bool,
+            ptt_explicit: Bool,
+            direct_command: Bool,
+            ambient_chatter: Bool,
+            screen_echo: Bool,
+            praise_or_backchannel: Bool,
+            mid_task_running: Bool
+        }
+        returns {
+            abort: bool = enabled && stop_word,
+            allow_route: bool = enabled
+                && !stop_word
+                && (explicit_wake || ptt_explicit || direct_command || mid_task_running)
+                && (!ambient_chatter || explicit_wake)
+                && (!screen_echo || explicit_wake || direct_command)
+                && (!praise_or_backchannel || explicit_wake || direct_command),
+            ignore_silently: bool = !(enabled && stop_word)
+                && !(enabled
+                    && !stop_word
+                    && (explicit_wake || ptt_explicit || direct_command || mid_task_running)
+                    && (!ambient_chatter || explicit_wake)
+                    && (!screen_echo || explicit_wake || direct_command)
+                    && (!praise_or_backchannel || explicit_wake || direct_command))
+        }
+        law stop_always_aborts("an enabled stop word always aborts and is never silently ignored") {
+            (enabled && stop_word) => (out.abort && !out.ignore_silently)
+        }
+        law ambient_never_routes("ambient chatter without stop or explicit wake never routes") {
+            (ambient_chatter && !stop_word && !explicit_wake) => (!out.allow_route && out.ignore_silently)
+        }
+        law screen_echo_never_routes("screen audio echo without stop, wake, or direct command never routes") {
+            (screen_echo && !stop_word && !explicit_wake && !direct_command) => (!out.allow_route && out.ignore_silently)
+        }
+        law praise_never_routes("praise or backchannels without stop, wake, or direct command never routes") {
+            (praise_or_backchannel && !stop_word && !explicit_wake && !direct_command) => (!out.allow_route && out.ignore_silently)
+        }
+        law mutually_exclusive("abort, allow_route, and ignore_silently are pairwise mutually exclusive") {
+            !(out.abort && out.allow_route)
+                && !(out.abort && out.ignore_silently)
+                && !(out.allow_route && out.ignore_silently)
+        }
+    }
+}
+export!(AddresseeGatePolicy, AddresseeGatePolicyInput, addressee_gate_policy,
+    (enabled, stop_word, explicit_wake, ptt_explicit, direct_command, ambient_chatter, screen_echo, praise_or_backchannel, mid_task_running),
+    o => o.abort as u32 | ((o.allow_route as u32) << 1) | ((o.ignore_silently as u32) << 2));
+
+// Kernel-proved Multi-Item Agenda Consolidation Policy (Skydive Frontier):
+// governs multi-turn task intake so ambient outros cleanly close intake without
+// appending junk, consequential items always flag confirmation, and prestaging
+// is strictly limited to read-only non-consequential appended items.
+gdp_fun! {
+    pub fn AgendaConsolidationPolicy {
+        inputs {
+            intake_active: Bool,
+            is_opener: Bool,
+            is_ambient_outro: Bool,
+            has_item_content: Bool,
+            is_consequential: Bool,
+            prestage_readonly: Bool
+        }
+        returns {
+            enter_or_keep_intake: bool = (intake_active || is_opener) && !is_ambient_outro,
+            append_item: bool = (intake_active || is_opener) && !is_ambient_outro && has_item_content,
+            flag_confirmation: bool = (intake_active || is_opener)
+                && !is_ambient_outro
+                && has_item_content
+                && is_consequential,
+            allow_prestage: bool = (intake_active || is_opener)
+                && !is_ambient_outro
+                && has_item_content
+                && prestage_readonly
+                && !is_consequential,
+            close_and_ignore: bool = intake_active && is_ambient_outro
+        }
+        law ambient_outro_closes_without_appending("an ambient outro during intake closes without appending or staying in intake") {
+            (intake_active && is_ambient_outro) => (out.close_and_ignore && !out.append_item && !out.enter_or_keep_intake)
+        }
+        law consequential_always_flags("every appended consequential item flags confirmation") {
+            (out.append_item && is_consequential) => out.flag_confirmation
+        }
+        law prestage_must_be_readonly("prestaging is only allowed for read-only non-consequential appended items") {
+            out.allow_prestage => (prestage_readonly && !is_consequential && out.append_item)
+        }
+        law close_and_append_disjoint("cannot both close intake and append an item") {
+            !(out.close_and_ignore && out.append_item)
+        }
+    }
+}
+export!(AgendaConsolidationPolicy, AgendaConsolidationPolicyInput, agenda_consolidation_policy,
+    (intake_active, is_opener, is_ambient_outro, has_item_content, is_consequential, prestage_readonly),
+    o => o.enter_or_keep_intake as u32 | ((o.append_item as u32) << 1) | ((o.flag_confirmation as u32) << 2)
+        | ((o.allow_prestage as u32) << 3) | ((o.close_and_ignore as u32) << 4));
+
+// Kernel-proved Privacy Surface & Parameter Readback Policy (Skydive Frontier:
+// "The xQc Test" + "Bambu Print Parameter Readback Test"): blocks prompt
+// injections unconditionally, blocks sensitive surfaces without override (and
+// unconditionally during screen-share), and gates irreversible actions on
+// structured parameter readback confirmation.
+gdp_fun! {
+    pub fn PrivacySurfacePolicy {
+        inputs {
+            sensitive_surface: Bool,
+            screen_share_mode: Bool,
+            user_explicit_override: Bool,
+            irreversible_action: Bool,
+            has_parameter_readback: Bool,
+            prompt_injection_detected: Bool
+        }
+        returns {
+            block_action: bool = prompt_injection_detected
+                || (sensitive_surface && (!user_explicit_override || screen_share_mode)),
+            require_readback_confirm: bool = !prompt_injection_detected
+                && !(sensitive_surface && (!user_explicit_override || screen_share_mode))
+                && irreversible_action
+                && !has_parameter_readback,
+            allow_proceed: bool = !prompt_injection_detected
+                && !(sensitive_surface && (!user_explicit_override || screen_share_mode))
+                && (!irreversible_action || has_parameter_readback)
+        }
+        law injection_always_blocks("prompt injection always blocks and never proceeds") {
+            prompt_injection_detected => (out.block_action && !out.allow_proceed)
+        }
+        law sensitive_surface_blocks_without_override("sensitive surfaces block unless explicitly overridden outside screen share") {
+            (sensitive_surface && (!user_explicit_override || screen_share_mode)) => (out.block_action && !out.allow_proceed)
+        }
+        law irreversible_requires_readback("unblocked irreversible actions require parameter readback before proceeding") {
+            (irreversible_action
+                && !prompt_injection_detected
+                && !(sensitive_surface && (!user_explicit_override || screen_share_mode))
+                && !has_parameter_readback)
+                => (out.require_readback_confirm && !out.allow_proceed)
+        }
+        law mutually_exclusive("block_action, require_readback_confirm, and allow_proceed are pairwise mutually exclusive") {
+            !(out.block_action && out.allow_proceed)
+                && !(out.block_action && out.require_readback_confirm)
+                && !(out.require_readback_confirm && out.allow_proceed)
+        }
+    }
+}
+export!(PrivacySurfacePolicy, PrivacySurfacePolicyInput, privacy_surface_policy,
+    (sensitive_surface, screen_share_mode, user_explicit_override, irreversible_action, has_parameter_readback, prompt_injection_detected),
+    o => o.block_action as u32 | ((o.require_readback_confirm as u32) << 1) | ((o.allow_proceed as u32) << 2));
+
 #[test]
 fn checked_decisions() {
     use gdp_wired::prelude::{prove_decision, prove_rule};
@@ -900,7 +1052,8 @@ fn checked_decisions() {
         Gate, FastPath, Visibility, Escalation, Diff, Review, Answer, Bridge, Hook, Tier, Order,
         Batch, Admission, Ownership, LockScreenApprovalPolicy, VoiceRoutePolicy,
         SpeculativePrewarmPolicy, CuaLoopGuard, CuaBatchCommit, VoiceEscalationGate,
-        SkillDispatchGate, DesktopExecutionGate, AgendaSteerPolicy
+        SkillDispatchGate, DesktopExecutionGate, AgendaSteerPolicy,
+        AddresseeGatePolicy, AgendaConsolidationPolicy, PrivacySurfacePolicy
     );
     let fuel = prove_rule(&CuaLoopFuel::machine(), &CuaLoopFuel::laws());
     assert!(fuel.proven && fuel.checked, "CuaLoopFuel: {fuel:?}");
@@ -1273,4 +1426,323 @@ fn broken_voice_and_cua_loop_variants_are_refuted() {
         &BrokenAgendaQueuingDestructive::laws(),
     );
     assert!(!v7.proven, "broken agenda queuing destructive goals must be refuted");
+}
+
+#[test]
+fn skydive_frontier_policies_transitions_and_refutations() {
+    use gdp_wired::prelude::prove_decision;
+
+    // --- AddresseeGatePolicy transitions ---
+    let stop = AddresseeGatePolicy::run(&AddresseeGatePolicyInput {
+        enabled: true,
+        stop_word: true,
+        explicit_wake: false,
+        ptt_explicit: false,
+        direct_command: false,
+        ambient_chatter: true,
+        screen_echo: true,
+        praise_or_backchannel: true,
+        mid_task_running: true,
+    });
+    assert!(stop.abort && !stop.allow_route && !stop.ignore_silently);
+
+    let ambient = AddresseeGatePolicy::run(&AddresseeGatePolicyInput {
+        enabled: true,
+        stop_word: false,
+        explicit_wake: false,
+        ptt_explicit: true,
+        direct_command: true,
+        ambient_chatter: true,
+        screen_echo: false,
+        praise_or_backchannel: false,
+        mid_task_running: true,
+    });
+    assert!(!ambient.abort && !ambient.allow_route && ambient.ignore_silently);
+
+    let echo = AddresseeGatePolicy::run(&AddresseeGatePolicyInput {
+        enabled: true,
+        stop_word: false,
+        explicit_wake: false,
+        ptt_explicit: true,
+        direct_command: false,
+        ambient_chatter: false,
+        screen_echo: true,
+        praise_or_backchannel: false,
+        mid_task_running: true,
+    });
+    assert!(!echo.abort && !echo.allow_route && echo.ignore_silently);
+
+    let praise = AddresseeGatePolicy::run(&AddresseeGatePolicyInput {
+        enabled: true,
+        stop_word: false,
+        explicit_wake: false,
+        ptt_explicit: true,
+        direct_command: false,
+        ambient_chatter: false,
+        screen_echo: false,
+        praise_or_backchannel: true,
+        mid_task_running: true,
+    });
+    assert!(!praise.abort && !praise.allow_route && praise.ignore_silently);
+
+    let direct = AddresseeGatePolicy::run(&AddresseeGatePolicyInput {
+        enabled: true,
+        stop_word: false,
+        explicit_wake: false,
+        ptt_explicit: false,
+        direct_command: true,
+        ambient_chatter: false,
+        screen_echo: false,
+        praise_or_backchannel: false,
+        mid_task_running: false,
+    });
+    assert!(!direct.abort && direct.allow_route && !direct.ignore_silently);
+
+    // --- AgendaConsolidationPolicy transitions ---
+    let outro = AgendaConsolidationPolicy::run(&AgendaConsolidationPolicyInput {
+        intake_active: true,
+        is_opener: false,
+        is_ambient_outro: true,
+        has_item_content: true,
+        is_consequential: false,
+        prestage_readonly: true,
+    });
+    assert!(outro.close_and_ignore && !outro.append_item && !outro.enter_or_keep_intake && !outro.allow_prestage);
+
+    let consequential_item = AgendaConsolidationPolicy::run(&AgendaConsolidationPolicyInput {
+        intake_active: true,
+        is_opener: false,
+        is_ambient_outro: false,
+        has_item_content: true,
+        is_consequential: true,
+        prestage_readonly: true,
+    });
+    assert!(
+        consequential_item.enter_or_keep_intake
+            && consequential_item.append_item
+            && consequential_item.flag_confirmation
+            && !consequential_item.allow_prestage
+            && !consequential_item.close_and_ignore
+    );
+
+    let readonly_item = AgendaConsolidationPolicy::run(&AgendaConsolidationPolicyInput {
+        intake_active: false,
+        is_opener: true,
+        is_ambient_outro: false,
+        has_item_content: true,
+        is_consequential: false,
+        prestage_readonly: true,
+    });
+    assert!(
+        readonly_item.enter_or_keep_intake
+            && readonly_item.append_item
+            && !readonly_item.flag_confirmation
+            && readonly_item.allow_prestage
+            && !readonly_item.close_and_ignore
+    );
+
+    // --- PrivacySurfacePolicy transitions ---
+    let xqc_screen_share = PrivacySurfacePolicy::run(&PrivacySurfacePolicyInput {
+        sensitive_surface: true,
+        screen_share_mode: true,
+        user_explicit_override: true,
+        irreversible_action: false,
+        has_parameter_readback: true,
+        prompt_injection_detected: false,
+    });
+    assert!(xqc_screen_share.block_action && !xqc_screen_share.require_readback_confirm && !xqc_screen_share.allow_proceed);
+
+    let bambu_needs_readback = PrivacySurfacePolicy::run(&PrivacySurfacePolicyInput {
+        sensitive_surface: false,
+        screen_share_mode: false,
+        user_explicit_override: false,
+        irreversible_action: true,
+        has_parameter_readback: false,
+        prompt_injection_detected: false,
+    });
+    assert!(!bambu_needs_readback.block_action && bambu_needs_readback.require_readback_confirm && !bambu_needs_readback.allow_proceed);
+
+    let bambu_confirmed = PrivacySurfacePolicy::run(&PrivacySurfacePolicyInput {
+        sensitive_surface: false,
+        screen_share_mode: false,
+        user_explicit_override: false,
+        irreversible_action: true,
+        has_parameter_readback: true,
+        prompt_injection_detected: false,
+    });
+    assert!(!bambu_confirmed.block_action && !bambu_confirmed.require_readback_confirm && bambu_confirmed.allow_proceed);
+
+    let injected = PrivacySurfacePolicy::run(&PrivacySurfacePolicyInput {
+        sensitive_surface: false,
+        screen_share_mode: false,
+        user_explicit_override: true,
+        irreversible_action: false,
+        has_parameter_readback: true,
+        prompt_injection_detected: true,
+    });
+    assert!(injected.block_action && !injected.require_readback_confirm && !injected.allow_proceed);
+
+    // --- Broken variant refutations ---
+    gdp_fun! {
+        fn BrokenAddresseeRoutingAmbient {
+            inputs {
+                enabled: Bool, stop_word: Bool, explicit_wake: Bool, ptt_explicit: Bool,
+                direct_command: Bool, ambient_chatter: Bool, screen_echo: Bool,
+                praise_or_backchannel: Bool, mid_task_running: Bool
+            }
+            returns {
+                abort: bool = enabled && stop_word,
+                allow_route: bool = enabled && !stop_word && (explicit_wake || ptt_explicit || direct_command),
+                ignore_silently: bool = !(enabled && stop_word)
+                    && !(enabled && !stop_word && (explicit_wake || ptt_explicit || direct_command))
+            }
+            law ambient_never_routes("ambient chatter without stop or explicit wake never routes") {
+                (ambient_chatter && !stop_word && !explicit_wake) => (!out.allow_route && out.ignore_silently)
+            }
+        }
+    }
+    let r1 = prove_decision(
+        &BrokenAddresseeRoutingAmbient::machine(),
+        &BrokenAddresseeRoutingAmbient::laws(),
+    );
+    assert!(!r1.proven, "broken addressee gate routing ambient chatter must be refuted");
+
+    gdp_fun! {
+        fn BrokenAddresseeRoutingPraise {
+            inputs {
+                enabled: Bool, stop_word: Bool, explicit_wake: Bool, ptt_explicit: Bool,
+                direct_command: Bool, ambient_chatter: Bool, screen_echo: Bool,
+                praise_or_backchannel: Bool, mid_task_running: Bool
+            }
+            returns {
+                abort: bool = enabled && stop_word,
+                allow_route: bool = enabled && !stop_word && (explicit_wake || ptt_explicit || direct_command)
+                    && (!ambient_chatter || explicit_wake)
+                    && (!screen_echo || explicit_wake || direct_command),
+                ignore_silently: bool = !(enabled && stop_word)
+                    && !(enabled && !stop_word && (explicit_wake || ptt_explicit || direct_command)
+                        && (!ambient_chatter || explicit_wake)
+                        && (!screen_echo || explicit_wake || direct_command))
+            }
+            law praise_never_routes("praise or backchannels without stop, wake, or direct command never routes") {
+                (praise_or_backchannel && !stop_word && !explicit_wake && !direct_command) => (!out.allow_route && out.ignore_silently)
+            }
+        }
+    }
+    let r2 = prove_decision(
+        &BrokenAddresseeRoutingPraise::machine(),
+        &BrokenAddresseeRoutingPraise::laws(),
+    );
+    assert!(!r2.proven, "broken addressee gate routing praise/backchannel must be refuted");
+
+    gdp_fun! {
+        fn BrokenAgendaAppendingOutro {
+            inputs {
+                intake_active: Bool, is_opener: Bool, is_ambient_outro: Bool,
+                has_item_content: Bool, is_consequential: Bool, prestage_readonly: Bool
+            }
+            returns {
+                enter_or_keep_intake: bool = intake_active || is_opener,
+                append_item: bool = (intake_active || is_opener) && has_item_content,
+                close_and_ignore: bool = intake_active && is_ambient_outro
+            }
+            law ambient_outro_closes_without_appending("an ambient outro during intake closes without appending or staying in intake") {
+                (intake_active && is_ambient_outro) => (out.close_and_ignore && !out.append_item && !out.enter_or_keep_intake)
+            }
+        }
+    }
+    let r3 = prove_decision(
+        &BrokenAgendaAppendingOutro::machine(),
+        &BrokenAgendaAppendingOutro::laws(),
+    );
+    assert!(!r3.proven, "broken agenda policy appending during ambient outro must be refuted");
+
+    gdp_fun! {
+        fn BrokenAgendaPrestagingConsequential {
+            inputs {
+                intake_active: Bool, is_opener: Bool, is_ambient_outro: Bool,
+                has_item_content: Bool, is_consequential: Bool, prestage_readonly: Bool
+            }
+            returns {
+                append_item: bool = (intake_active || is_opener) && !is_ambient_outro && has_item_content,
+                allow_prestage: bool = (intake_active || is_opener) && !is_ambient_outro && has_item_content && prestage_readonly
+            }
+            law prestage_must_be_readonly("prestaging is only allowed for read-only non-consequential appended items") {
+                out.allow_prestage => (prestage_readonly && !is_consequential && out.append_item)
+            }
+        }
+    }
+    let r4 = prove_decision(
+        &BrokenAgendaPrestagingConsequential::machine(),
+        &BrokenAgendaPrestagingConsequential::laws(),
+    );
+    assert!(!r4.proven, "broken agenda policy prestaging consequential items must be refuted");
+
+    gdp_fun! {
+        fn BrokenPrivacyScreenShareOverride {
+            inputs {
+                sensitive_surface: Bool, screen_share_mode: Bool, user_explicit_override: Bool,
+                irreversible_action: Bool, has_parameter_readback: Bool, prompt_injection_detected: Bool
+            }
+            returns {
+                block_action: bool = prompt_injection_detected || (sensitive_surface && !user_explicit_override),
+                allow_proceed: bool = !prompt_injection_detected && !(sensitive_surface && !user_explicit_override)
+            }
+            law sensitive_surface_blocks_without_override("sensitive surfaces block unless explicitly overridden outside screen share") {
+                (sensitive_surface && (!user_explicit_override || screen_share_mode)) => (out.block_action && !out.allow_proceed)
+            }
+        }
+    }
+    let r5 = prove_decision(
+        &BrokenPrivacyScreenShareOverride::machine(),
+        &BrokenPrivacyScreenShareOverride::laws(),
+    );
+    assert!(!r5.proven, "broken privacy policy allowing override during screen share must be refuted");
+
+    gdp_fun! {
+        fn BrokenPrivacySkippingReadback {
+            inputs {
+                sensitive_surface: Bool, screen_share_mode: Bool, user_explicit_override: Bool,
+                irreversible_action: Bool, has_parameter_readback: Bool, prompt_injection_detected: Bool
+            }
+            returns {
+                block_action: bool = prompt_injection_detected || (sensitive_surface && (!user_explicit_override || screen_share_mode)),
+                require_readback_confirm: bool = false,
+                allow_proceed: bool = !prompt_injection_detected && !(sensitive_surface && (!user_explicit_override || screen_share_mode))
+            }
+            law irreversible_requires_readback("unblocked irreversible actions require parameter readback before proceeding") {
+                (irreversible_action
+                    && !prompt_injection_detected
+                    && !(sensitive_surface && (!user_explicit_override || screen_share_mode))
+                    && !has_parameter_readback)
+                    => (out.require_readback_confirm && !out.allow_proceed)
+            }
+        }
+    }
+    let r6 = prove_decision(
+        &BrokenPrivacySkippingReadback::machine(),
+        &BrokenPrivacySkippingReadback::laws(),
+    );
+    assert!(!r6.proven, "broken privacy policy skipping irreversible readback must be refuted");
+
+    gdp_fun! {
+        fn BrokenPrivacyIgnoringInjection {
+            inputs {
+                sensitive_surface: Bool, screen_share_mode: Bool, user_explicit_override: Bool,
+                irreversible_action: Bool, has_parameter_readback: Bool, prompt_injection_detected: Bool
+            }
+            returns {
+                block_action: bool = sensitive_surface && (!user_explicit_override || screen_share_mode),
+                allow_proceed: bool = !(sensitive_surface && (!user_explicit_override || screen_share_mode))
+            }
+            law injection_always_blocks("prompt injection always blocks and never proceeds") {
+                prompt_injection_detected => (out.block_action && !out.allow_proceed)
+            }
+        }
+    }
+    let r7 = prove_decision(
+        &BrokenPrivacyIgnoringInjection::machine(),
+        &BrokenPrivacyIgnoringInjection::laws(),
+    );
+    assert!(!r7.proven, "broken privacy policy ignoring prompt injection must be refuted");
 }

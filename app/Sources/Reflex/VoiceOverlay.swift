@@ -134,6 +134,8 @@ final class VoiceOverlayController {
             engine.$agentReply.map { _ in () }.eraseToAnyPublisher(),
             engine.$hudCard.map { _ in () }.eraseToAnyPublisher(),
             engine.$hudPrompt.map { _ in () }.eraseToAnyPublisher(),
+            engine.$agenda.map { _ in () }.eraseToAnyPublisher(),
+            engine.$pendingClarification.map { _ in () }.eraseToAnyPublisher(),
             engine.$hudStatusLine.map { _ in () }.eraseToAnyPublisher(),
             engine.$showFloatingHUD.map { _ in () }.eraseToAnyPublisher(),
             state.$isTyping.map { _ in () }.eraseToAnyPublisher(),
@@ -270,6 +272,19 @@ final class VoiceOverlayController {
         return !reply.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var hasActiveAgendaStrip: Bool {
+        guard let agenda = engine.agenda else { return false }
+        if agenda.intakeActive { return true }
+        guard agenda.itemCount > 0 else { return false }
+        let working = engine.isRunningCommand
+            || (engine.daemonPhase != "idle" && engine.daemonPhase != "live_call")
+        if working { return true }
+        return agenda.items.contains {
+            let st = $0.status.lowercased()
+            return st == "running" || st == "in_progress" || st == "preview" || st == "previewing" || st == "awaiting_confirmation"
+        }
+    }
+
     private var shouldShowPanel: Bool {
         if state.isTyping { return true }
         let voiceEnabled = engine.settings.enabled && engine.settings.mode != "off"
@@ -285,6 +300,8 @@ final class VoiceOverlayController {
             || hasVisibleAgentReply
             || engine.hudCard != nil
             || engine.hudPrompt != nil
+            || engine.pendingClarification != nil
+            || hasActiveAgendaStrip
             || engine.hudStatusLine != nil
         if hasLiveActivity { return true }
         return voiceEnabled && engine.showFloatingHUD
@@ -310,6 +327,8 @@ final class VoiceOverlayController {
                 self.engine.stopActiveAction()
             } else if self.engine.hudPrompt != nil {
                 self.engine.dismissHUDPrompt()
+            } else if self.engine.pendingClarification != nil {
+                self.engine.dismissClarification()
             } else if self.engine.hudCard != nil {
                 self.engine.closeHUDCard()
             } else if self.engine.agentReply != nil {
@@ -346,20 +365,27 @@ final class VoiceOverlayController {
         let hasPiP = isWorking && !state.isTyping && engine.backgroundPreview != nil
 
         var bodyH: CGFloat = 0
+        if engine.pendingClarification != nil {
+            bodyH += 36
+        }
+        if hasActiveAgendaStrip, let agenda = engine.agenda {
+            let visibleRows = min(5, agenda.items.count)
+            bodyH += 36 + CGFloat(visibleRows) * 24 + (agenda.itemCount > 5 ? 18 : 0)
+        }
         if engine.hudPrompt != nil {
-            bodyH = 128
+            bodyH += 128
         } else if engine.pendingHandoff != nil {
-            bodyH = 132
+            bodyH += 132
         } else if engine.hudCard != nil {
-            bodyH = 108
+            bodyH += 108
         } else if hasVisibleAgentReply {
-            bodyH = 148
+            bodyH += 148
         } else if hasCaption {
-            bodyH = 60
+            bodyH += 60
         } else if hasPiP {
-            bodyH = 152
+            bodyH += 152
         } else if engine.hudResponse != nil {
-            bodyH = 108
+            bodyH += 108
         }
 
         let contentH = HUDLayout.headerHeight + bodyH
@@ -617,11 +643,23 @@ private struct VoiceOverlayView: View {
     }
 
     private var hasBody: Bool { activeBody != .none }
+    private var hasClarification: Bool { engine.pendingClarification != nil }
+    private var showAgendaStrip: Bool {
+        guard let agenda = engine.agenda else { return false }
+        if agenda.intakeActive { return true }
+        guard agenda.itemCount > 0 else { return false }
+        if isWorking { return true }
+        return agenda.items.contains {
+            let st = $0.status.lowercased()
+            return st == "running" || st == "in_progress" || st == "preview" || st == "previewing" || st == "awaiting_confirmation"
+        }
+    }
+    private var hasExpandedContent: Bool { hasBody || hasClarification || showAgendaStrip }
     private var isWaitingAmber: Bool { headerMode == .waiting }
 
     private var surfaceWidth: CGFloat {
-        if state.isTyping || hasBody {
-            return activeBody == .pip ? 304 : 436
+        if state.isTyping || hasExpandedContent {
+            return (activeBody == .pip && !hasClarification && !showAgendaStrip) ? 304 : 436
         }
         switch headerMode {
         case .typing: return 436
@@ -651,16 +689,20 @@ private struct VoiceOverlayView: View {
             headerRow
                 .background(isWaitingAmber ? amberTint.opacity(scheme == .dark ? 0.68 : 0.34) : .clear)
 
-            if hasBody {
-                Rectangle()
-                    .fill(
-                        isWaitingAmber
-                            ? Color.orange.opacity(0.32)
-                            : Color.primary.opacity(scheme == .dark ? 0.11 : 0.08)
-                    )
-                    .frame(height: 0.5)
-                    .padding(.horizontal, 14)
+            if let clarification = engine.pendingClarification {
+                stripDivider
+                clarificationStrip(clarification)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
+            if showAgendaStrip, let agenda = engine.agenda {
+                stripDivider
+                agendaStrip(agenda)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            if hasBody {
+                stripDivider
                 connectedBody
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -679,9 +721,9 @@ private struct VoiceOverlayView: View {
         .shadow(
             color: (isWaitingAmber
                 ? Color.orange.opacity(scheme == .dark ? 0.28 : 0.20)
-                : Color.black.opacity(scheme == .dark ? (hasBody ? 0.44 : 0.34) : (hasBody ? 0.16 : 0.12))),
-            radius: hasBody ? 18 : 13,
-            y: hasBody ? 7 : 4
+                : Color.black.opacity(scheme == .dark ? (hasExpandedContent ? 0.44 : 0.34) : (hasExpandedContent ? 0.16 : 0.12))),
+            radius: hasExpandedContent ? 18 : 13,
+            y: hasExpandedContent ? 7 : 4
         )
         .onHover { hovering in
             engine.hudHovered = hovering
@@ -696,9 +738,22 @@ private struct VoiceOverlayView: View {
         }
         .animation(fluidSpring, value: headerMode)
         .animation(fluidSpring, value: activeBody)
+        .animation(fluidSpring, value: hasClarification)
+        .animation(fluidSpring, value: showAgendaStrip)
         .animation(fluidSpring, value: surfaceWidth)
         .frame(width: HUDLayout.panelWidth, alignment: .top)
         .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var stripDivider: some View {
+        Rectangle()
+            .fill(
+                isWaitingAmber
+                    ? Color.orange.opacity(0.32)
+                    : Color.primary.opacity(scheme == .dark ? 0.11 : 0.08)
+            )
+            .frame(height: 0.5)
+            .padding(.horizontal, 14)
     }
 
     // MARK: - Constant 42pt Top Header Bar (Zero-Jitter Native Morph)
@@ -710,7 +765,7 @@ private struct VoiceOverlayView: View {
             : (scheme == .dark ? Color.white.opacity(0.9) : Color.primary.opacity(0.85))
         let waitingTextColor: Color = scheme == .dark ? .white : Color(red: 0.32, green: 0.18, blue: 0.0)
         let shortcutBadge = VoiceHotkey.resolve(engine.settings.pushToTalkKey).badge
-        let showShortcutBadge = (headerMode == .idle) && !hasBody && !shortcutBadge.isEmpty
+        let showShortcutBadge = (headerMode == .idle) && !hasExpandedContent && !shortcutBadge.isEmpty
 
         return HStack(spacing: 10) {
             ReflexPebbleAvatar(
@@ -982,6 +1037,211 @@ private struct VoiceOverlayView: View {
     }
 
     // MARK: - Connected Unfolding Body Sections
+
+    private func clarificationPromptLine(_ slot: VoiceClarificationSlot) -> String {
+        let q = slot.question.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ctrl = slot.controlName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            if !ctrl.isEmpty,
+               let val = slot.currentValue,
+               !q.localizedCaseInsensitiveContains(ctrl) {
+                let formatted = val.truncatingRemainder(dividingBy: 1) == 0
+                    ? String(format: "%.0f", val)
+                    : String(format: "%.1f", val)
+                return "\(ctrl) is \(formatted). \(q)"
+            }
+            return q
+        }
+        if !ctrl.isEmpty, let val = slot.currentValue {
+            let formatted = val.truncatingRemainder(dividingBy: 1) == 0
+                ? String(format: "%.0f", val)
+                : String(format: "%.1f", val)
+            return "\(ctrl) is \(formatted). What value?"
+        }
+        return ctrl.isEmpty ? "What value would you like?" : "Set \(ctrl) to what value?"
+    }
+
+    private func clarificationStrip(_ slot: VoiceClarificationSlot) -> some View {
+        HStack(spacing: 8) {
+            Button(action: onOpenTyping) {
+                HStack(spacing: 7) {
+                    Image(systemName: slot.currentValue != nil ? "slider.horizontal.3" : "sparkles")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+
+                    Text(clarificationPromptLine(slot))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Click to type a value")
+
+            Button {
+                engine.dismissClarification()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss clarification (Esc)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    private func agendaStatusColor(_ item: VoiceAgendaItem) -> Color {
+        switch item.status.lowercased() {
+        case "done", "completed":
+            return .green
+        case "running", "in_progress":
+            return .accentColor
+        case "failed", "error", "blocked":
+            return .red
+        case "flagged", "awaiting_confirmation":
+            return .orange
+        default:
+            return item.needsConfirmation ? .orange : Color.secondary.opacity(0.55)
+        }
+    }
+
+    private func agendaStrip(_ agenda: VoiceAgendaSummary) -> some View {
+        let visibleItems = Array(agenda.items.prefix(5))
+        let totalCount = max(agenda.itemCount, agenda.items.count)
+        let overflowCount = max(0, totalCount - visibleItems.count)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(agenda.intakeActive ? Color.green : Color.accentColor)
+                    .frame(width: 6, height: 6)
+
+                Text(agenda.intakeActive ? "Agenda Intake" : "Agenda")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                if totalCount > 0 {
+                    Text("\(totalCount)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1)
+                        .rayPill(Capsule())
+                }
+
+                if agenda.flaggedCount > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "flag.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text("\(agenda.flaggedCount)")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    }
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1)
+                    .background(Color.orange.opacity(0.14), in: Capsule())
+                }
+
+                Spacer(minLength: 4)
+
+                if totalCount > 0 {
+                    Button {
+                        engine.dispatchAgenda()
+                    } label: {
+                        Text("Dispatch")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(Color.accentColor, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Start executing queued agenda items")
+
+                    Button {
+                        engine.clearAgenda()
+                    } label: {
+                        Text("Clear")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7.5)
+                            .padding(.vertical, 2.5)
+                            .rayPill(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Clear agenda list")
+                }
+            }
+
+            if visibleItems.isEmpty {
+                Text("Keep speaking — add tasks in one list…")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(visibleItems.enumerated()), id: \.element.id) { offset, item in
+                        let displayNum = String(format: "%02d", item.index > 0 ? item.index : offset + 1)
+                        let isDone = ["done", "completed"].contains(item.status.lowercased())
+
+                        HStack(spacing: 7) {
+                            Text(displayNum)
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .rayPill(Capsule())
+
+                            Circle()
+                                .fill(agendaStatusColor(item))
+                                .frame(width: 5.5, height: 5.5)
+
+                            Text(item.title)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(isDone ? .secondary : .primary)
+                                .strikethrough(isDone, color: .secondary.opacity(0.6))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+
+                            Spacer(minLength: 4)
+
+                            if item.needsConfirmation {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "flag.fill")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                    Text("Confirm")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                }
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(Color.orange.opacity(0.14), in: Capsule())
+                                .help(item.confirmationReason ?? "Flagged for confirmation before executing")
+                            }
+                        }
+                    }
+
+                    if overflowCount > 0 {
+                        Text("+\(overflowCount) more")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 2)
+                            .padding(.top, 1)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
 
     @ViewBuilder
     private var connectedBody: some View {
@@ -1356,9 +1616,10 @@ private struct VoiceOverlayView: View {
 
     private func handoffBody(_ card: VoiceHandoffCard) -> some View {
         let isPrivacy = card.reason == "privacy_shield"
+        let isReadback = card.reason == "parameter_readback"
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: isPrivacy ? "lock.shield.fill" : "hand.raised.fill")
+                Image(systemName: isPrivacy ? "lock.shield.fill" : (isReadback ? "checkmark.shield.fill" : "hand.raised.fill"))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(isPrivacy ? Color.purple : Color.orange)
                 Text(card.title)
@@ -1375,9 +1636,13 @@ private struct VoiceOverlayView: View {
 
             HStack(spacing: 8) {
                 Button {
-                    engine.dismissHandoff()
+                    if isReadback {
+                        engine.confirmHandoff(approved: false)
+                    } else {
+                        engine.dismissHandoff()
+                    }
                 } label: {
-                    Text("Dismiss")
+                    Text(isReadback ? "Cancel" : "Dismiss")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity)
@@ -1387,9 +1652,13 @@ private struct VoiceOverlayView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    engine.dismissHandoff()
+                    if isReadback {
+                        engine.confirmHandoff(approved: true)
+                    } else {
+                        engine.dismissHandoff()
+                    }
                 } label: {
-                    Text("Take Over")
+                    Text(isReadback ? "Allow" : "Take Over")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)

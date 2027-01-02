@@ -212,6 +212,7 @@ async fn api(
                     | "/api/voice/skills"
                     | "/api/voice/entities"
                     | "/api/voice/replays"
+                    | "/api/voice/agenda"
             ))
     {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -258,11 +259,14 @@ async fn api(
         | "/api/candidates" | "/api/explain" | "/api/jev/ping" | "/api/decision/ping" => {
             routing::api(&app, &path, &body).await
         }
-        "/api/voice/status" | "/api/voice/config" | "/api/voice/stop" | "/api/voice/partial"
-        | "/api/voice/utterance" | "/api/voice/steer" | "/api/voice/ambient" | "/api/voice/confirm"
-        | "/api/voice/entities" | "/api/voice/replays" | "/api/voice/companion/warm"
-        | "/api/voice/companion/send" | "/api/voice/companion/reset" | "/api/voice/hud"
-        | "/api/voice/hud/answer" | "/api/voice/skills" | "/api/voice/skills/action"
+        "/api/voice/status" | "/api/voice/config" | "/api/voice/settings" | "/api/voice/stop"
+        | "/api/voice/partial" | "/api/voice/utterance" | "/api/voice/steer"
+        | "/api/voice/ambient" | "/api/voice/confirm" | "/api/voice/entities"
+        | "/api/voice/replays" | "/api/voice/companion/warm" | "/api/voice/companion/send"
+        | "/api/voice/companion/reset" | "/api/voice/hud" | "/api/voice/hud/answer"
+        | "/api/voice/skills" | "/api/voice/skills/action" | "/api/voice/agenda"
+        | "/api/voice/agenda/intake" | "/api/voice/agenda/preview" | "/api/voice/agenda/dispatch"
+        | "/api/voice/agenda/clear" | "/api/voice/clarification/dismiss"
         | "/api/cua/do" => app.voice.api(&app, &path, &body).await,
         "/api/desktops" | "/api/machine/pausing" => app.desktop.api(&app, &path, &body).await,
         p if p.starts_with("/api/desktops/") => app.desktop.api(&app, &path, &body).await,

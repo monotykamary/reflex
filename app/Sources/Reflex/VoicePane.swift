@@ -538,6 +538,43 @@ struct VoicePane: View {
 
     private var speculativeAndPrivacySection: some View {
         Section {
+            LabeledContent {
+                Picker("", selection: binding(\.actionSpeed)) {
+                    Text("Deliberate").tag("deliberate")
+                    Text("Default").tag("default")
+                    Text("Fast").tag("fast")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 220)
+            } label: {
+                RowLabel(
+                    "Action speed",
+                    "Controls pacing between GUI actions and verification checks."
+                )
+            }
+
+            Toggle(isOn: binding(\.addresseeFilter)) {
+                RowLabel(
+                    "Addressee filter",
+                    "Ignore side-chatter & thinking aloud"
+                )
+            }
+
+            Toggle(isOn: binding(\.screenShareMode)) {
+                RowLabel(
+                    "Screen-share privacy mode",
+                    "Block browser history, passwords & DMs from opening"
+                )
+            }
+
+            Toggle(isOn: binding(\.completionChime)) {
+                RowLabel(
+                    "Completion chime",
+                    "Play soft chime when background work finishes"
+                )
+            }
+
             Toggle(isOn: binding(\.speculativePrewarm)) {
                 RowLabel(
                     "Speculative EarlyOpen",
@@ -1042,6 +1079,10 @@ struct VoicePane: View {
         case "skill_l1": return "L1 · C23 Skill"
         case "tier1": return "Tier 1 · Loop"
         case "tier2": return "Tier 2 · Agent"
+        case "clarify": return "Clarify"
+        case "agenda_preview": return "Agenda"
+        case "blocked": return "Blocked"
+        case "ignored": return "Ignored"
         case "abort": return "Abort"
         default: return tier.capitalized
         }
@@ -1050,9 +1091,10 @@ struct VoicePane: View {
     private func tierColor(_ tier: String) -> Color {
         switch tier {
         case "tier0", "skill_l0": return Tone.done
-        case "skill_l1", "tier1": return accent
+        case "skill_l1", "tier1", "agenda_preview": return accent
         case "tier2": return Tone.route
-        case "abort": return Tone.blocked
+        case "clarify": return Tone.working
+        case "abort", "blocked": return Tone.blocked
         default: return .secondary
         }
     }

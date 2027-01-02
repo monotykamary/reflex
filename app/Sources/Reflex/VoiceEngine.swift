@@ -72,6 +72,202 @@ struct VoiceDaemonSettings: Codable, Equatable {
     var pushToTalkKey: String = VoiceHotkey.doubleControl.rawValue
     var companionHarness: String = ""
     var companionModel: String = ""
+    var actionSpeed: String = "default"
+    var screenShareMode: Bool = false
+    var completionChime: Bool = false
+    var addresseeFilter: Bool = true
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case mode
+        case wakeWord
+        case openMicWindowSec
+        case speculativePrewarm
+        case autoMicPassthrough
+        case confirmOutbound
+        case privacyShield
+        case backgroundMode
+        case showVirtualCursor
+        case showCursorBadge
+        case excludedApps
+        case loopMaxSteps
+        case loopMaxUnchanged
+        case loopTokenBudget
+        case liveCallIdleSec
+        case liveCallVoice
+        case pushToTalkKey
+        case companionHarness
+        case companionModel
+        case actionSpeed
+        case screenShareMode
+        case completionChime
+        case addresseeFilter
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "command"
+        wakeWord = try c.decodeIfPresent(String.self, forKey: .wakeWord) ?? "reflex"
+        openMicWindowSec = try c.decodeIfPresent(Int.self, forKey: .openMicWindowSec) ?? 90
+        speculativePrewarm = try c.decodeIfPresent(Bool.self, forKey: .speculativePrewarm) ?? true
+        autoMicPassthrough = try c.decodeIfPresent(Bool.self, forKey: .autoMicPassthrough) ?? true
+        confirmOutbound = try c.decodeIfPresent(Bool.self, forKey: .confirmOutbound) ?? true
+        privacyShield = try c.decodeIfPresent(Bool.self, forKey: .privacyShield) ?? true
+        backgroundMode = try c.decodeIfPresent(Bool.self, forKey: .backgroundMode) ?? true
+        showVirtualCursor = try c.decodeIfPresent(Bool.self, forKey: .showVirtualCursor) ?? true
+        showCursorBadge = try c.decodeIfPresent(Bool.self, forKey: .showCursorBadge) ?? true
+        excludedApps = try c.decodeIfPresent([String].self, forKey: .excludedApps) ?? []
+        loopMaxSteps = try c.decodeIfPresent(Int.self, forKey: .loopMaxSteps) ?? 25
+        loopMaxUnchanged = try c.decodeIfPresent(Int.self, forKey: .loopMaxUnchanged) ?? 3
+        loopTokenBudget = try c.decodeIfPresent(Int.self, forKey: .loopTokenBudget) ?? 500_000
+        liveCallIdleSec = try c.decodeIfPresent(Int.self, forKey: .liveCallIdleSec) ?? 120
+        liveCallVoice = try c.decodeIfPresent(String.self, forKey: .liveCallVoice) ?? "auto"
+        pushToTalkKey = try c.decodeIfPresent(String.self, forKey: .pushToTalkKey) ?? VoiceHotkey.doubleControl.rawValue
+        companionHarness = try c.decodeIfPresent(String.self, forKey: .companionHarness) ?? ""
+        companionModel = try c.decodeIfPresent(String.self, forKey: .companionModel) ?? ""
+        actionSpeed = try c.decodeIfPresent(String.self, forKey: .actionSpeed) ?? "default"
+        screenShareMode = try c.decodeIfPresent(Bool.self, forKey: .screenShareMode) ?? false
+        completionChime = try c.decodeIfPresent(Bool.self, forKey: .completionChime) ?? false
+        addresseeFilter = try c.decodeIfPresent(Bool.self, forKey: .addresseeFilter) ?? true
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(enabled, forKey: .enabled)
+        try c.encode(mode, forKey: .mode)
+        try c.encode(wakeWord, forKey: .wakeWord)
+        try c.encode(openMicWindowSec, forKey: .openMicWindowSec)
+        try c.encode(speculativePrewarm, forKey: .speculativePrewarm)
+        try c.encode(autoMicPassthrough, forKey: .autoMicPassthrough)
+        try c.encode(confirmOutbound, forKey: .confirmOutbound)
+        try c.encode(privacyShield, forKey: .privacyShield)
+        try c.encode(backgroundMode, forKey: .backgroundMode)
+        try c.encode(showVirtualCursor, forKey: .showVirtualCursor)
+        try c.encode(showCursorBadge, forKey: .showCursorBadge)
+        try c.encode(excludedApps, forKey: .excludedApps)
+        try c.encode(loopMaxSteps, forKey: .loopMaxSteps)
+        try c.encode(loopMaxUnchanged, forKey: .loopMaxUnchanged)
+        try c.encode(loopTokenBudget, forKey: .loopTokenBudget)
+        try c.encode(liveCallIdleSec, forKey: .liveCallIdleSec)
+        try c.encode(liveCallVoice, forKey: .liveCallVoice)
+        try c.encode(pushToTalkKey, forKey: .pushToTalkKey)
+        try c.encode(companionHarness, forKey: .companionHarness)
+        try c.encode(companionModel, forKey: .companionModel)
+        try c.encode(actionSpeed, forKey: .actionSpeed)
+        try c.encode(screenShareMode, forKey: .screenShareMode)
+        try c.encode(completionChime, forKey: .completionChime)
+        try c.encode(addresseeFilter, forKey: .addresseeFilter)
+    }
+}
+
+struct VoiceAgendaItem: Equatable, Codable, Identifiable {
+    let id: String
+    let index: Int
+    let title: String
+    let status: String
+    let needsConfirmation: Bool
+    let confirmationReason: String?
+    let previewSummary: String?
+    let prestageHint: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, index, title, status, needsConfirmation, confirmationReason, previewSummary, prestageHint
+    }
+
+    init(
+        id: String,
+        index: Int,
+        title: String,
+        status: String = "pending",
+        needsConfirmation: Bool = false,
+        confirmationReason: String? = nil,
+        previewSummary: String? = nil,
+        prestageHint: String? = nil
+    ) {
+        self.id = id
+        self.index = index
+        self.title = title
+        self.status = status
+        self.needsConfirmation = needsConfirmation
+        self.confirmationReason = confirmationReason
+        self.previewSummary = previewSummary
+        self.prestageHint = prestageHint
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedIndex = try c.decodeIfPresent(Int.self, forKey: .index) ?? 0
+        let decodedTitle = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? "\(decodedIndex)-\(decodedTitle)"
+        index = decodedIndex
+        title = decodedTitle
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "pending"
+        needsConfirmation = try c.decodeIfPresent(Bool.self, forKey: .needsConfirmation) ?? false
+        confirmationReason = try c.decodeIfPresent(String.self, forKey: .confirmationReason)
+        previewSummary = try c.decodeIfPresent(String.self, forKey: .previewSummary)
+        prestageHint = try c.decodeIfPresent(String.self, forKey: .prestageHint)
+    }
+}
+
+struct VoiceAgendaSummary: Equatable, Codable {
+    let intakeActive: Bool
+    let itemCount: Int
+    let flaggedCount: Int
+    let items: [VoiceAgendaItem]
+
+    enum CodingKeys: String, CodingKey {
+        case intakeActive, itemCount, flaggedCount, items
+    }
+
+    init(
+        intakeActive: Bool = false,
+        itemCount: Int = 0,
+        flaggedCount: Int = 0,
+        items: [VoiceAgendaItem] = []
+    ) {
+        self.intakeActive = intakeActive
+        self.itemCount = itemCount
+        self.flaggedCount = flaggedCount
+        self.items = items
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        intakeActive = try c.decodeIfPresent(Bool.self, forKey: .intakeActive) ?? false
+        let decodedItems = try c.decodeIfPresent([VoiceAgendaItem].self, forKey: .items) ?? []
+        items = decodedItems
+        itemCount = try c.decodeIfPresent(Int.self, forKey: .itemCount) ?? decodedItems.count
+        flaggedCount = try c.decodeIfPresent(Int.self, forKey: .flaggedCount) ?? decodedItems.filter(\.needsConfirmation).count
+    }
+}
+
+struct VoiceClarificationSlot: Equatable, Codable {
+    let controlName: String
+    let currentValue: Double?
+    let question: String
+    let app: String
+
+    enum CodingKeys: String, CodingKey {
+        case controlName, currentValue, question, app
+    }
+
+    init(controlName: String, currentValue: Double?, question: String, app: String) {
+        self.controlName = controlName
+        self.currentValue = currentValue
+        self.question = question
+        self.app = app
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        controlName = try c.decodeIfPresent(String.self, forKey: .controlName) ?? ""
+        currentValue = try c.decodeIfPresent(Double.self, forKey: .currentValue)
+        question = try c.decodeIfPresent(String.self, forKey: .question) ?? ""
+        app = try c.decodeIfPresent(String.self, forKey: .app) ?? ""
+    }
 }
 
 struct VoiceEventItem: Codable, Identifiable, Equatable {
@@ -138,6 +334,8 @@ struct VoiceStatusPayload: Decodable {
     let agentReply: VoiceAgentReply?
     let hudCard: VoiceExternalCard?
     let hudPrompt: VoiceInteractivePrompt?
+    let agenda: VoiceAgendaSummary?
+    let pendingClarification: VoiceClarificationSlot?
     let micPassthroughActive: Bool?
     let decisionProvider: String?
     let hasDecisionKey: Bool?
@@ -228,6 +426,8 @@ final class VoiceEngine: ObservableObject {
     @Published private(set) var agentReply: VoiceAgentReply?
     @Published private(set) var hudCard: VoiceExternalCard?
     @Published private(set) var hudPrompt: VoiceInteractivePrompt?
+    @Published private(set) var agenda: VoiceAgendaSummary?
+    @Published private(set) var pendingClarification: VoiceClarificationSlot?
     @Published private(set) var successFlashTick = 0
     @Published var hudHovered = false
     @Published var showFloatingHUD: Bool = {
@@ -249,6 +449,8 @@ final class VoiceEngine: ObservableObject {
     private var lastPartialSentAt = Date.distantPast
     private var lastAmbientTriggerAt = Date.distantPast
     private var lastLevelPushAt = Date.distantPast
+    private var lastChimeAt = Date.distantPast
+    private var dismissedClarificationKey: String?
     private var activeDeviceID: AudioDeviceID?
     private var resumeListeningAfterUnmute = false
     private var micOpenedByHotkey = false
@@ -283,7 +485,9 @@ final class VoiceEngine: ObservableObject {
                 await self?.refreshStatus()
                 let streamingReply = self?.agentReply?.streaming == true
                 let hasActiveHud = self?.hudPrompt != nil || self?.hudCard != nil
-                let fast = (self?.isRunningCommand == true) || (self?.daemonPhase != "idle") || streamingReply || hasActiveHud
+                let hasLiveAgenda = self?.agenda?.intakeActive == true
+                    || (self?.agenda?.items.contains { $0.status == "running" || $0.status == "in_progress" } == true)
+                let fast = (self?.isRunningCommand == true) || (self?.daemonPhase != "idle") || streamingReply || hasActiveHud || hasLiveAgenda
                 try? await Task.sleep(for: .milliseconds(fast ? 220 : 1800))
             }
         }
@@ -310,12 +514,26 @@ final class VoiceEngine: ObservableObject {
 
         // Diff-guard every @Published assignment so unchanged 350ms status polls
         // never re-trigger SwiftUI markdown layout or NSPanel frame recalculation.
+        let prevPhase = daemonPhase
+        let wasStreaming = agentReply?.streaming == true
+
         if let s = payload.settings, s != settings { settings = s }
         if let p = payload.phase, p != daemonPhase { daemonPhase = p }
         if activeGoal != payload.activeGoal { activeGoal = payload.activeGoal }
         if activeAction != payload.activeAction { activeAction = payload.activeAction }
         if hudStatusLine != payload.hudStatusLine { hudStatusLine = payload.hudStatusLine }
         if backgroundPreview != payload.backgroundPreview { backgroundPreview = payload.backgroundPreview }
+        if agenda != payload.agenda { agenda = payload.agenda }
+
+        if let slot = payload.pendingClarification {
+            let key = "\(slot.app)|\(slot.controlName)|\(slot.question)"
+            if key != dismissedClarificationKey {
+                if pendingClarification != slot { pendingClarification = slot }
+            }
+        } else {
+            dismissedClarificationKey = nil
+            if pendingClarification != nil { pendingClarification = nil }
+        }
 
         let hadCompanion = companionPane != nil
         let nextPaneRaw = payload.companionPane?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -358,6 +576,12 @@ final class VoiceEngine: ObservableObject {
             agentReply = nil
         }
 
+        let nowStreaming = agentReply?.streaming == true
+        if (wasStreaming && !nowStreaming)
+            || ((prevPhase == "running_tier1" || prevPhase == "running_agenda") && daemonPhase == "idle") {
+            playCompletionChimeIfEnabled()
+        }
+
         if hudCard != payload.hudCard { hudCard = payload.hudCard }
         if hudPrompt != payload.hudPrompt { hudPrompt = payload.hudPrompt }
 
@@ -393,6 +617,81 @@ final class VoiceEngine: ObservableObject {
 
     func dismissHandoff() {
         pendingHandoff = nil
+    }
+
+    func confirmHandoff(approved: Bool) {
+        pendingHandoff = nil
+        Task { [weak self] in
+            let req = Client.local.request(
+                "/api/voice/confirm",
+                body: ["approved": approved],
+                timeout: 15
+            )
+            _ = try? await URLSession.shared.data(for: req)
+            if approved {
+                self?.triggerSuccessFlash()
+            }
+            await self?.refreshStatus()
+        }
+    }
+
+    func dismissClarification() {
+        if let slot = pendingClarification {
+            dismissedClarificationKey = "\(slot.app)|\(slot.controlName)|\(slot.question)"
+        }
+        pendingClarification = nil
+        Task {
+            let req = Client.local.request("/api/voice/hud", body: ["op": "clear_clarification"], timeout: 4)
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
+
+    func dispatchAgenda() {
+        if isListening {
+            stopListening()
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            let req = Client.local.request("/api/voice/agenda/dispatch", body: [:], timeout: 30)
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let agendaObj = obj["agenda"],
+                   let aData = try? JSONSerialization.data(withJSONObject: agendaObj),
+                   let decoded = try? JSONDecoder().decode(VoiceAgendaSummary.self, from: aData) {
+                    self.agenda = decoded
+                }
+                self.triggerSuccessFlash()
+                await self.refreshStatus()
+            } else {
+                self.submitCommand("go ahead with the agenda", addressed: true, ptt: true)
+            }
+        }
+    }
+
+    func clearAgenda() {
+        agenda = nil
+        Task { [weak self] in
+            let req = Client.local.request("/api/voice/agenda/clear", body: [:], timeout: 6)
+            let (_, resp) = (try? await URLSession.shared.data(for: req)) ?? (Data(), URLResponse())
+            if (resp as? HTTPURLResponse)?.statusCode != 200 {
+                let fallback = Client.local.request(
+                    "/api/voice/agenda/intake",
+                    body: ["op": "clear", "clear": true],
+                    timeout: 6
+                )
+                _ = try? await URLSession.shared.data(for: fallback)
+            }
+            await self?.refreshStatus()
+        }
+    }
+
+    func playCompletionChimeIfEnabled() {
+        guard settings.completionChime else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastChimeAt) >= 2.0 else { return }
+        lastChimeAt = now
+        NSSound(named: NSSound.Name("Glass"))?.play()
     }
 
     func triggerSuccessFlash() {
@@ -546,6 +845,30 @@ final class VoiceEngine: ObservableObject {
         pendingHandoff != nil || hudPrompt != nil
     }
 
+    var isAgendaIntakeActive: Bool {
+        agenda?.intakeActive == true
+    }
+
+    private static func isAgendaOpener(_ text: String) -> Bool {
+        let low = text.lowercased()
+        let openers = [
+            "whole day",
+            "in one list",
+            "flag anything",
+            "my agenda",
+            "agenda for today",
+            "here's my list",
+            "here is my list",
+            "take down this list",
+            "batch these",
+            "queue these up",
+            "run through my day",
+        ]
+        return openers.contains { low.contains($0) }
+    }
+
+    /// Hot-swap mid-task mute: pauses speech capture cleanly WITHOUT calling
+    /// `/api/voice/stop` so background Companion & Agenda tasks keep running.
     func toggleMute() {
         setMuted(!isMuted)
     }
@@ -614,15 +937,18 @@ final class VoiceEngine: ObservableObject {
     func stopListening() {
         silenceCommitTask?.cancel()
         silenceCommitTask = nil
-        speechTask?.cancel()
-        speechTask = nil
         speechRequest?.endAudio()
         speechRequest = nil
+        speechTask?.cancel()
+        speechTask = nil
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
+            engine.reset()
         }
         audioEngine = nil
+        speechRecognizer = nil
+        activeDeviceID = nil
         isListening = false
         micOpenedByHotkey = false
         liveTranscript = ""
@@ -790,8 +1116,16 @@ final class VoiceEngine: ObservableObject {
             "those", "latest", "open", "click", "press", "type", "search",
             "uh", "uhh", "um", "umm", "er", "erm", "like", "then",
         ]
+        let hardStopWords: Set<String> = ["stop", "cancel", "abort"]
+        let agendaConsolidation = isAgendaIntakeActive || Self.isAgendaOpener(trimmed)
         let delayMs: UInt64
-        if lowerWords.count <= 2 && instantCommands.contains(lastWord) {
+        if lowerWords.count <= 2 && hardStopWords.contains(lastWord) {
+            delayMs = 650
+        } else if agendaConsolidation {
+            // Extended 3.0s silence window during Monologue Consolidation Mode so
+            // multi-item spoken agendas are never split mid-thought.
+            delayMs = 3000
+        } else if lowerWords.count <= 2 && instantCommands.contains(lastWord) {
             delayMs = 650
         } else if trailingConnectors.contains(lastWord) {
             delayMs = 1850
@@ -851,9 +1185,19 @@ final class VoiceEngine: ObservableObject {
     }
 
     /// Unified entry point for both spoken utterances and typed HUD commands.
-    func submitCommand(_ raw: String, addressed: Bool = true, ptt: Bool = false) {
+    func submitCommand(
+        _ raw: String,
+        addressed: Bool = true,
+        ptt: Bool = false,
+        listening: Bool? = nil,
+        openMic: Bool? = nil,
+        midTaskRunning: Bool? = nil
+    ) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let isListeningNow = listening ?? isListening
+        let isOpenMicNow = openMic ?? !micOpenedByHotkey
+        let isMidTaskNow = midTaskRunning ?? (daemonPhase != "idle" || isRunningCommand)
         statusError = nil
         pendingHandoff = nil
         responseDismissTask?.cancel()
@@ -870,7 +1214,14 @@ final class VoiceEngine: ObservableObject {
             }
             let req = Client.local.request(
                 "/api/voice/utterance",
-                body: ["text": trimmed, "addressed": addressed, "ptt": ptt],
+                body: [
+                    "text": trimmed,
+                    "addressed": addressed,
+                    "ptt": ptt,
+                    "listening": isListeningNow,
+                    "openMic": isOpenMicNow,
+                    "midTaskRunning": isMidTaskNow,
+                ],
                 timeout: 120
             )
             do {
@@ -905,9 +1256,137 @@ final class VoiceEngine: ObservableObject {
         }
     }
 
+    private func decodeAgenda(from obj: [String: Any]) -> VoiceAgendaSummary? {
+        guard let agendaObj = obj["agenda"],
+              let data = try? JSONSerialization.data(withJSONObject: agendaObj),
+              let decoded = try? JSONDecoder().decode(VoiceAgendaSummary.self, from: data)
+        else { return nil }
+        return decoded
+    }
+
+    private func formatAgendaPreviewMessage(from obj: [String: Any], decodedAgenda: VoiceAgendaSummary?) -> String {
+        if let preview = obj["preview"] as? String, !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return preview
+        }
+        if let summary = obj["summary"] as? String, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return summary
+        }
+        if let items = decodedAgenda?.items, !items.isEmpty {
+            return items.enumerated().map { idx, item in
+                let num = String(format: "%02d", item.index > 0 ? item.index : idx + 1)
+                let flag = item.needsConfirmation ? " [confirm]" : ""
+                return "\(num). \(item.title)\(flag)"
+            }.joined(separator: "\n")
+        }
+        if let rawItems = obj["items"] as? [[String: Any]], !rawItems.isEmpty {
+            return rawItems.enumerated().map { idx, d in
+                let n = (d["index"] as? Int) ?? (idx + 1)
+                let num = String(format: "%02d", n)
+                let title = (d["title"] as? String) ?? ""
+                let flag = (d["needsConfirmation"] as? Bool == true) ? " [confirm]" : ""
+                return "\(num). \(title)\(flag)"
+            }.joined(separator: "\n")
+        }
+        return "Agenda ready."
+    }
+
     private func handleCommandResponse(trimmed: String, obj: [String: Any]) async {
         let tier = obj["tier"] as? String ?? "ignored"
         let ms = obj["ms"] as? Int ?? 0
+
+        // Ignored side-chatter / addressee-filtered speech: silent no-op.
+        if tier == "ignored" {
+            return
+        }
+
+        // Parameter-readback confirmation (top-level or nested under result).
+        let nestedResult = obj["result"] as? [String: Any]
+        let requiresReadback = (obj["requiresReadback"] as? Bool == true)
+            || (nestedResult?["requiresReadback"] as? Bool == true)
+        if requiresReadback {
+            let src = (obj["requiresReadback"] as? Bool == true) ? obj : (nestedResult ?? obj)
+            let summary = (src["readbackSummary"] as? String)
+                ?? (src["summary"] as? String)
+                ?? (src["message"] as? String)
+                ?? (src["parameters"] as? String)
+                ?? trimmed
+            let app = (src["app"] as? String) ?? ""
+            let window = (src["window"] as? String) ?? ""
+            let title = (src["title"] as? String) ?? "Confirm action parameters"
+            pendingHandoff = VoiceHandoffCard(
+                title: title,
+                message: summary,
+                reason: "parameter_readback",
+                app: app,
+                window: window
+            )
+            return
+        }
+
+        if tier == "clarify" {
+            let src = (obj["clarification"] as? [String: Any])
+                ?? (obj["pendingClarification"] as? [String: Any])
+                ?? obj
+            let controlName = (src["controlName"] as? String) ?? ""
+            let currentValue: Double? = {
+                if let d = src["currentValue"] as? Double { return d }
+                if let n = src["currentValue"] as? NSNumber { return n.doubleValue }
+                return nil
+            }()
+            let question = (src["question"] as? String)
+                ?? (src["message"] as? String)
+                ?? "What value would you like?"
+            let app = (src["app"] as? String) ?? ""
+            dismissedClarificationKey = nil
+            pendingClarification = VoiceClarificationSlot(
+                controlName: controlName,
+                currentValue: currentValue,
+                question: question,
+                app: app
+            )
+            return
+        }
+
+        if tier == "agenda_preview" {
+            let decodedAgenda = decodeAgenda(from: obj)
+            if let decodedAgenda, agenda != decodedAgenda {
+                agenda = decodedAgenda
+            }
+            let previewMsg = formatAgendaPreviewMessage(from: obj, decodedAgenda: decodedAgenda)
+            let count = decodedAgenda?.itemCount ?? (obj["itemCount"] as? Int ?? 0)
+            let flagged = decodedAgenda?.flaggedCount ?? (obj["flaggedCount"] as? Int ?? 0)
+            let detail = flagged > 0
+                ? "\(count) items · \(flagged) flagged for confirmation"
+                : (count > 0 ? "\(count) items ready" : "")
+            showHUDResponse(VoiceHUDResponse(
+                title: "Agenda Preview",
+                message: previewMsg,
+                detail: detail,
+                tier: tier,
+                ms: ms,
+                kind: .info
+            ))
+            return
+        }
+
+        if tier == "blocked" {
+            let title = (obj["title"] as? String) ?? "Blocked by Privacy Mode"
+            let msg = (obj["message"] as? String)
+                ?? (obj["reason"] as? String)
+                ?? "Blocked while Screen-Share Privacy Mode is active."
+            showHUDResponse(VoiceHUDResponse(
+                title: title,
+                message: msg,
+                detail: "",
+                tier: tier,
+                ms: ms,
+                kind: .error
+            ))
+            return
+        }
+
+        // Non-ignored, non-clarify response supersedes any stale clarification strip.
+        pendingClarification = nil
 
         if tier == "abort" {
             triggerSuccessFlash()
@@ -948,6 +1427,9 @@ final class VoiceEngine: ObservableObject {
             // Benson quiet UX: successful GUI click/control completes silently.
             if status == "completed" {
                 triggerSuccessFlash()
+                if actions.count >= 2 {
+                    playCompletionChimeIfEnabled()
+                }
                 return
             }
 
@@ -1148,9 +1630,28 @@ final class VoiceEngine: ObservableObject {
     }
 
     private func commitUtterance(_ text: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+
         let wasHotkey = micOpenedByHotkey
+        let wasListening = isListening
+        let wasOpenMic = !micOpenedByHotkey
+        let wasMidTask = daemonPhase != "idle" || isRunningCommand
+        let lowerClean = clean.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        let isHardStop = ["stop", "cancel", "abort"].contains(lowerClean)
+
         liveTranscript = ""
         lastPartialSent = ""
+
+        // Monologue Consolidation Mode: stream agenda chunks to `/api/voice/agenda/intake`
+        // and keep the microphone open until the daemon signals `closedIntake == true`
+        // or the user manually taps Stop / Mute.
+        if !isHardStop && (isAgendaIntakeActive || Self.isAgendaOpener(clean)) {
+            restartRecognitionWindow()
+            submitAgendaIntake(clean)
+            return
+        }
+
         if wasHotkey {
             // One-shot hotkey session: close the mic cleanly as soon as the user finishes
             // speaking so room noise cannot trigger phantom follow-ups while Reflex answers.
@@ -1159,7 +1660,49 @@ final class VoiceEngine: ObservableObject {
             restartRecognitionWindow()
         }
         // The user manually opened the mic (hotkey or mic button), so treat as addressed.
-        submitCommand(text, addressed: true, ptt: true)
+        submitCommand(
+            clean,
+            addressed: true,
+            ptt: wasHotkey,
+            listening: wasListening,
+            openMic: wasOpenMic,
+            midTaskRunning: wasMidTask
+        )
+    }
+
+    private func submitAgendaIntake(_ clean: String) {
+        Task { [weak self] in
+            guard let self else { return }
+            let req = Client.local.request(
+                "/api/voice/agenda/intake",
+                body: ["text": clean, "listening": true],
+                timeout: 30
+            )
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+                guard code == 200, obj["ok"] as? Bool == true else {
+                    await self.refreshStatus()
+                    return
+                }
+                if let decodedAgenda = self.decodeAgenda(from: obj), self.agenda != decodedAgenda {
+                    self.agenda = decodedAgenda
+                }
+                let closedIntake = obj["closedIntake"] as? Bool == true
+                if closedIntake && self.isListening {
+                    self.stopListening()
+                }
+                if let tier = obj["tier"] as? String,
+                   ["agenda_preview", "clarify", "blocked", "abort"].contains(tier)
+                    || (obj["requiresReadback"] as? Bool == true) {
+                    await self.handleCommandResponse(trimmed: clean, obj: obj)
+                }
+            } catch {
+                // Keep listening gracefully on transient intake error; user can stop/mute anytime.
+            }
+            await self.refreshStatus()
+        }
     }
 
     /// Dry-run test for the Settings › Voice & Control interactive tester.

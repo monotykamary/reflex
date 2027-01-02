@@ -9,9 +9,11 @@ use crate::{gate, now, text, Shared};
 use anyhow::{bail, ensure, Context, Result};
 use base64::Engine as _;
 use reflex_policies::{
-    AgendaSteerPolicy, AgendaSteerPolicyInput, CuaBatchCommit, CuaBatchCommitInput, CuaLoopFuel,
-    CuaLoopFuelInput, CuaLoopFuelParams, CuaLoopGuard, CuaLoopGuardInput, DesktopExecutionGate,
-    DesktopExecutionGateInput, SkillDispatchGate, SkillDispatchGateInput, SpeculativePrewarmPolicy,
+    AddresseeGatePolicy, AddresseeGatePolicyInput, AgendaConsolidationPolicy,
+    AgendaConsolidationPolicyInput, AgendaSteerPolicy, AgendaSteerPolicyInput, CuaBatchCommit,
+    CuaBatchCommitInput, CuaLoopFuel, CuaLoopFuelInput, CuaLoopFuelParams, CuaLoopGuard,
+    CuaLoopGuardInput, DesktopExecutionGate, DesktopExecutionGateInput, PrivacySurfacePolicy,
+    PrivacySurfacePolicyInput, SkillDispatchGate, SkillDispatchGateInput, SpeculativePrewarmPolicy,
     SpeculativePrewarmPolicyInput, VoiceEscalationGate, VoiceEscalationGateInput,
     VoiceRoutePolicy, VoiceRoutePolicyInput,
 };
@@ -36,10 +38,16 @@ use tokio::{
     time::timeout,
 };
 
+mod addressee;
+mod agenda;
 mod ardia_jev;
+mod bidirectional;
 mod companion_io;
 mod world_model;
+use addressee::*;
+use agenda::*;
 use ardia_jev::*;
+use bidirectional::*;
 use companion_io::*;
 use world_model::*;
 
@@ -87,6 +95,20 @@ pub struct VoiceSettings {
     pub companion_harness: String,
     #[serde(default)]
     pub companion_model: String,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default = "default_action_speed")]
+    pub action_speed: String,
+    #[serde(default)]
+    pub screen_share_mode: bool,
+    #[serde(default)]
+    pub completion_chime: bool,
+    #[serde(default = "default_true")]
+    pub addressee_filter: bool,
+}
+
+fn default_action_speed() -> String {
+    "default".into()
 }
 
 fn default_true() -> bool {
@@ -143,14 +165,25 @@ impl Default for VoiceSettings {
             push_to_talk_key: default_hotkey(),
             companion_harness: String::new(),
             companion_model: String::new(),
+            muted: false,
+            action_speed: default_action_speed(),
+            screen_share_mode: false,
+            completion_chime: false,
+            addressee_filter: true,
         }
     }
 }
 
 impl VoiceSettings {
     fn sanitize(&mut self) {
-        if !matches!(self.mode.as_str(), "command" | "live_call" | "off") {
+        if !matches!(
+            self.mode.as_str(),
+            "command" | "local_command" | "text_only" | "live_call" | "off"
+        ) {
             self.mode = "command".into();
+        }
+        if !matches!(self.action_speed.as_str(), "deliberate" | "default" | "fast") {
+            self.action_speed = "default".into();
         }
         self.wake_word = self.wake_word.trim().to_ascii_lowercase();
         if self.wake_word.is_empty() || self.wake_word.len() > 32 {
@@ -1442,6 +1475,10 @@ struct RuntimeState {
     hud_prompt: Option<HudPrompt>,
     hud_answers: HashMap<String, String>,
     hud_status_line: Option<String>,
+    agenda: AgendaBoard,
+    pending_clarification: Option<ClarificationSlot>,
+    last_control: Option<ControlState>,
+    last_screen_text: Option<String>,
 }
 
 pub struct VoiceManager {
@@ -1501,6 +1538,7 @@ enum GuardedBatchVerdict {
 impl VoiceManager {
     pub fn new(data_dir: PathBuf) -> Arc<Self> {
         let settings = VoiceSettings::load(&data_dir);
+        let agenda = AgendaBoard::load_from_disk(&data_dir);
         let (stop_tx, _) = watch::channel(false);
         Arc::new(Self {
             data_dir,
@@ -1529,6 +1567,10 @@ impl VoiceManager {
                 hud_prompt: None,
                 hud_answers: HashMap::new(),
                 hud_status_line: None,
+                agenda,
+                pending_clarification: None,
+                last_control: None,
+                last_screen_text: None,
             }),
             jev: Mutex::new(None),
             warm_lock: Mutex::new(()),
@@ -3126,7 +3168,9 @@ impl VoiceManager {
                 continue;
             }
 
-            // Assemble safe multi-action batch (1 to 3 high-confidence actions).
+            // Assemble safe multi-action batch (1 action in Deliberate mode for
+            // step-by-step tutoring; 1 to 3 high-confidence actions in Default/Fast).
+            let deliberate_mode = settings.action_speed == "deliberate";
             let mut batch_keys: Vec<String> = Vec::with_capacity(3);
             let mut batch_payloads: Vec<Value> = Vec::with_capacity(3);
             let mut batch_truncated = false;
@@ -3139,7 +3183,7 @@ impl VoiceManager {
                     .as_f64()
                     .or_else(|| ans["action_2"]["probabilities"][k2].as_f64())
                     .unwrap_or(0.0);
-                if k2 != "none" {
+                if !deliberate_mode && k2 != "none" {
                     if c2 >= 0.58 {
                         if let Some(p2) = candidates.payloads.get(k2) {
                             batch_keys.push(k2.to_string());
@@ -3168,6 +3212,26 @@ impl VoiceManager {
             }
 
             if !batch_payloads.is_empty() {
+                // Keep live redacted screen text warm so AddresseeGate screen-echo
+                // detection and micro-clarification value parsing always see current UI state.
+                self.runtime.lock().await.last_screen_text = Some(truncate_chars(&safe_text, 1400));
+                if deliberate_mode {
+                    tokio::select! {
+                        _ = wait_for_stop(stop_rx) => {
+                            return Ok(json!({
+                                "status": "cancelled",
+                                "reason": "stopped_during_deliberate_pause",
+                                "app": app_name,
+                                "initMs": init_ms,
+                                "totalMs": loop_started.elapsed().as_millis() as u64,
+                                "steps": fuel.state().steps,
+                                "actions": actions_taken,
+                                "worldTrace": world.export_trace()
+                            }));
+                        }
+                        _ = tokio::time::sleep(Duration::from_millis(650)) => {}
+                    }
+                }
                 let batch_labels: Vec<String> = batch_keys
                     .iter()
                     .map(|k| candidates.labels.get(k).cloned().unwrap_or_else(|| k.clone()))
@@ -3455,6 +3519,9 @@ impl VoiceManager {
                     "queuedGoals": rt.queued_goals.iter().cloned().collect::<Vec<_>>(),
                     "pausedTasks": rt.paused_stack,
                     "pendingConfirmation": pending_conf,
+                    "agenda": rt.agenda.to_json(),
+                    "pendingClarification": rt.pending_clarification,
+                    "lastControl": rt.last_control,
                     "cancelGeneration": self.cancel_gen.load(Ordering::SeqCst),
                     "observationWarm": obs_warm,
                     "hudStatusLine": rt.hud_status_line,
@@ -3736,7 +3803,7 @@ impl VoiceManager {
                 let pending = rt.hud_prompt.as_ref().is_some_and(|p| p.id == id);
                 Ok(json!({"ok": true, "answered": false, "pending": pending, "id": id}))
             }
-            "/api/voice/config" => {
+            "/api/voice/config" | "/api/voice/settings" => {
                 let mut current = self.settings.lock().await.clone();
                 let mut merged = serde_json::to_value(&current)?;
                 if let (Some(dst), Some(src)) = (merged.as_object_mut(), body.as_object()) {
@@ -3751,6 +3818,125 @@ impl VoiceManager {
                 self.apply_agent_cursor_settings(&app.broker, "this-mac", VOICE_OWNER, &current)
                     .await;
                 Ok(json!({"ok": true, "settings": current}))
+            }
+            "/api/voice/agenda" => {
+                let rt = self.runtime.lock().await;
+                Ok(rt.agenda.to_json())
+            }
+            "/api/voice/agenda/intake" => {
+                let raw = text(body, "text").trim();
+                let dry_run = body["dryRun"] == true;
+                let settings = self.settings.lock().await.clone();
+                let (woke, cleaned) = strip_wake_prefix(raw, &settings.wake_word);
+                let intake_was_active = self.runtime.lock().await.agenda.intake_active;
+                let opener = is_agenda_opener(&cleaned);
+                let analysis = analyze_addressee(&cleaned, woke, None, false, intake_was_active);
+                let is_outro = !opener
+                    && matches!(
+                        analysis.class,
+                        AddresseeClass::AmbientChatter | AddresseeClass::PraiseOrBackchannel
+                    );
+                let has_readback = privacy::extract_parameter_readback(&cleaned).is_some();
+                let policy = AgendaConsolidationPolicy::run(&AgendaConsolidationPolicyInput {
+                    intake_active: intake_was_active,
+                    is_opener: opener,
+                    is_ambient_outro: is_outro,
+                    has_item_content: !cleaned.is_empty() && !opener,
+                    is_consequential: has_readback,
+                    prestage_readonly: !has_readback,
+                });
+                let mut rt = self.runtime.lock().await;
+                if policy.close_and_ignore {
+                    let res = rt.agenda.ingest_chunk(&cleaned, true, now());
+                    if !dry_run {
+                        let _ = rt.agenda.save_to_disk(&self.data_dir);
+                    }
+                    return Ok(res);
+                }
+                let res = rt.agenda.ingest_chunk(&cleaned, false, now());
+                if !dry_run {
+                    let _ = rt.agenda.save_to_disk(&self.data_dir);
+                }
+                Ok(res)
+            }
+            "/api/voice/agenda/preview" => {
+                let index = body["index"].as_u64().unwrap_or(0) as usize;
+                let summary = text(body, "summary").trim().to_owned();
+                ensure!(index >= 1 && !summary.is_empty(), "missing index or summary");
+                let path = body["path"].as_str().map(|s| s.to_owned());
+                let status = body["status"].as_str().map(|s| s.to_owned());
+                let mut rt = self.runtime.lock().await;
+                let updated = rt.agenda.set_preview(index, summary, path, status, now());
+                if updated {
+                    let _ = rt.agenda.save_to_disk(&self.data_dir);
+                }
+                Ok(json!({"ok": updated, "agenda": rt.agenda.to_json()}))
+            }
+            "/api/voice/agenda/dispatch" => {
+                let dry_run = body["dryRun"] == true;
+                let (dispatched, paused, summary_prompt) = {
+                    let mut rt = self.runtime.lock().await;
+                    rt.agenda.intake_active = false;
+                    let mut dispatched = Vec::new();
+                    let mut paused = Vec::new();
+                    let mut lines = Vec::new();
+                    for item in &mut rt.agenda.items {
+                        if item.needs_confirmation {
+                            item.status = AgendaStatus::NeedsConfirmation.as_str().into();
+                            paused.push(json!({
+                                "index": item.index,
+                                "title": item.title,
+                                "reason": item.confirmation_reason,
+                                "parameterReadback": item.parameter_readback,
+                            }));
+                        } else {
+                            if !dry_run {
+                                item.status = AgendaStatus::Running.as_str().into();
+                            }
+                            dispatched.push(json!({
+                                "index": item.index,
+                                "title": item.title,
+                                "tierHint": item.tier_hint,
+                                "prestageHint": item.prestage_hint,
+                            }));
+                            lines.push(format!("{:02}. {} — {}", item.index, item.title, item.raw));
+                        }
+                    }
+                    if !dry_run {
+                        let _ = rt.agenda.save_to_disk(&self.data_dir);
+                    }
+                    let prompt = if lines.is_empty() {
+                        None
+                    } else {
+                        Some(format!(
+                            "Execute these consolidated agenda items in parallel where safe, updating `/api/voice/agenda/preview` as you make progress. Do NOT execute any paused confirmation items until approved:\n{}",
+                            lines.join("\n")
+                        ))
+                    };
+                    (dispatched, paused, prompt)
+                };
+                if !dry_run {
+                    if let Some(prompt) = summary_prompt {
+                        let _ = self
+                            .send_to_companion(app, &prompt, None, false, false, "this-mac", None)
+                            .await;
+                    }
+                }
+                Ok(json!({
+                    "ok": true,
+                    "dispatched": dispatched,
+                    "pausedForConfirmation": paused,
+                }))
+            }
+            "/api/voice/agenda/clear" => {
+                let mut rt = self.runtime.lock().await;
+                rt.agenda = AgendaBoard::default();
+                let _ = rt.agenda.save_to_disk(&self.data_dir);
+                Ok(json!({"ok": true, "agenda": rt.agenda.to_json()}))
+            }
+            "/api/voice/clarification/dismiss" => {
+                self.runtime.lock().await.pending_clarification = None;
+                Ok(json!({"ok": true}))
             }
             "/api/voice/stop" => {
                 self.stop_all().await;
@@ -3815,15 +4001,20 @@ impl VoiceManager {
                     }
                 }
 
-                let privacy_blocked = mention.as_ref().is_some_and(|(name, _)| {
-                    privacy::is_privacy_blocked(
-                        name,
-                        "",
-                        "",
-                        &settings.excluded_apps,
-                        settings.privacy_shield,
-                    )
-                });
+                let sensitive_partial =
+                    privacy::detect_sensitive_surface(&cleaned, settings.screen_share_mode)
+                        .is_some()
+                        || privacy::detect_prompt_injection(&cleaned).is_some();
+                let privacy_blocked = sensitive_partial
+                    || mention.as_ref().is_some_and(|(name, _)| {
+                        privacy::is_privacy_blocked(
+                            name,
+                            "",
+                            "",
+                            &settings.excluded_apps,
+                            settings.privacy_shield,
+                        )
+                    });
                 let verdict = SpeculativePrewarmPolicy::run(&SpeculativePrewarmPolicyInput {
                     enabled: settings.enabled && settings.mode != "off",
                     speculative_enabled: settings.speculative_prewarm,
@@ -3876,11 +4067,393 @@ impl VoiceManager {
                     m => m,
                 };
                 let (woke, cleaned) = strip_wake_prefix(raw, &settings.wake_word);
-                let raw_is_question = raw.trim().ends_with('?');
-                let intent_text = if raw_is_question && !cleaned.ends_with('?') {
-                    format!("{cleaned}?")
+                let effective_screen_share =
+                    settings.screen_share_mode || body["screenShareMode"] == true;
+                let open_mic_listen = body["openMic"] == true || body["listening"] == true;
+                let mid_task_running =
+                    body["midTaskRunning"] == true || self.running_loop.load(Ordering::SeqCst);
+
+                // 0. Zero-token silence / empty / pure filler guard (<0.2ms, $0)
+                let norm_filler = cleaned
+                    .trim()
+                    .trim_matches(|c: char| !c.is_alphanumeric() && c != ' ')
+                    .to_ascii_lowercase();
+                if cleaned.trim().is_empty()
+                    || matches!(
+                        norm_filler.as_str(),
+                        "" | "um"
+                            | "uh"
+                            | "hmm"
+                            | "hm"
+                            | "mhm"
+                            | "mmhmm"
+                            | "uh huh"
+                            | "uhhuh"
+                            | "silence"
+                            | "noise"
+                    )
+                {
+                    return Ok(json!({
+                        "ok": true,
+                        "tier": "ignored",
+                        "reason": "silence_or_filler",
+                        "abortedBackground": false,
+                        "ms": started.elapsed().as_millis() as u64
+                    }));
+                }
+
+                // 1. Privacy Surface, Screen-Share ("The xQc Test"), Prompt Injection &
+                //    Irreversible Parameter Readback ("The Bambu Print Test") — kernel-proved.
+                let proposed_url = text(body, "proposedUrl").trim();
+                let injection_hit = privacy::detect_prompt_injection(&cleaned);
+                let sensitive_hit = if !proposed_url.is_empty() {
+                    privacy::detect_sensitive_surface(proposed_url, effective_screen_share)
+                        .or_else(|| {
+                            privacy::detect_sensitive_surface(&cleaned, effective_screen_share)
+                        })
+                } else {
+                    privacy::detect_sensitive_surface(&cleaned, effective_screen_share)
+                };
+                let readback = privacy::extract_parameter_readback(&cleaned);
+                let user_override = body["userOverride"] == true;
+                let has_readback_ack = body["readbackConfirmed"] == true;
+                let priv_verdict = PrivacySurfacePolicy::run(&PrivacySurfacePolicyInput {
+                    sensitive_surface: sensitive_hit.is_some(),
+                    screen_share_mode: effective_screen_share,
+                    user_explicit_override: user_override,
+                    irreversible_action: readback.is_some(),
+                    has_parameter_readback: has_readback_ack,
+                    prompt_injection_detected: injection_hit.is_some(),
+                });
+                if priv_verdict.block_action {
+                    let reason = injection_hit
+                        .or(sensitive_hit)
+                        .unwrap_or("privacy_surface_blocked");
+                    self.record_event(
+                        "blocked",
+                        "tier0",
+                        format!("Blocked ({reason}): {}", privacy::redact_text(&cleaned)),
+                        started.elapsed().as_millis() as u64,
+                    )
+                    .await;
+                    return Ok(json!({
+                        "ok": true,
+                        "tier": "blocked",
+                        "blocked": true,
+                        "privacyBlocked": sensitive_hit.is_some(),
+                        "promptInjection": injection_hit.is_some(),
+                        "requiresOverride": sensitive_hit.is_some(),
+                        "reason": reason,
+                        "ms": started.elapsed().as_millis() as u64
+                    }));
+                }
+                if priv_verdict.require_readback_confirm {
+                    if let Some(rb) = readback {
+                        return Ok(json!({
+                            "ok": true,
+                            "tier": "confirm_readback",
+                            "requiresReadback": true,
+                            "needsConfirmation": true,
+                            "parameterReadback": rb,
+                            "goal": privacy::redact_text(&cleaned),
+                            "ms": started.elapsed().as_millis() as u64
+                        }));
+                    }
+                }
+
+                // 2. Addressee Detection & Clause Extraction Gate (kernel-proved AddresseeGatePolicy)
+                let screen_text_owned: Option<String> = body["screenText"]
+                    .as_str()
+                    .map(|s| s.to_owned())
+                    .or_else(|| None);
+                let (intake_active, cached_screen_text) = {
+                    let rt = self.runtime.lock().await;
+                    (rt.agenda.intake_active, rt.last_screen_text.clone())
+                };
+                let effective_screen_text = screen_text_owned
+                    .as_deref()
+                    .or(cached_screen_text.as_deref());
+                let mut analysis = analyze_addressee(
+                    &cleaned,
+                    woke,
+                    effective_screen_text,
+                    mid_task_running,
+                    intake_active,
+                );
+                // Optional Stage-2 typed `jev-fabric` confirmation for ambiguous live open-mic
+                // utterances (skipped in dryRun or when deterministic stop/echo/praise already fired).
+                if !dry_run
+                    && settings.addressee_filter
+                    && open_mic_listen
+                    && !woke
+                    && gate::has_decision_key()
+                    && matches!(analysis.class, AddresseeClass::AmbientChatter)
+                    && analysis.reason == "unaddressed_commentary"
+                {
+                    let req = build_addressee_jev_request(
+                        &cleaned,
+                        effective_screen_text.unwrap_or(""),
+                        mid_task_running,
+                    );
+                    if let Ok(res) = self.decide_warm(req, 900, false).await {
+                        match res["answers"]["addressee"]["choice"].as_str() {
+                            Some("addressed_command") => {
+                                analysis.class = AddresseeClass::DirectCommand;
+                                analysis.reason = "jev_addressed_command";
+                            }
+                            Some("mid_task_steer") => {
+                                analysis.class = AddresseeClass::MidTaskSteer;
+                                analysis.reason = "jev_mid_task_steer";
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let gate_verdict = AddresseeGatePolicy::run(&AddresseeGatePolicyInput {
+                    enabled: settings.enabled && settings.mode != "off",
+                    stop_word: matches!(analysis.class, AddresseeClass::Stop)
+                        || matches!(parse_tier0(&cleaned), Some(Tier0Action::Stop)),
+                    explicit_wake: woke,
+                    ptt_explicit: body["ptt"] == true && !open_mic_listen,
+                    direct_command: matches!(
+                        analysis.class,
+                        AddresseeClass::DirectCommand | AddresseeClass::MidTaskSteer
+                    ),
+                    ambient_chatter: matches!(analysis.class, AddresseeClass::AmbientChatter),
+                    screen_echo: matches!(analysis.class, AddresseeClass::ScreenEcho),
+                    praise_or_backchannel: matches!(
+                        analysis.class,
+                        AddresseeClass::PraiseOrBackchannel
+                    ),
+                    mid_task_running,
+                });
+                if gate_verdict.abort {
+                    if !dry_run {
+                        self.stop_all().await;
+                    }
+                    return Ok(json!({
+                        "ok": true,
+                        "tier": "abort",
+                        "cleaned": cleaned,
+                        "ms": started.elapsed().as_millis() as u64
+                    }));
+                }
+                if settings.addressee_filter
+                    && (open_mic_listen || matches!(analysis.class, AddresseeClass::PraiseOrBackchannel | AddresseeClass::ScreenEcho))
+                    && gate_verdict.ignore_silently
+                {
+                    return Ok(json!({
+                        "ok": true,
+                        "tier": "ignored",
+                        "reason": analysis.reason,
+                        "abortedBackground": false,
+                        "ms": started.elapsed().as_millis() as u64
+                    }));
+                }
+
+                // Use extracted command clause when an aside was stripped ("That's a lot of elevation... Keep scrolling.")
+                let working = if !analysis.extracted_clause.trim().is_empty() {
+                    analysis.extracted_clause.clone()
                 } else {
                     cleaned.clone()
+                };
+
+                // Conversational semantic undo ("No, I don't like that. Go back.") -> instant Tier-0 Cmd+Z
+                if analysis.is_conversational_undo {
+                    let action = Tier0Action::Hotkey(vec!["cmd".into(), "z".into()]);
+                    if !dry_run {
+                        let _ = self.execute_tier0(&app.broker, machine, &action).await;
+                    }
+                    return Ok(json!({
+                        "ok": true,
+                        "tier": "tier0",
+                        "action": "Undo (cmd+z)",
+                        "abortedBackground": false,
+                        "ms": started.elapsed().as_millis() as u64
+                    }));
+                }
+
+                // Read-only mid-task side question (AnyDive pattern) — answers without aborting background work!
+                if mid_task_running && analysis.is_read_only_side_question {
+                    return Ok(json!({
+                        "ok": true,
+                        "tier": "tier2",
+                        "intent": "screen_question",
+                        "readOnlySideQuestion": true,
+                        "attachScreen": true,
+                        "abortedBackground": false,
+                        "goal": privacy::redact_text(&working),
+                        "ms": started.elapsed().as_millis() as u64
+                    }));
+                }
+
+                // 3. Agenda Preview / Item Lookup ("let me see some previews", "show me #2")
+                {
+                    let rt = self.runtime.lock().await;
+                    if let Some(mut preview_res) = rt.agenda.query_previews(&working) {
+                        if let Some(obj) = preview_res.as_object_mut() {
+                            obj.insert("ok".into(), json!(true));
+                            obj.insert("ms".into(), json!(started.elapsed().as_millis() as u64));
+                        }
+                        return Ok(preview_res);
+                    }
+                }
+
+                // 4. Interactive Micro-Clarification & Relative Delta Loop ("The Steve Way Loop")
+                let explicit_pending_slot: Option<ClarificationSlot> =
+                    body.get("pendingControl").and_then(|pc| {
+                        let name = pc["name"].as_str()?.trim();
+                        if name.is_empty() {
+                            return None;
+                        }
+                        let val = pc["value"].as_f64();
+                        Some(ClarificationSlot {
+                            control_name: name.to_owned(),
+                            current_value: val,
+                            unit: pc["unit"].as_str().map(|s| s.to_owned()),
+                            question: format!("{name} value?"),
+                            app: pc["app"].as_str().unwrap_or("").to_owned(),
+                            created_at_ms: now(),
+                        })
+                    });
+                let active_slot = if explicit_pending_slot.is_some() {
+                    explicit_pending_slot
+                } else {
+                    self.runtime.lock().await.pending_clarification.clone()
+                };
+                if let Some(slot) = active_slot {
+                    if let Some((goal, next_ctrl)) = resolve_clarification_slot(&working, &slot) {
+                        {
+                            let mut rt = self.runtime.lock().await;
+                            rt.pending_clarification = None;
+                            rt.last_control = Some(next_ctrl.clone());
+                        }
+                        if dry_run {
+                            return Ok(json!({
+                                "ok": true,
+                                "tier": "tier1",
+                                "intent": "gui_action",
+                                "dryRun": true,
+                                "goal": goal,
+                                "control": next_ctrl,
+                                "ms": started.elapsed().as_millis() as u64
+                            }));
+                        }
+                        let loop_res = self
+                            .run_tier1_loop(&app.broker, machine, &goal, None, false)
+                            .await?;
+                        return Ok(json!({
+                            "ok": true,
+                            "tier": "tier1",
+                            "intent": "gui_action",
+                            "goal": goal,
+                            "control": next_ctrl,
+                            "result": loop_res,
+                            "ms": started.elapsed().as_millis() as u64
+                        }));
+                    }
+                }
+
+                let explicit_last_ctrl: Option<ControlState> =
+                    body.get("lastControl").and_then(|lc| {
+                        let name = lc["name"].as_str()?.trim();
+                        let val = lc["value"].as_f64()?;
+                        if name.is_empty() {
+                            return None;
+                        }
+                        Some(ControlState {
+                            name: name.to_owned(),
+                            value: val,
+                            unit: lc["unit"].as_str().map(|s| s.to_owned()),
+                            app: lc["app"].as_str().unwrap_or("").to_owned(),
+                            updated_at_ms: now(),
+                        })
+                    });
+                let active_ctrl = if explicit_last_ctrl.is_some() {
+                    explicit_last_ctrl
+                } else {
+                    self.runtime.lock().await.last_control.clone()
+                };
+                if let Some(ctrl) = active_ctrl {
+                    if let Some((goal, next_ctrl)) = resolve_relative_delta(&working, &ctrl, now())
+                    {
+                        self.runtime.lock().await.last_control = Some(next_ctrl.clone());
+                        if dry_run {
+                            return Ok(json!({
+                                "ok": true,
+                                "tier": "tier1",
+                                "intent": "gui_action",
+                                "dryRun": true,
+                                "goal": goal,
+                                "control": next_ctrl,
+                                "ms": started.elapsed().as_millis() as u64
+                            }));
+                        }
+                        let loop_res = self
+                            .run_tier1_loop(&app.broker, machine, &goal, None, false)
+                            .await?;
+                        return Ok(json!({
+                            "ok": true,
+                            "tier": "tier1",
+                            "intent": "gui_action",
+                            "goal": goal,
+                            "control": next_ctrl,
+                            "result": loop_res,
+                            "ms": started.elapsed().as_millis() as u64
+                        }));
+                    }
+                }
+
+                if let Some(slot) =
+                    detect_ambiguous_control_tweak(&working, effective_screen_text, "", now())
+                {
+                    self.runtime.lock().await.pending_clarification = Some(slot.clone());
+                    return Ok(json!({
+                        "ok": true,
+                        "tier": "clarify",
+                        "question": slot.question,
+                        "controlName": slot.control_name,
+                        "currentValue": slot.current_value,
+                        "ms": started.elapsed().as_millis() as u64
+                    }));
+                }
+
+                // 5. Bidirectional Compound Turn Split ("Scroll down and then draft a reply...")
+                if let Some(split) = try_split_compound_turn(&working) {
+                    let immediate_tier = split.immediate_tier;
+                    if !dry_run {
+                        if let Some(act) = parse_tier0(&split.immediate_clause) {
+                            let _ = self.execute_tier0(&app.broker, machine, &act).await;
+                        }
+                        let comp_prompt = split.companion_clause.clone();
+                        let _ = self
+                            .send_to_companion(
+                                app,
+                                &comp_prompt,
+                                None,
+                                false,
+                                true,
+                                machine,
+                                None,
+                            )
+                            .await;
+                    }
+                    return Ok(json!({
+                        "ok": true,
+                        "tier": immediate_tier,
+                        "compoundSplit": split,
+                        "queuedCompanion": split.companion_clause,
+                        "abortedBackground": false,
+                        "ms": started.elapsed().as_millis() as u64
+                    }));
+                }
+
+                // 6. Extended natural Tier-0 reflexes ("Keep scrolling", "Go back", "Close tab")
+                let raw_is_question = raw.trim().ends_with('?');
+                let intent_text = if raw_is_question && !working.ends_with('?') {
+                    format!("{working}?")
+                } else {
+                    working.clone()
                 };
                 let open_mic_active = self
                     .runtime
@@ -3888,12 +4461,41 @@ impl VoiceManager {
                     .await
                     .last_utterance_at
                     .is_some_and(|at| at.elapsed().as_secs() <= settings.open_mic_window_sec);
-                let addressed = woke || body["addressed"] == true || body["ptt"] == true || open_mic_active;
-                let tier0_action = parse_tier0(&cleaned);
+                let addressed =
+                    woke || body["addressed"] == true || body["ptt"] == true || open_mic_active;
+                let tier0_action = parse_tier0(&working).or_else(|| {
+                    parse_extended_tier0_action(&working).and_then(|(kind, payload)| match kind {
+                        "scroll" => Some(Tier0Action::Scroll {
+                            direction: match payload["direction"].as_str() {
+                                Some("up") => "up",
+                                Some("left") => "left",
+                                Some("right") => "right",
+                                _ => "down",
+                            },
+                            amount: payload["amount"].as_i64().unwrap_or(5),
+                        }),
+                        "hotkey" => {
+                            let keys: Vec<String> = payload["keys"]
+                                .as_array()?
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(ToOwned::to_owned)
+                                .collect();
+                            (!keys.is_empty()).then_some(Tier0Action::Hotkey(keys))
+                        }
+                        _ => None,
+                    })
+                });
                 let stop_word = matches!(tier0_action, Some(Tier0Action::Stop));
                 let decision_healthy = gate::has_decision_key();
+                let cli_reason = prefer_cli_over_gui(&working);
+                let screen_q = is_screen_anchored_question(&intent_text);
                 let (intent, attach_screen) = if tier0_action.is_some() {
                     (VoiceIntent::GuiAction, false)
+                } else if cli_reason.is_some() {
+                    (VoiceIntent::AgentTask, screen_q || has_deictic_screen_ref(&working))
+                } else if screen_q {
+                    (VoiceIntent::ScreenQuestion, true)
                 } else {
                     self.classify_utterance_intent(&intent_text, dry_run, decision_healthy)
                         .await
@@ -3918,7 +4520,7 @@ impl VoiceManager {
                     return Ok(json!({
                         "ok": true,
                         "tier": "abort",
-                        "cleaned": cleaned,
+                        "cleaned": working,
                         "ms": started.elapsed().as_millis() as u64
                     }));
                 }
@@ -3934,12 +4536,12 @@ impl VoiceManager {
                         .as_ref()
                         .is_some_and(|p| now().saturating_sub(p.created_at_ms) <= 60_000);
                     if has_pending {
-                        if let Some(approved) = parse_confirmation_reply(&cleaned) {
+                        if let Some(approved) = parse_confirmation_reply(&working) {
                             let conf = self.resolve_pending_confirmation(app, approved).await?;
                             return Ok(json!({
                                 "ok": conf["ok"],
                                 "tier": "confirm",
-                                "cleaned": cleaned,
+                                "cleaned": working,
                                 "confirmation": conf,
                                 "ms": started.elapsed().as_millis() as u64
                             }));
@@ -3950,7 +4552,7 @@ impl VoiceManager {
                 // Mid-task steering (BUADive agenda.rs + kernel-proved AgendaSteerPolicy):
                 // if a Tier-1 loop is currently running, steer/queue/scratch/interrupt cleanly!
                 if !dry_run && self.running_loop.load(Ordering::SeqCst) && addressed {
-                    let steer = self.handle_mid_task_steer(&cleaned, true, false).await;
+                    let steer = self.handle_mid_task_steer(&working, true, false).await;
                     if steer["handled"] == true {
                         return Ok(steer);
                     }
@@ -3966,7 +4568,7 @@ impl VoiceManager {
                     && !stop_word
                 {
                     if let Some(skill_resp) = self
-                        .try_dispatch_compiled_skill(app, &cleaned, decision_healthy, dry_run, started)
+                        .try_dispatch_compiled_skill(app, &working, decision_healthy, dry_run, started)
                         .await
                     {
                         return Ok(skill_resp);
@@ -3975,12 +4577,12 @@ impl VoiceManager {
 
                 if route.tier0 {
                     {
-            let mut rt = self.runtime.lock().await;
-            rt.last_utterance_at = Some(Instant::now());
-            if !dry_run {
-                rt.obs_ring = None;
-            }
-        }
+                        let mut rt = self.runtime.lock().await;
+                        rt.last_utterance_at = Some(Instant::now());
+                        if !dry_run {
+                            rt.obs_ring = None;
+                        }
+                    }
                     let action = tier0_action.unwrap();
                     let label = format!("{action:?}");
                     if !dry_run {
@@ -3997,7 +4599,7 @@ impl VoiceManager {
                     self.record_event(
                         "utterance",
                         "tier0",
-                        format!("{} → {}", privacy::redact_text(&cleaned), label),
+                        format!("{} → {}", privacy::redact_text(&working), label),
                         started.elapsed().as_millis() as u64,
                     )
                     .await;
@@ -4005,6 +4607,7 @@ impl VoiceManager {
                         "ok": true,
                         "tier": "tier0",
                         "action": label,
+                        "abortedBackground": false,
                         "result": exec_res,
                         "ms": started.elapsed().as_millis() as u64
                     }));
@@ -4012,24 +4615,24 @@ impl VoiceManager {
 
                 if route.tier1 {
                     {
-            let mut rt = self.runtime.lock().await;
-            rt.last_utterance_at = Some(Instant::now());
-            if !dry_run {
-                rt.obs_ring = None;
-            }
-        }
+                        let mut rt = self.runtime.lock().await;
+                        rt.last_utterance_at = Some(Instant::now());
+                        if !dry_run {
+                            rt.obs_ring = None;
+                        }
+                    }
                     if dry_run {
                         return Ok(json!({
                             "ok": true,
                             "tier": "tier1",
                             "intent": intent.as_str(),
                             "dryRun": true,
-                            "goal": privacy::redact_text(&cleaned),
+                            "goal": privacy::redact_text(&working),
                             "ms": started.elapsed().as_millis() as u64
                         }));
                     }
                     let loop_res = self
-                        .run_tier1_loop(&app.broker, machine, &cleaned, None, false)
+                        .run_tier1_loop(&app.broker, machine, &working, None, false)
                         .await?;
                     if loop_res["status"] == "completed" {
                         self.spawn_drain_queued_goals(app, machine);
@@ -4053,7 +4656,10 @@ impl VoiceManager {
                     self.record_event(
                         "escalate",
                         "tier2",
-                        format!("Routed ({reason}) to Reflex Companion: {}", privacy::redact_text(&cleaned)),
+                        format!(
+                            "Routed ({reason}) to Reflex Companion: {}",
+                            privacy::redact_text(&working)
+                        ),
                         started.elapsed().as_millis() as u64,
                     )
                     .await;
@@ -4062,8 +4668,10 @@ impl VoiceManager {
                         "tier": "tier2",
                         "intent": intent.as_str(),
                         "attachScreen": attach_screen,
+                        "preferCli": cli_reason.is_some(),
+                        "preferCliReason": cli_reason,
                         "escalated": true,
-                        "goal": privacy::redact_text(&cleaned),
+                        "goal": privacy::redact_text(&working),
                         "reason": reason,
                         "ms": started.elapsed().as_millis() as u64
                     }));
@@ -4073,6 +4681,7 @@ impl VoiceManager {
                     "ok": true,
                     "tier": "ignored",
                     "addressed": addressed,
+                    "abortedBackground": false,
                     "ms": started.elapsed().as_millis() as u64
                 }))
             }
